@@ -1,5 +1,12 @@
 import DefaultTheme from 'vitepress/theme'
+import type { Theme } from 'vitepress'
+import HomeGallery from './HomeGallery.vue'
 import './style.css'
 
-// 皮肤化默认主题:仅覆写 CSS 变量与少量组件样式(见 style.css),不 fork。
-export default DefaultTheme
+// 皮肤化默认主题：覆写 CSS 变量并注册首页展示组件，不 fork 默认主题。
+export default {
+  extends: DefaultTheme,
+  enhanceApp({ app }) {
+    app.component('HomeGallery', HomeGallery)
+  },
+} satisfies Theme

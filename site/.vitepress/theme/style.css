@@ -1,11 +1,11 @@
 /**
  * TenonAdmin 文档站皮肤 —— 把 web/src/styles/tokens.css 映射进 VitePress。
- * 亮色写 :root,暗色写 .dark(VitePress 暗色是 html.dark 类)。
- * 只覆写变量 + 少量组件样式,不 fork 默认主题。
+ * 亮色写 :root，暗色写 .dark（VitePress 暗色是 html.dark 类）。
+ * 只覆写变量 + 首页展示区块样式，不 fork 默认主题。
  */
 
 :root {
-  /* ── 品牌色(对比度感知:brand-1 用于链接/强调文字,取深一档保 AA)── */
+  /* ── 品牌色（对比度感知：brand-1 用于链接/强调文字，取深一档保 AA）── */
   --vp-c-brand-1: #0043ae;
   --vp-c-brand-2: #0052d4;
   --vp-c-brand-3: #0052d4;
@@ -32,7 +32,7 @@
   --vp-c-green-1: #18a058;
   --vp-c-green-soft: rgba(24, 160, 88, 0.14);
   --vp-c-yellow-1: #f0a020;
-  --vp-c-yellow-soft: rgba(240, 160, 32, 0.14);
+  --vp-c-yellow-soft: rgba(240, 160, 20, 0.14);
   --vp-c-red-1: #d03050;
   --vp-c-red-soft: rgba(208, 48, 80, 0.14);
 
@@ -43,10 +43,10 @@
   /* ── 毛玻璃顶栏 ── */
   --vp-nav-bg-color: rgba(255, 255, 255, 0.82);
 
-  /* ── 渐变 hero(落地 DESIGN.md 的 btnGrad,预算好的 hex)── */
+  /* ── 渐变 hero（落地 DESIGN.md 的 btnGrad）── */
   --vp-home-hero-name-color: transparent;
   --vp-home-hero-name-background: linear-gradient(135deg, #0052d4 0%, #087cd9 55%, #16abc0 100%);
-  --vp-home-hero-image-background-image: linear-gradient(135deg, rgba(0, 82, 212, 0.5), rgba(22, 171, 192, 0.5));
+  --vp-home-hero-image-background-image: linear-gradient(135deg, rgba(0, 82, 212, 0.45), rgba(22, 171, 192, 0.45));
   --vp-home-hero-image-filter: blur(56px);
 
   /* ── 按钮品牌态描边随主色 ── */
@@ -87,12 +87,12 @@
   --vp-button-brand-active-bg: #265db4;
 }
 
-/* ── 顶栏毛玻璃(对 tokens 的 --color-header-bg + blur(12px))── */
+/* ── 顶栏毛玻璃 ── */
 .VPNavBar {
   backdrop-filter: blur(12px);
 }
 
-/* ── 圆角:按钮 10 / 卡片 12(对 --radius-md / --radius-lg)── */
+/* ── 圆角：按钮 10 / 卡片 12 ── */
 .VPButton {
   border-radius: 10px;
 }
@@ -100,24 +100,22 @@
   border-radius: 12px;
 }
 
-/* ── hero 图标防上采样糊(源图 128px)── */
+/* ── hero 图标防上采样糊 ── */
 .VPHero .image-src {
-  max-width: 160px;
-  max-height: 160px;
+  max-width: 176px;
+  max-height: 176px;
 }
 
-/* ── hero 主标题:比品牌名小一档;平板以上收窄行高,允许自然换行
-      (中英文长度不一,不强制一行,交给布局自适应)── */
+/* ── hero 主标题：收窄字号和行高，让中文两行更紧凑 ── */
 @media (min-width: 640px) {
   .VPHero .text {
-    font-size: 3rem;
-    line-height: 1.25;
+    font-size: 2.75rem;
+    line-height: 1.24;
   }
 }
 
-/* ── 克制动效:尊重「减弱动画」偏好 ── */
+/* ── 克制动效：尊重「减弱动画」偏好 ── */
 @media (prefers-reduced-motion: no-preference) {
-  /* 首屏渐现,阶梯 delay */
   .VPHero .name,
   .VPHero .text,
   .VPHero .tagline,
@@ -128,19 +126,21 @@
   .VPHero .tagline { animation-delay: 0.16s; }
   .VPHero .actions { animation-delay: 0.24s; }
 
-  /* 卡片 hover 上浮(translateY(-2px) 即 DESIGN.md §5 原规格)*/
-  .VPFeature {
+  .VPFeature,
+  .tenon-card {
     transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
   }
-  .VPFeature:hover {
+  .VPFeature:hover,
+  .tenon-card:hover {
     transform: translateY(-2px);
-    box-shadow: 0 10px 30px rgba(20, 27, 45, 0.12);
+    box-shadow: 0 10px 30px rgba(20, 27, 45, 0.1);
     border-color: var(--vp-c-brand-1);
   }
 }
 
-.dark .VPFeature:hover {
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.44);
+.dark .VPFeature:hover,
+.dark .tenon-card:hover {
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
 }
 
 @keyframes tenon-fade-up {
@@ -154,7 +154,7 @@
   }
 }
 
-/* ── 首页顶部静态品牌光斑(不加动画,对齐「环境动画默认关」)── */
+/* ── 首页顶部静态品牌光斑 ── */
 .VPHome {
   position: relative;
   overflow: hidden;
@@ -167,16 +167,307 @@
   width: 900px;
   height: 600px;
   transform: translateX(-50%);
-  background: radial-gradient(closest-side, rgba(100, 108, 255, 0.16), rgba(184, 86, 192, 0.08) 60%, transparent);
-  filter: blur(20px);
+  background: radial-gradient(closest-side, rgba(0, 82, 212, 0.14), rgba(22, 171, 192, 0.07) 60%, transparent);
+  filter: blur(24px);
   pointer-events: none;
   z-index: 0;
 }
 .dark .VPHome::before {
-  background: radial-gradient(closest-side, rgba(139, 145, 255, 0.18), rgba(184, 86, 192, 0.1) 60%, transparent);
+  background: radial-gradient(closest-side, rgba(79, 136, 226, 0.18), rgba(22, 171, 192, 0.08) 60%, transparent);
 }
 .VPHome .VPHero,
-.VPHome .VPFeatures {
+.VPHome .VPFeatures,
+.VPHome .vp-doc {
   position: relative;
   z-index: 1;
+}
+
+/* ── 首页定制区块通用排版 ── */
+.tenon-section {
+  margin: 4.5rem auto 0;
+}
+
+.tenon-section-head {
+  text-align: center;
+  max-width: 720px;
+  margin: 0 auto 2rem;
+}
+
+.tenon-section-head h2 {
+  margin: 0 !important;
+  padding: 0 !important;
+  border-top: none !important;
+  font-size: 1.75rem;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.tenon-section-head p {
+  margin: 0.75rem 0 0;
+  color: var(--vp-c-text-2);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+/* ── 三行代码 + 对比双栏 ── */
+.tenon-split {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (min-width: 960px) {
+  .tenon-split {
+    grid-template-columns: 1.05fr 1fr;
+    gap: 2rem;
+  }
+}
+
+.tenon-code-panel {
+  border: 1px solid var(--vp-c-border);
+  border-radius: 12px;
+  background: var(--vp-c-bg-alt);
+  padding: 1.25rem 1.35rem;
+}
+
+.tenon-code-panel h3,
+.tenon-compare-panel h3 {
+  margin: 0 0 0.5rem !important;
+  font-size: 1.1rem;
+}
+
+.tenon-code-panel p,
+.tenon-compare-panel p {
+  margin: 0 0 0.9rem;
+  color: var(--vp-c-text-2);
+  font-size: 0.93rem;
+}
+
+.tenon-code-panel div[class*='language-'] {
+  margin: 0.65rem 0 !important;
+  border-radius: 8px;
+}
+
+.tenon-compare-panel {
+  border: 1px solid var(--vp-c-border);
+  border-radius: 12px;
+  background: var(--vp-c-bg-alt);
+  padding: 1.25rem 1.35rem;
+}
+
+.tenon-compare-panel table {
+  display: table;
+  width: 100%;
+  margin: 0.5rem 0 0 !important;
+  font-size: 0.9rem;
+}
+
+/* ── 实拍画廊组件 ── */
+.tenon-gallery-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.tenon-gallery-tab {
+  appearance: none;
+  border: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg-alt);
+  color: var(--vp-c-text-2);
+  font-size: 0.9rem;
+  font-weight: 500;
+  padding: 0.45rem 1rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.tenon-gallery-tab:hover {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+}
+
+.tenon-gallery-tab.is-active {
+  background: var(--vp-c-brand-2);
+  border-color: var(--vp-c-brand-2);
+  color: #ffffff;
+}
+
+.tenon-gallery-frame {
+  border: 1px solid var(--vp-c-border);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--vp-c-bg-alt);
+  box-shadow: 0 12px 36px rgba(20, 27, 45, 0.08);
+}
+
+.dark .tenon-gallery-frame {
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
+}
+
+.tenon-gallery-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.65rem 1rem;
+  border-bottom: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg-soft);
+}
+
+.tenon-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.tenon-dot-r { background: #ff5f56; }
+.tenon-dot-y { background: #ffbd2e; }
+.tenon-dot-g { background: #27c93f; }
+
+.tenon-gallery-bar-title {
+  margin-left: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--vp-c-text-2);
+}
+
+.tenon-gallery-stage {
+  display: block;
+  background: var(--vp-c-bg);
+  cursor: zoom-in;
+}
+
+.tenon-gallery-stage img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.tenon-gallery-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  padding: 0.9rem 1.25rem;
+  border-top: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg-alt);
+}
+
+.tenon-gallery-desc {
+  margin: 0 !important;
+  font-size: 0.93rem;
+  color: var(--vp-c-text-2);
+  flex: 1 1 320px;
+}
+
+.tenon-gallery-link {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--vp-c-brand-1);
+  text-decoration: none !important;
+  white-space: nowrap;
+}
+
+.tenon-gallery-link:hover {
+  text-decoration: underline !important;
+}
+
+/* ── 生态与角色入口卡片网格 ── */
+.tenon-grid-3 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.15rem;
+}
+
+@media (min-width: 768px) {
+  .tenon-grid-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.tenon-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 12px;
+  background: var(--vp-c-bg-alt);
+  padding: 1.35rem 1.4rem;
+}
+
+.tenon-card-badge {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: var(--vp-c-brand-softer);
+  color: var(--vp-c-brand-1);
+  margin-bottom: 0.65rem;
+}
+
+.tenon-card h3 {
+  margin: 0 0 0.45rem !important;
+  font-size: 1.08rem;
+}
+
+.tenon-card p {
+  margin: 0 0 0.9rem;
+  font-size: 0.92rem;
+  color: var(--vp-c-text-2);
+  line-height: 1.6;
+}
+
+.tenon-card ul {
+  margin: auto 0 0 !important;
+  padding-left: 1.15rem !important;
+  font-size: 0.92rem;
+}
+
+.tenon-card li {
+  margin: 0.35rem 0;
+}
+
+/* ── 模块一览紧凑卡片 ── */
+.tenon-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.15rem;
+}
+
+@media (min-width: 768px) {
+  .tenon-grid-2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.tenon-module-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+}
+
+.tenon-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.65rem;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  border: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  text-decoration: none !important;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+a.tenon-pill:hover {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
 }
