@@ -4,13 +4,17 @@
 
 **节奏**：开发在 `dev`，发布在 `main`。先合 `dev` → `main`，再在 **`main` 上**打 `v*` tag。推 tag 触发 `backend-release`，全绿才推 nuget.org。**推 tag = 不可逆发包闸门已扣下**（nuget 只能 unlist）。
 
+**发行版同步**：每次发布都要完成 GitHub 与 Gitee 的发行版核验。Gitee 的代码、标签同步与发行版记录分别检查；目前 `backend-release` 只创建 GitHub Release，Gitee 发行版需要按[操作文档](../docs/releasing.md#四github-与-gitee-发行版同步)另行创建或更新。
+
 **本 skill 不代用户拍板版本号、不代推 tag。** 每到不可逆步，先陈述现状并请用户确认后再执行。
 
 ---
 
 ## 触发
 
-用户说「TenonAdmin 发版 / tenon-release / 打 tag / 推 nuget / 准备 X.Y.Z」或 `/tenon-release` 时用本 skill。不要在普通 feature 提交流程里自动进入，也不要在其他仓库误用。
+用户说「TenonAdmin 发版 / tenon-release / 打 tag / 推 nuget / 准备 X.Y.Z / GitHub、Gitee 发行版同步或补发」或 `/tenon-release` 时用本 skill。不要在普通 feature 提交流程里自动进入，也不要在其他仓库误用。
+
+仅补齐已发布版本的 Gitee 发行版时，直接执行第 3 节的 GitHub 说明核验和 Gitee 同步，使用现有 tag 及其 `CHANGELOG.md`。按操作文档核对原发布凭据；保留已发布版本号、标签和 NuGet 包，无需重走定版、构建、合并或推 tag。
 
 ---
 
@@ -187,19 +191,12 @@ git push origin vX.Y.Z
 ## 3. 发布后
 
 1. **盯 CI**：获取这次 `backend-release` 的 run ID 后执行 `gh run watch <run-id> --exit-status`，或在 Actions 页面等它完成。`verify`（build + test + template smoke + openapi）全绿才 `pack-push`。红了**不发包**——在 `$source` 修，删 tag 重打。
-2. **GitHub Release 说明**：`gh release create --generate-notes` 只看已合并 PR，本仓常见「直推 dev」会漏功能。用 CHANGELOG 对应段替换：
+2. **GitHub Release 说明**：`gh release create --generate-notes` 只看已合并 PR，本仓常见「直推 dev」会漏功能。按[发布后操作](../docs/releasing.md#三发布后)提取已发布 tag 中 CHANGELOG 的对应段，确认读取成功且正文非空后更新 GitHub Release，核验后再同步 Gitee。
+3. **Gitee 发行版**：按[操作文档](../docs/releasing.md#四github-与-gitee-发行版同步)核对 `tenon-net/TenonAdmin`。先等仓库同步并确认两边 tag 指向同一提交，再创建缺失发行版或更新已有记录；标题、正文和正式版/预发布状态与核验后的 GitHub Release 一致。更新后从 API 回读，并检查公开发行版页面。标签缺失或提交不一致时，先修复 Gitee 仓库同步；发行版同步失败时，只补齐该记录并报告缺口。
+4. **文档站**：准备提交若改了 `site/**`（**必须含导航徽章**），合 `main` 会触发 `docs.yml`。获取这次 `docs.yml` 的 run ID 后执行 `gh run watch <run-id> --exit-status`，确认 lint/build/deploy 绿。若徽章是事后补提，也要单独确认这一 run 绿。
+5. 切回 `$source` 继续开发；下一版从新的 `## Unreleased` 攒。
 
-   ```bash
-   # bash / Git Bash；PowerShell 请先把段落抽到临时文件再 --notes-file
-   gh release edit vX.Y.Z --notes-file <(awk '/^## X\.Y\.Z - /{f=1;next} /^## /{f=0} f' CHANGELOG.md)
-   ```
-
-3. **文档站**：准备提交若改了 `site/**`（**必须含导航徽章**），合 `main` 会触发 `docs.yml`。确认 lint/build/deploy 绿：  
-   获取这次 `docs.yml` 的 run ID 后执行 `gh run watch <run-id> --exit-status`。  
-   若徽章是事后补提，也要单独确认这一 run 绿。
-4. 切回 `$source` 继续开发；下一版从新的 `## Unreleased` 攒。
-
-**完成标准**：nuget.org 可见 `TenonAdmin` 的 `X.Y.Z`；Release 说明与 CHANGELOG 该节一致；两前端 version **与文档站导航徽章**均为 `X.Y.Z`；`docs.yml` 在带 site 改动时已绿。
+**完成标准**：nuget.org 可见 `TenonAdmin` 的 `X.Y.Z`；GitHub、Gitee 都有对应发行版，tag 指向同一提交，标题、正文和正式版/预发布状态一致，正文与该 tag 的 CHANGELOG 该节一致；两边公开发行版页面可见；两前端 version **与文档站导航徽章**均为 `X.Y.Z`；`docs.yml` 在带 site 改动时已绿。任一项未完成，应明确报告具体缺口，不能宣布全部发布完成。仅补齐 Gitee 时，完成标准为本次版本的两边发行版同步与核验通过。
 
 ---
 

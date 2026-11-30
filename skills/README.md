@@ -19,7 +19,7 @@
 | [create-job.md](create-job.md) | **给自己的模块加定时任务** | 写 `IAdminJob`、注册一行、后台建任务或写种子;HTTP/SQL 任务与五个常见坑 |
 | [create-page-variant.md](create-page-variant.md) | 非标准页面模板 | 树表、主从分栏、侧栏筛选 |
 | [write-docs.md](write-docs.md) | **文档写作规范** | 写或改 `site/` 页面及根目录 README；语气、功能边界、README 呈现、多语言同步与验证 |
-| [tenon-release.md](tenon-release.md) | **TenonAdmin 发版**（`/tenon-release`） | 定版 → CHANGELOG → 双前端 + 文档站徽章 → 验绿 → 合 main → 打 tag → 盯 CI / 改 Release 说明 |
+| [tenon-release.md](tenon-release.md) | **TenonAdmin 发版 / GitHub、Gitee 发行版同步**（`/tenon-release`） | 定版 → CHANGELOG → 双前端 + 文档站徽章 → 验绿 → 合 main → 打 tag → 盯 CI → 同步并核验两边发行版 |
 
 ## 使用方式
 
