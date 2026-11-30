@@ -1,153 +1,137 @@
-# Data Layer and Auditing
+# Data Layer, Entities, and Auditing
 
-Business code writes only the order condition, yet soft-delete and organization predicates still reach the final SQL. Inserts likewise receive their primary key and audit fields automatically. `SqlSugarSetup` attaches these rules once to the process-wide `SqlSugarScope`. Services can focus on business fields, but code that bypasses the repository or clears a filter must take over the corresponding protection explicitly.
+TenonAdmin's data layer is built on SqlSugar. By default it manages connections through an in-process `SqlSugarScope` and automatically handles snowflake primary key generation, audit field population, soft-delete filtering, and organization data isolation. Business code can focus on domain fields, as long as you keep the boundaries in mind when bypassing the repository or writing raw SQL.
 
-## One `SqlSugarScope` singleton
+## Choosing an Entity Base Class
 
-`ISqlSugarClient` is registered as a singleton in the form of `SqlSugarScope` — the thread-safe form officially recommended by SqlSugar (it builds a Client per thread internally). At construction time it attaches global filters, audit AOP, and SQL diagnostic logging. By default there is a single main connection whose ConfigId is fixed as `TenonAdmin`.
+When designing a business table, start with two questions: does the data need organization-level isolation, and should deleted records remain recoverable? Choosing the wrong base class affects more than table columns—it changes both global query filters and how `DeleteAsync` behaves.
 
-```csharp
-// Main database (the zero-config path)
-// ConfigId = "TenonAdmin"; hooks: soft-delete + data-scope + audit AOP + failed/slow SQL logging
-return new SqlSugarScope(mainConfig, client => { /* attach filters + AOP + logging */ });
+The five base classes form this inheritance hierarchy:
+
+```text
+PrimaryId                 Snowflake primary key Id only
+  └─ AuditEntity          + Audit fields (CreateTime / CreateUserId / UpdateTime / UpdateUserId)
+       ├─ BaseEntity      + Soft delete (IsDelete, implements ISoftDelete)
+       │    └─ DataEntity + Organization ownership (CreateOrgId, implements IOrgScoped)
+       └─ OrgAuditEntity  + Organization ownership (CreateOrgId, implements IOrgScoped)
 ```
 
-### Multiple databases (multiple ConfigIds)
+| Base class | Audit fields | Soft delete | Org isolation | Supports `IRepository<T>` | Typical use |
+| --- | --- | --- | --- | --- | --- |
+| `PrimaryId` | No | No | No | No | Pure join tables or detail child tables, typically read and written alongside the parent table in the same transaction via `ISqlSugarClient` |
+| `AuditEntity` | Yes | No | No | Yes (`DeleteAsync` performs a **physical delete**) | Tables that must be physically deleted while keeping creation/update trails, such as append-only logs or hard-deletable join tables |
+| `BaseEntity` | Yes | Yes | No | Yes (`DeleteAsync` performs a **soft delete**) | Default base class for global tables without org isolation, such as dictionaries, system settings, and the org tree |
+| `DataEntity` | Yes | Yes | Yes | Yes (`DeleteAsync` performs a **soft delete**) | Business tables requiring org data-scope isolation and recoverable deletion, such as customers and orders |
+| `OrgAuditEntity` | Yes | No | Yes | Yes (`DeleteAsync` performs a **physical delete**) | Business tables requiring org isolation that must be physically deleted |
 
-The main database is still one connection. To attach a log or legacy store, use `TenonAdmin:AdditionalDatabases` and `db.AsTenant().GetConnection("Audit")`. `IRepository<T>` always hits main.
+::: tip Do not use the C# `required` modifier on entity properties
+`IRepository<TEntity>`, `ISeedData<TEntity>`, and SqlSugar's generic write methods carry a `new()` constraint, which entities with `required` members cannot satisfy. For mandatory string fields, use a non-null default (such as `public string Name { get; set; } = "";`) and rely on the database column's `NOT NULL` constraint to enforce non-null semantics.
+:::
 
-Field reference, pitfalls, and a minimal walkthrough: [Configure Multiple Databases](/guide/multi-database).
+## Generic Repository `IRepository<TEntity>`
 
-## Global query filters
+`IRepository<TEntity>` is the standard entry point for accessing the primary database, constrained to `where TEntity : AuditEntity, new()`. The framework registers it as an open generic automatically, so any entity inheriting from `AuditEntity` or its subclasses can be constructor-injected without per-entity registration.
 
-Both filters are registered against entities matched **by interface**. SqlSugar's `AddTableFilter<T>` only recognizes an interface or an exact type, not a base class — which is why the markers go through the interfaces `ISoftDelete` / `IOrgScoped` rather than the base classes `BaseEntity` / `DataEntity`.
+```csharp
+public class DeviceService(IRepository<Device> repo) : IDeviceService
+{
+    public Task<Device?> GetAsync(long id) => repo.GetByIdAsync(id);
 
-### Soft delete
+    public Task<List<Device>> ListEnabledAsync() =>
+        repo.AsQueryable()
+            .Where(d => d.Enabled)
+            .OrderByDescending(d => d.CreateTime)
+            .ToListAsync();
+}
+```
 
-For entities implementing `ISoftDelete`, queries automatically exclude deleted rows:
+Common operations:
+
+- **Queries**: `AsQueryable`, `GetByIdAsync`, `GetFirstAsync`, and `AnyAsync` all apply soft-delete and org data-scope filters automatically.
+- **Writes**: `InsertAsync`, `InsertRangeAsync`, and `UpdateAsync` automatically trigger audit field population.
+- **Delete and restore**: `DeleteAsync` (soft-deletes or physically deletes based on whether the entity implements `ISoftDelete`), `HardDeleteAsync` (always physically deletes), and `RestoreAsync` (restores a soft-deleted record).
+- **Native capabilities**: For joins, complex aggregations, bulk writes, or explicit transactions, call the underlying `ISqlSugarClient` API directly through `repo.Db`.
+
+::: warning Validate ownership manually when bypassing the repository for writes
+The repository includes a built-in write-path scope check for entities implementing `IOrgScoped` (`DataEntity`, `OrgAuditEntity`); attempts to modify or delete records from another organization return 0 affected rows. Calling `repo.Db.Updateable`, `repo.Db.Deleteable`, or raw SQL directly bypasses this guard, so you must verify record ownership yourself. See [Multi-Org Data Scope](/backend/data-scope) for details.
+:::
+
+## Soft Delete, Unique Index Release, and Restore
+
+### Global Soft-Delete Filter
+
+The soft-delete filter is registered once against the `ISoftDelete` interface when `SqlSugarScope` is initialized:
 
 ```csharp
 client.QueryFilter.AddTableFilter<ISoftDelete>(e => e.IsDelete == false);
 ```
 
-Deleted data is naturally invisible to every query. To query deleted data when genuinely needed, explicitly lift the filter with `.ClearFilter<ISoftDelete>()`.
+Every entity implementing `ISoftDelete` (`BaseEntity`, `DataEntity`, and their subclasses) automatically excludes soft-deleted rows from queries. When you genuinely need to query the recycle bin or deleted records, call `.ClearFilter<ISoftDelete>()` explicitly on the query chain.
 
-If deleted rows appear in a list, first check that the entity implements `ISoftDelete`, then look for a call to `ClearFilter`. Filters match interfaces; merely having a property named `IsDelete` does not enable soft deletion.
+If deleted rows unexpectedly show up in a list, check two things first: whether the entity actually implements `ISoftDelete` (merely declaring a property named `IsDelete` does not trigger the filter), and whether anything in the query pipeline called `ClearFilter`.
 
-### Data scope
+### Unique Index Conflict Release and Restore Check
 
-For `IOrgScoped` entities (i.e. `DataEntity` and its subclasses), results are filtered by the effective org set resolved for the current request:
+Soft-deleted rows remain in the database table. If a table defines unique-indexed string columns (via `[SugarIndex(..., IsUnique = true)]`), simply flipping `IsDelete = true` leaves the original values occupying the unique constraint, preventing new records with the same code or name from being created.
 
-```csharp
-client.QueryFilter.AddTableFilter<IOrgScoped>(e =>
-    scope.Current.IsUnrestricted == true
-    || (e.CreateOrgId != null && scope.Current.OrgIds.Contains(e.CreateOrgId.Value))
-    || (scope.Current.IncludeSelf == true && e.CreateUserId == scope.Current.UserId));
-```
+`SqlSugarRepository<TEntity>` handles this automatically during deletion and restoration:
 
-The three `scope.Current` properties in the expression are independent of the entity parameter, so SqlSugar evaluates them locally into constants first (the org set is rendered as a SQL `IN`), then splices them into the WHERE clause. When `IsUnrestricted`, the whole predicate is always true — no filtering happens.
+1. **Releasing unique columns on soft delete**: `DeleteAsync` scans the entity for unique-indexed string columns. If any exist, the repository appends a `_del_{id}` suffix to those column values within the same transaction before setting `IsDelete` to `true`, while explicitly refreshing `UpdateTime` and `UpdateUserId`.
+2. **Restoring original values and checking conflicts**: `RestoreAsync(id)` fetches the soft-deleted record, strips the `_del_{id}` suffix from unique columns, and checks whether any active record already uses the restored values. On conflict, it throws `ErrorCode.RecycleUniqueConflict`; otherwise it writes back the original values and resets `IsDelete` to `false` in the same transaction.
+3. **Behavior on non-soft-delete entities**: For entities that do not implement `ISoftDelete` (`AuditEntity`, `OrgAuditEntity`), `DeleteAsync` executes a physical delete directly, and `RestoreAsync` throws `NotSupportedException`.
+4. **Explicit physical deletion**: Even when an entity supports soft deletion, you can call `HardDeleteAsync(id)` for data cleanup or compliance erasure to permanently remove the row. This method also enforces the org scope check for `IOrgScoped` entities.
 
-::: warning Data scope only applies to queries
-The global data-scope filter only applies to SELECT — not to primary-key-based `Updateable` / `Deleteable`. To cover this, `SqlSugarRepository<TEntity>` has a built-in write-path scope guard for `UpdateAsync` / `DeleteAsync` on `IOrgScoped` entities: before writing, it queries through the scope-filtered path to confirm the target row is within the current data scope; attempting to modify/delete a row from another org returns 0 rows — secure by default. Writes that bypass the repository via the `Db.Updateable` / `Deleteable` escape hatch aren't covered by this guard and must validate ownership themselves.
+## Automatic Audit Field Population
+
+`SqlSugarScope` registers an `Aop.DataExecuting` hook that fills standard infrastructure fields when inserting or updating entity objects, so business code does not need to assign them manually:
+
+| Field | Trigger | Applies to | Population rule |
+| --- | --- | --- | --- |
+| `Id` | Insert | `PrimaryId` and all subclasses | Generates a snowflake ID when `Id == 0`; preserves explicitly assigned values (such as seed data) as-is |
+| `CreateTime` | Insert | `AuditEntity` and all subclasses | Sets the current timestamp when unset |
+| `CreateUserId` | Insert | `AuditEntity` and all subclasses | Sets the current authenticated user's ID; leaves empty when there is no login context (such as background jobs) |
+| `CreateOrgId` | Insert | `IOrgScoped` (`DataEntity`, `OrgAuditEntity`) | Populates from `ICurrentUser.OrgId` when unset, serving as the org data-scope anchor |
+| `UpdateTime` | Full-row update | `AuditEntity` and all subclasses | Refreshes to the current timestamp on every full-row update |
+| `UpdateUserId` | Full-row update | `AuditEntity` and all subclasses | Records the operator's ID when a login context is present |
+
+::: warning Column-level updates do not trigger the `UpdateByObject` audit hook
+The update branch of `Aop.DataExecuting` only runs on full-object updates (such as `repo.UpdateAsync(entity)`). When performing partial column updates with `Db.Updateable<T>().SetColumns(...)`, explicitly set `UpdateTime` and `UpdateUserId` as well if you need those audit fields updated.
 :::
 
-## AOP auto-fills audit fields
+## Snowflake IDs and `WorkerId` Configuration
 
-`SqlSugarScope`'s `Aop.DataExecuting` hook backstops the infrastructure fields on insert/update. Business code never touches these fields.
-
-| Field | Timing | Fill rule |
-| --- | --- | --- |
-| `Id` | Insert | Filled with a snowflake Id when `Id == 0`; an explicitly given value (e.g. seed data) is preserved as-is |
-| `CreateTime` | Insert | Filled with the current time if unset |
-| `CreateUserId` | Insert | Filled from the current logged-in user; left empty for a system context |
-| `CreateOrgId` | Insert | Filled from the current user's owning org (only present on `DataEntity`) |
-| `UpdateTime` | Update | Refreshed on every full-row update |
-| `UpdateUserId` | Update | Records the operator when a login context is present |
-
-```csharp
-client.Aop.DataExecuting = (_, info) =>
-{
-    switch (info.OperationType)
-    {
-        case DataFilterType.InsertByObject:
-            if (info is { PropertyName: nameof(BaseEntity.Id), EntityValue: BaseEntity { Id: 0 } })
-                info.SetValue(idGen.NextId());
-            // …CreateTime / CreateUserId / CreateOrgId backstopped the same way
-            break;
-        case DataFilterType.UpdateByObject:
-            // …UpdateTime refreshed every time, UpdateUserId records the operator
-            break;
-    }
-};
-```
-
-::: warning `CreateOrgId` is the data-scope anchor
-`CreateOrgId` = the org the creator belonged to at creation time, auto-filled by the AOP hook from `ICurrentUser.OrgId` (the token's `org` claim) on insert. The data-scope filter uses exactly this field to decide row visibility. **If this field isn't filled, org-dimension data-scope queries will return 0 rows for a business table, always** — the data is in the database, but unreachable by query. `null` means the row isn't constrained by org scope (built-in system data, or a creator with no owning org).
-:::
-
-## Entity base classes
-
-Choose a business entity's base class by whether the data needs organization isolation and whether deleted rows must be recoverable. A wrong choice changes query filtering and `DeleteAsync` behavior, not just the available fields. Five base classes form a chain, each level adding one capability:
+Primary keys are generated by `IIdGenerator`, backed by the built-in `SnowflakeIdGenerator` by default. Its 64-bit layout is:
 
 ```text
-PrimaryId          primary key Id only
-  └─ AuditEntity   + the audit quartet (CreateTime / CreateUserId / UpdateTime / UpdateUserId)
-       ├─ BaseEntity      + soft delete IsDelete         implements ISoftDelete
-       │    └─ DataEntity      + org anchor CreateOrgId  implements IOrgScoped
-       └─ OrgAuditEntity  + org anchor CreateOrgId        implements IOrgScoped
+┌─1 bit──┬─────────41 bit─────────┬───6 bit───┬───6 bit───┐
+│ sign 0 │ ms timestamp from epoch │ worker ID │ seq / ms  │
+└────────┴─────────────────────────┴───────────┴───────────┘
 ```
 
-| Base class | Audit | Soft delete | Org isolation | Used for |
-| --- | --- | --- | --- | --- |
-| `PrimaryId` | No | No | No | Detail/child tables. **Can't use the built-in repository or be seeded** (`IRepository<T>` is constrained to `where T : BaseEntity`) — typically read/written alongside the parent table in the same transaction via `ISqlSugarClient` |
-| `AuditEntity` | Yes | No | No | Tables that genuinely need real deletes but still want a paper trail: hard-deletable join tables, append-only log tables |
-| `BaseEntity` | Yes | Yes | No | Globally shared tables: dictionaries, config, the org tree itself |
-| `DataEntity` | Yes | Yes | Yes | Business tables needing "current org / current org and below / self only / custom" isolation |
-| `OrgAuditEntity` | Yes | No | Yes | Tables that need org isolation but also genuinely need real deletes |
-
-Ask two questions first: must the data be isolated by organization, and must a deletion be recoverable? Use `DataEntity` for both, `BaseEntity` for soft deletion alone, and `OrgAuditEntity` only when organization isolation is required but deletion must be physical. **For the two classes without soft delete, the repository's `DeleteAsync` is a physical delete**: the row leaves the database, with no recycle bin or `RestoreAsync`.
-
-Both org-isolated base classes (`DataEntity` / `OrgAuditEntity`) get the write-path guard: the repository's `UpdateAsync`/`DeleteAsync` has a built-in scope check for `IOrgScoped` entities, and modifying/deleting a row from another org is rejected, returning 0 rows.
-
-## Generic repository `IRepository<>`
-
-The standard entry point for data access — an open generic registered once, ready to use for any entity. Just inject it through the constructor:
-
-```csharp
-public class DeviceService(IRepository<Device> repo) : IDeviceService
-{
-    public Task<Device?> Get(long id) => repo.GetByIdAsync(id);  // automatically carries soft-delete + data-scope filters
-}
-```
-
-Every query automatically carries the global filters. For complex operations the repository can't cover (joins, transactions, batches), use SqlSugar's native capabilities directly via `repo.Db` — the repository is a convenience layer, not an abstraction that locks the ORM in a cage. Common methods: `AsQueryable` / `GetByIdAsync` / `GetFirstAsync` / `AnyAsync` / `InsertAsync` / `InsertRangeAsync` / `UpdateAsync` / `DeleteAsync` (soft delete) / `HardDeleteAsync` (physical delete) / `RestoreAsync` (restore).
-
-## Snowflake `WorkerId`
-
-Primary key `Id` values are produced by `IIdGenerator`, whose default implementation is a self-written, single-file snowflake algorithm `SnowflakeIdGenerator` (zero third-party dependencies). 64-bit layout:
-
-```text
-┌─1 bit──┬─────────41 bit─────────┬──6 bit──┬──6 bit──┐
-│ sign 0 │ ms timestamp from epoch │ worker  │ seq/ms  │
-└────────┴─────────────────────────┴─────────┴─────────┘
-```
-
-The fixed 12 low-order bits (6 for machine + 6 for sequence) were chosen deliberately: 41+12=53, so every ID produced by the default snowflake layout stays below 2^53, within JavaScript's `Number.MAX_SAFE_INTEGER`. Capacity is 64 machines and 64 IDs per machine per millisecond. That guarantee belongs to the default layout, not to every `long` returned by a consumer DTO, a custom generator, or another source. MVC and SignalR encode an out-of-range `long` as a decimal string, OpenAPI describes `long` as `integer|string`, and frontends must accept `number|string`.
-
-Those same 12 bits also carve out the seeds' territory: `id = milliseconds-from-epoch × 4096 + low bits`, so a snowflake can never issue a number below 4096, and `[1, 999]` is safely reserved for the kernel's built-in seeds on that basis. Consumers allocate their numbers from `1000` up, but the ceiling isn't a hardcoded number — on startup, `DatabaseInitializer` computes "the smallest snowflake Id obtainable from this moment on" (`SnowflakeIdGenerator.CurrentFloor()`), and any seed Id strictly below that value can never collide with an Id this instance actually generates from now on, since the clock only moves forward. On startup, `DatabaseInitializer` verifies that every seed Id falls within this dynamic ceiling and isn't reused within a single entity: an out-of-range Id (which a snowflake would sooner or later catch up to and collide with on the primary key) or a duplicate (whose idempotent existence check would silently skip the later row as "already present") both throw at startup, and CI carries cases that catch this class of error before the host even boots.
-
-The worker number comes from `TenonAdmin:Id:WorkerId` (range 0–63). A complete `AddTenonAdmin()` host first confirms a database lease in the shared `sys_worker_lease` table. With an explicit number it confirms that fixed slot; without one it scans 0 through 63, claims the first available database slot, and also takes the same-machine file lock for that number. This covers both cross-machine/container conflicts and overlapping processes on one machine. A host that installs only the data layer, without the Services lease implementation, falls back to the file lock alone.
-
-The DI-singleton `WorkerIdAssignment` owns the file lock and database-renewal lifetime. `WorkerIdLeaseGuard` resolves the default generator before ordinary hosted services start, then performs a fresh owner confirmation after database initialization. Normal shutdown invalidates the generator immediately, stops renewal, and attempts to delete the owned lease row; if deletion fails, the database expiry remains the recovery path. `SnowflakeIdGenerator` checks the assignment both before and after calculating an ID. It refuses to issue one when the database lease has not been confirmed, has been lost or expired, or the assignment has been disposed. A transient database failure can still be retried, but ID generation stops once the last valid confirmation deadline passes.
-
-The default file-lock directory is `%ProgramData%\TenonAdmin\workerid` on Windows and `/var/lock/tenonadmin/workerid` on Linux, with a fallback to the temp directory when the preferred location is not writable. Set `TenonAdmin:Id:WorkerIdLockDir` to choose another location. Releasing the lock closes its handle without deleting the file. On k8s, a StatefulSet pod ordinal can still be injected as `WorkerId` so the instance keeps a fixed slot across restarts.
+- **JavaScript safe-integer compatibility**: Timestamp (41 bits) + worker ID (6 bits) + sequence (6 bits) totals 53 bits, so generated IDs always stay below `2^53`—within the browser's `Number.MAX_SAFE_INTEGER`—avoiding precision loss on the frontend. The default layout supports up to 64 nodes and 64 IDs per node per millisecond. If you replace the generator or return a `long` in a business DTO that exceeds the safe-integer range, serialization automatically falls back to a decimal string.
+- **Seed data ID conventions**: The kernel reserves `[1, 999]` for built-in seed data; business projects should use fixed small integers starting from `1000` for custom seeds. At startup, `DatabaseInitializer` validates that seed IDs are unique and within the safe range so they never collide with runtime-generated snowflake IDs.
+- **Worker ID allocation for single and multi-replica deployments**:
+  - **Automatic allocation (recommended default)**: When `WorkerId` is not configured, a full host automatically leases and renews an available worker ID (0–63) in the primary database's `sys_worker_lease` table while holding a local file lock to prevent multi-process collisions on the same host. If the lease is lost or expires, the generator refuses to issue IDs to prevent primary-key collisions.
+  - **Explicit fixed worker ID**: In environments with stable instance ordinals such as a Kubernetes StatefulSet, you can assign a worker ID (0–63) directly in configuration:
 
 ```json
 {
   "TenonAdmin": {
-    "Id": { "WorkerId": 3 }
+    "Id": {
+      "WorkerId": 3
+    }
   }
 }
 ```
 
-On clock safety: `SnowflakeIdGenerator` takes an injected `TimeProvider` (testable). On detecting a clock rollback, it spin-waits briefly (≤5ms, NTP-adjustment scale) to catch back up; on a large rollback, it throws outright and refuses to issue an ID — it never issues an ID that might be a duplicate.
+File locks are stored under `%ProgramData%\TenonAdmin\workerid` on Windows and `/var/lock/tenonadmin/workerid` on Linux by default, falling back to the system temp directory if the path is not writable. You can override the directory with `TenonAdmin:Id:WorkerIdLockDir`.
+
+For clock safety, if the generator detects a minor clock rollback of up to 5 ms, it waits briefly for the clock to catch up; for rollbacks beyond 5 ms, it throws an exception immediately rather than risking duplicate IDs.
+
+## Connection Management and Multiple Databases
+
+`ISqlSugarClient` is registered as a thread-safe `SqlSugarScope` singleton. By default it connects to the primary database with `ConfigId` fixed to `TenonAdmin`, automatically enabling soft-delete filtering, org data-scope filtering, audit AOP, and SQL diagnostic logging (under category `TenonAdmin.Sql`, logging failed SQL statements and slow SQL exceeding the configured threshold).
+
+If your application needs additional connections to a log, analytics, or legacy database, declare them under `TenonAdmin:AdditionalDatabases` and obtain a connection with `db.AsTenant().GetConnection("ConfigName")`. Keep in mind that `IRepository<T>` always targets the primary database, and secondary database tables do not participate in automatic table creation or seed initialization. See [Configure Multiple Databases](/guide/multi-database) for the full configuration reference and examples.
+
+To learn how org data-scope filtering and multi-role merging work, continue to [Multi-Org Data Scope](/backend/data-scope). For where the data layer sits in the overall architecture, see [Backend Architecture](/backend/architecture).

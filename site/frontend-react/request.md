@@ -1,63 +1,71 @@
-# The HTTP request layer
+# HTTP Request Layer
 
-Every API call goes through one openapi-fetch client and three middlewares, with method signatures generated from the backend's OpenAPI contract. The auth middleware attaches the token and CSRF proof, the refresh middleware replaces an expired token after 401 and replays the request, and the reauthentication middleware handles 403 + 40024 before a sensitive operation. React views call the API without reimplementing those security flows.
+All backend requests in `web-react/` go through a strongly typed `openapi-fetch` client mounted with three middlewares for authentication, token refresh, and sensitive-operation reauthentication. Business pages simply call wrapped API functions without manually attaching tokens, retrying 401 responses, or managing CSRF headers.
 
-> Prerequisite: complete the [endpoint step in the tutorial](/frontend-react/getting-started#_4-add-the-real-endpoint-and-its-types).
+## Request Pipeline Overview
 
-## Trace one position request first
-
-Open the browser network panel, then visit Position Preview. Select `/api/v1/sys/position/page` and confirm that the query contains `Current=1` and `Size=20`, the headers carry the current access token, and the response envelope has a numeric `code`. Clicking Refresh should add exactly one request to the same path.
-
-The page assembled neither a URL nor a token. The complete request comes from `positionApi → client → middleware → fetch`; the sections below explain that chain from the generated contract outward.
-
-## Panorama
+An API request passes through four layers from type generation to page consumption:
 
 ```text
-后端 OpenAPI (/openapi/v1.json)
-  │  npm run gen:api
+Backend OpenAPI document (/openapi/v1.json)
+  │  npm run gen:api (node scripts/gen-api.mjs)
   ▼
-src/api/schema.d.ts        generated types (paths, do not hand-edit)
+src/api/schema.d.ts      Auto-generated OpenAPI types (read-only; never hand-edit)
   │
   ▼
-src/api/client.ts          typed client + auth/refresh/reauth middleware
+src/api/client.ts        Typed client + auth / refresh / reauth middlewares
   │
   ▼
-src/api/index.ts           API functions grouped by domain, one shape: client.X(...).then((r) => unwrap<T>(r))
+src/api/index.ts         API functions grouped by domain, unwrapped via unwrap<T>
   │
   ▼
-views                       catch ApiError, display via translateError
+src/views/**             Calls domain APIs, catches ApiError, displays via translateError
 ```
 
-The bottom two rows happen after the response comes back. Every API function in `src/api/index.ts` has the single shape `client.X(...).then((r) => unwrap<T>(r))`, where `unwrap` collapses the backend envelope into a result or throws `ApiError`; the view layer catches it and turns it into display text. Those two rows belong to [Talking to the backend response](/frontend-react/api-contract). Here the story stops at `client.ts`: how a request goes out carrying its types and its token.
+For response unwrapping, pagination conversion, and error code localization after the response arrives, see [Response Contract and Error Codes](/frontend-react/api-contract).
 
-## Regenerating the contract: `gen:api`
+## Generating OpenAPI Types: `gen:api`
+
+After backend endpoints or DTOs change, keep the backend running and execute from `web-react/` (or with `--prefix web-react` from the repository root):
 
 ```bash
-npm run gen:api   # openapi-typescript http://localhost:5100/openapi/v1.json -o src/api/schema.d.ts
+npm run gen:api
 ```
 
-- The backend has to be running first. The script pulls `/openapi/v1.json` from a live server, at the address hard-coded into this line of `package.json`, defaulting to `http://localhost:5100`.
-- `src/api/schema.d.ts` is a **generated artifact** — don't hand-edit it. When a backend endpoint or DTO changes, regenerate; anything you edit by hand is silently overwritten on the next run.
-- The client's `createClient<paths>()` uses that file as its type source. So on every `client.GET/POST/PUT/DELETE` call, the whole chain — path params, query params, request body, response shape — is typed off the backend's real contract.
+`gen:api` in `package.json` runs `node scripts/gen-api.mjs`. It reads `TENON_API_TARGET` (default `http://localhost:5100`), requests `${TENON_API_TARGET}/openapi/v1.json` directly from Node, and writes the output to `src/api/schema.d.ts`:
+
+```bash
+# When the backend runs on a custom port or host
+TENON_API_TARGET=http://localhost:5200 npm --prefix web-react run gen:api
+```
+
+Key details:
+
+- **Unaffected by browser CORS**: `gen-api.mjs` calls the backend directly from Node without going through the browser or the Vite dev proxy.
+- **Never edit `src/api/schema.d.ts` by hand**: The file is a generated artifact and is overwritten on the next `gen:api` run.
+- **End-to-end type safety**: `createClient<paths>()` uses `schema.d.ts` as its type source, so TypeScript validates all path parameters, query parameters, request bodies, and response payloads.
 
 <a id="the-typed-client-and-its-two-middlewares"></a>
-## The typed client and its three middlewares
+## Client Instances and Three Middlewares
+
+`web-react/src/api/client.ts` creates two client instances backed by the same OpenAPI types:
 
 ```ts
 const baseUrl = import.meta.env.VITE_API_BASE ?? ''
 const rawTransport = globalThis.fetch
+
 const client = createClient<paths>({ baseUrl, fetch: rawTransport, credentials: 'include' })
-// Refresh-only client: no middleware attached, so a 401 on the refresh request itself has no way to recurse.
 const bare = createClient<paths>({ baseUrl, fetch: rawTransport, credentials: 'include' })
 ```
 
-`baseUrl` defaults to empty. The schema's path keys already carry `/api/v1`, and `/api` is same-origin; in dev Vite proxies it to the backend, in production a reverse proxy or the backend's own static hosting takes over. You only set `VITE_API_BASE` when the frontend and the API genuinely live on different origins.
+- **`baseUrl` defaults to empty**: OpenAPI paths already include the `/api/v1` prefix, so requests use same-origin relative URLs by default (forwarded by the Vite proxy in development and usually by a reverse proxy or backend static hosting in production). Set `VITE_API_BASE` only when frontend and backend are deployed on different origins.
+- **`credentials: 'include'`**: Ensures the browser sends the HttpOnly refresh cookie and CSRF cookie automatically in cookie session mode.
+- **`bare` is reserved for token refresh**: `client` attaches `authMiddleware`, `refreshMiddleware`, and `reauthMiddleware` in order, while `bare` has no middlewares—guaranteeing that a 401 from the refresh endpoint itself never recurses into the refresh flow.
+- **`rawTransport` enables safe replays**: After a 401 refresh or 403 reauthentication succeeds, the original request is replayed directly through native `fetch` instead of re-entering `client`'s middleware chain, preventing infinite loops at the root.
 
-`rawTransport` grabs the native `globalThis.fetch` and holds onto it. Both clients use it as their underlying transport, and the replay calls it directly too — not through `client` — so the attached middleware chain never runs a second time on the replayed request.
+### 1. Authentication Middleware (`authMiddleware`)
 
-`credentials: 'include'` lets cookie sessions carry the HttpOnly refresh cookie. All three middlewares attach only to `client`, in auth, refresh, reauthentication order; `bare` is reserved for refresh calls.
-
-### The auth middleware
+Before each request leaves, this middleware synchronously reads the current access token from Zustand and the browser's CSRF cookie, writing them to the request headers:
 
 ```ts
 const authMiddleware: Middleware = {
@@ -70,20 +78,19 @@ const authMiddleware: Middleware = {
 }
 ```
 
-The token is read through `useUserStore.getState()` when the request leaves, so every request receives the latest value. Middleware runs outside React rendering and cannot call hooks; Zustand's `getState()` provides the synchronous component-external read. `attachCsrf()` also copies the readable `tenon_csrf` cookie into `X-Tenon-CSRF`; with no cookie, it adds no header.
+Because middlewares run outside React components, the latest token is read directly with `useUserStore.getState()`. `attachCsrf()` reads the readable `tenon_csrf` cookie and sets the `X-Tenon-CSRF` header; when cookie session mode is not active (no such cookie exists), no CSRF header is added.
 
-### The 401 refresh middleware, and why the replay needs a clone
+### 2. 401 Token Refresh Middleware (`refreshMiddleware`)
 
-This is the least obvious part of `client.ts`. The problem is the `Request` body: it's a stream, readable only once. After a POST/PUT request is hit with a 401, the flow has to refresh the token first and then replay the same request — but by the time the response comes back, `fetch` has already drained the original body, and replaying it as-is would send an empty body.
+A `Request` body is a single-use readable stream. When a `POST` or `PUT` request receives a 401, the first `fetch` has already drained its body, so replaying the original request directly would send an empty payload.
 
-The fix is to clone the request **before** it actually goes out, while the body stream is still untouched:
+Before sending any non-`GET`/`HEAD` request, `refreshMiddleware` saves an untouched `request.clone()` in a `WeakMap<Request, Request>` (which is garbage-collected automatically once the request finishes):
 
 ```ts
 const replayable = new WeakMap<Request, Request>()
 
 const refreshMiddleware: Middleware = {
   onRequest({ request }) {
-    // Only write requests with a body need a replayable copy; GET/HEAD have no body to lose.
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       replayable.set(request, request.clone())
     }
@@ -97,93 +104,67 @@ const refreshMiddleware: Middleware = {
 
     if (!(await refreshOnce())) {
       useUserStore.getState().clear()
+      const { useAuthStore } = await import('@/stores/auth')
+      useAuthStore.getState().reset()
       gotoLogin()
       return response
     }
 
     const base = replayable.get(request) ?? request
-    const retry = new Request(base, { headers: new Headers(base.headers) })
+    const retry = new Request(base, { headers: new Headers(base.headers), credentials: base.credentials })
     retry.headers.set('Authorization', `Bearer ${useUserStore.getState().accessToken}`)
+    attachCsrf(retry.headers)
     return rawTransport(retry)
   },
 }
 ```
 
-`Request.clone()` splits the underlying body stream in two, each half independently readable. The original request goes out as usual; the untouched clone is stored in a `WeakMap` keyed by the original `Request` instance, and openapi-fetch carries that same instance all the way through to `onResponse`. Once the request finishes, the `WeakMap` entry is collected automatically — no manual cleanup.
+Full sequence on receiving a 401:
 
-On a 401, in order:
+1. **Skip login and refresh endpoints**: A 401 from `/api/v1/auth/login` or `/api/v1/auth/refresh` indicates invalid credentials and is passed straight through.
+2. **Coalesce concurrent refresh calls**: When multiple requests expire at once and return 401, `refreshOnce()` reuses a single in-flight refresh Promise so `/api/v1/auth/refresh` is called only once, clearing the cached Promise as soon as it settles.
+3. **Refresh according to session mode**: `doRefresh()` calls `bare.POST('/api/v1/auth/refresh', ...)`. In cookie session mode, it sends an empty string for `refreshToken` (the backend reads the HttpOnly cookie) and attaches `X-Tenon-CSRF` manually; in standard token mode, it sends `userStore.refreshToken`.
+4. **Clear state and redirect on failure**: Clears both the `user` store and `auth` store (preventing stale `routesReady` state) and navigates to `/login` via `window.location.assign('/login')`.
+5. **Replay on success**: Retrieves the pre-cloned request (or reuses the original for `GET`/`HEAD`), updates the `Authorization` and CSRF headers, and replays it via `rawTransport`.
 
-1. **Skip the refresh and login endpoints themselves**: a 401 from `/auth/refresh` or `/auth/login` is a genuine credential failure, not an expired token; feeding it into the refresh flow would loop forever.
-2. **`refreshOnce()` coalesces concurrent refreshes**: when several requests hit a 401 at the same moment, only one `/auth/refresh` fires and everyone awaits the same promise:
-   ```ts
-   let refreshing: Promise<boolean> | null = null
-   function refreshOnce(): Promise<boolean> {
-     refreshing ??= doRefresh().finally(() => { refreshing = null })
-     return refreshing
-   }
-   ```
-3. **Refresh fails** (body mode has no refresh token, the network fails, `code` is non-zero, or `data` is absent): clear user and authorization state, then let `gotoLogin()` perform a full-page `window.location.assign('/login')`. `client.ts` therefore never imports the router and cannot form a static cycle. An empty local refresh token is normal in cookie mode because that token lives in an HttpOnly cookie.
-4. **Refresh succeeds**: rebuild the request from the clone saved before it went out, attach the freshly refreshed token, and replay it through the bare **`rawTransport(retry)`**. GET/HEAD had no clone, so the original request is used directly. Going through `client.GET/POST(...)` again is deliberately avoided: that would rerun the middleware chain on the replay, and if the new token were also rejected, another 401 would recurse into the next refresh.
+After reloading a page in cookie session mode, the router guard also calls `tryRestoreCookieSession()` exported from `client.ts`, reusing `refreshOnce()` to restore the in-memory access token silently.
 
-### Why `doRefresh` uses `bare`, not `client`
+### 3. 403 Sensitive-Operation Reauthentication Middleware (`reauthMiddleware`)
 
-```ts
-async function doRefresh(): Promise<boolean> {
-  const user = useUserStore.getState()
-  const cookie = isCookieSession(user)
-  if (!cookie && !user.refreshToken) return false
+High-risk write endpoints may respond with HTTP 403 and business error code `40024`, asking the user to re-verify their identity with a password or verification code.
 
-  const headers: Record<string, string> = {}
-  const csrf = readCsrfCookie()
-  if (csrf) headers[AUTH_CSRF_HEADER] = csrf
+When `reauthMiddleware` detects a 403 whose JSON body has `code === 40024`:
 
-  const { data, error } = await bare.POST('/api/v1/auth/refresh', {
-    body: { refreshToken: cookie ? '' : user.refreshToken },
-    headers,
-  })
-  const envelope = data as { code?: number; data?: unknown } | undefined
-  if (error || !envelope || envelope.code !== 0 || !envelope.data) return false
+1. Calls `requestReauth()` to open the global `<ReauthModal />`;
+2. If the user cancels or verification fails, returns the original 403 response to the caller;
+3. If verification succeeds, replays the pre-cloned request once through `rawTransport` with the latest token, CSRF header, and loop-prevention header `X-Tenon-Reauth-Retry: 1`. If the replayed request still returns 403, the presence of that retry header prevents reopening the modal.
 
-  useUserStore.getState().setSession(envelope.data as Parameters<typeof user.setSession>[0])
-  return true
-}
-```
+## Local Dev Proxy and Production Deployment
 
-`bare` is a second `openapi-fetch` client built from the same schema, but with no middleware attached. Running the refresh through `bare` can't recurse: even if the refresh itself fails — the `refreshToken` has also expired and the endpoint answers 401 — that 401 never reaches `refreshMiddleware.onResponse`, because `bare` has no middleware chain to recurse through. The URL check in `onResponse` that skips `/auth/refresh` and `/auth/login` is only a second line of defense, incidentally covering a login failure made through `client`. The real reason the refresh request can't recurse is that it's simply not on `client`'s middleware chain.
-
-### The 403 reauthentication middleware
-
-Some sensitive endpoints answer with 403 and business code 40024 to require another proof of identity. `reauthMiddleware` handles only that response, calls `requestReauth()`, and replays the saved request once after success. The replay carries `X-Tenon-Reauth-Retry: 1`, preventing a second 40024 from creating a loop. Cancellation or failure leaves the original response intact. It shares the request clone captured by the refresh middleware, so a sensitive operation with a body does not lose data on retry.
-
-## The dev proxy and CORS
-
-The typed client assumes the browser reaches `/api` same-origin: `client`'s `baseUrl` is empty, the request goes to what looks like a relative URL, and nothing about cross-origin is handled. `gen:api` is different — it never goes through the browser at all: Node fires the command straight at the hard-coded `http://localhost:5100/openapi/v1.json`, bypassing the dev proxy, so CORS never enters the picture. When the backend isn't on 5100, you edit that line in `package.json`; `TENON_API_TARGET` has no effect on it. In local dev the backend runs on `:5100` and the dev server on `:5174` — different ports, so something has to bridge the gap.
-
-That bridge is the dev proxy in `vite.config.ts`:
+Browser requests target same-origin `/api/*` and `/hub` by default. In local development, the proxy in `web-react/vite.config.ts` forwards them to the backend:
 
 ```ts
 const apiTarget = process.env.TENON_API_TARGET ?? 'http://localhost:5100'
 
 server: {
   port: 5174,
+  strictPort: true,
   proxy: {
     '/api': { target: apiTarget, changeOrigin: true },
     '/openapi': { target: apiTarget, changeOrigin: true },
-    '/hub': { target: apiTarget, changeOrigin: true, ws: true }, // SignalR notification hub
+    '/hub': { target: apiTarget, changeOrigin: true, ws: true },
   },
-},
+}
 ```
 
-It forwards `/api/*` and `/openapi/*` from `:5174` to the backend; `/hub` is the WebSocket channel for SignalR real-time notifications, and `ws: true` proxies the upgrade too. The browser only ever sees a single origin, `:5174`, so there's no cross-origin problem. The target defaults to `http://localhost:5100`; when the backend is elsewhere, set `TENON_API_TARGET` before starting Vite.
+Because the browser communicates only with `http://localhost:5174`, local development avoids CORS blocks. To target a backend running elsewhere, set `TENON_API_TARGET` before starting Vite (the same environment variable applies to both the Vite proxy and `gen:api`).
 
-What happens without this proxy? The typed client's requests and the `gen:api` schema pull would both hit the backend's own origin directly. The backend's CORS defaults to deny-all, so the response is rejected by the browser (or by `gen:api`'s fetch) before it ever reaches `unwrap` or `openapi-typescript`. It's this proxy that makes the request layer's "same-origin" premise hold locally.
-
-::: tip There is no proxy in production
-The `npm run dev` proxy exists only during development. A production build is plain static files in `web-react/dist`, and how requests reach the backend is something you solve at deploy time: the backend hosts the frontend assets, or nginx/Caddy reverse-proxies them — both same-origin, no CORS to configure. Only when the frontend and backend are truly cross-origin — the frontend on a CDN, the backend on its own domain — do you touch `TenonAdmin:Api:Cors:AllowedOrigins`; see [Deployment route C: true cross-origin](/guide/deployment/route-c).
+::: tip Proxying and CORS in production
+The Vite proxy applies only to local development (`npm run dev`) and local preview (`npm run preview`). Production builds output static files in `web-react/dist`; keep frontend and backend same-origin via backend static hosting or an Nginx/Caddy reverse proxy. If you deploy them across separate domains, configure `VITE_API_BASE` on the frontend and `TenonAdmin:Api:Cors:AllowedOrigins` on the backend—see [Deployment Guide](/guide/deployment/) and [Traditional Deployment](/guide/deployment/traditional).
 :::
 
-## Verify the request path in the browser
+## Integration Self-Check
 
-After login, open the browser network panel and perform one protected read and one write. The read should carry the latest `Authorization` header; in cookie-session mode the write should also carry `X-Tenon-CSRF`. Expire the access token and repeat the request: the panel should show one refresh followed by a successful replay of the original request, even when several requests fail concurrently. If refresh fails, the Zustand session should clear and the browser should perform a full-page return to login rather than retain stale state and keep issuing 401 responses.
-
-For the full server config and local aliases, see [Project structure and startup](/frontend-react/structure).
+- In the browser network panel, protected endpoints include the latest `Authorization: Bearer ...` header; write requests in cookie session mode also carry `X-Tenon-CSRF`.
+- When multiple requests fire after the access token expires, only one `/api/v1/auth/refresh` appears in the network panel, followed by automatic successful replays of each business request.
+- When the refresh token is invalid, the frontend clears `user` and `auth` state and redirects to `/login` without entering a retry loop.

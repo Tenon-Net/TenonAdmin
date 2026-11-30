@@ -1,147 +1,158 @@
 # 路由与动态菜单
 
-web-react 的路由表是一个从菜单树派生出来的普通数组，交给 `useRoutes` 渲染。菜单树一变，React 重渲染、重新匹配路由，用不着命令式 `addRoute`，也没有 Vue 版重解析当前 URL 那一步。路由有两个源：构建期写死的静态壳，和登录后按菜单树派生的动态路由。
-
-门户凭什么决定进哪个应用、守卫怎么把两套路由缝起来，都归[多应用门户与守卫](/zh/frontend-react/portal-guards)，这页不碰。
+`web-react/` 的路由表由静态壳与动态菜单两部分组合而成，直接交给 React Router 的 `useRoutes` 渲染。登录、切换应用或刷新页面后，只要 Zustand 中的 `menuTree` 更新，`useRoutes` 就会自动重新计算并匹配当前 URL，无需手工维护业务路由表。
 
 ```text
-静态路由(App.tsx / Protected.tsx)          动态路由(buildRoutes ← menuTree)
-  ├─ /login  /oauth/callback  公开           useRoutes([ ...buildRoutes(menuTree) ])
-  └─ /*  → <Protected>                        对每个 Menu 节点:
-        ├─ /module  选择器,壳外                 component 字符串 → /src/views/**/*.tsx
-        └─ <LayoutShell>                          menuToRouteDescriptors  决策哪些节点
-              ├─ ...buildRoutes(menuTree)          buildRoutes             落成 RouteObject
-              ├─ /personal/*  5 个静态页
-              ├─ /  → <Navigate to={home}>
-              └─ *  → <NotFoundPage>
-
-构建期写死,部署间不变。                       menuTree 一变(登录/切应用/F5)即重新派生。
+顶层路由（App.tsx）
+  ├─ /login              登录页（公开）
+  ├─ /oauth/callback     第三方登录回调（公开）
+  ├─ /mfa/bind           多因素认证绑定（公开）
+  └─ /*  → <Protected>
+        ├─ /module       应用选择页（全屏，不进布局壳）
+        └─ <LayoutShell>
+              ├─ ...buildRoutes(menuTree)   菜单派生的动态路由
+              ├─ ...buildDetailRoutes()     约定式详情页路由
+              ├─ <PersonalLayout>           个人中心二级布局（5 个子页）
+              ├─ /personal/notice           消息通知页
+              ├─ /  → <Navigate to={home}>  应用首页重定向
+              └─ *  → <NotFoundPage>        壳内 404
 ```
 
-「派生」这个词是关键。Vue 那边动态路由靠 `router.addRoute` 一条条命令式挂上去，重建后当前 URL 还得手动重解析。React 这边路由是 `menuTree` 的纯函数结果，`useRoutes(routes)` 随 `menuTree` 变化自动重新匹配，不存在「路由挂上了、当前 URL 却没重新匹配」的空窗。
+## 静态路由结构
 
-> 前置：先完成[入门教程的菜单接通步骤](/zh/frontend-react/getting-started#_3-用菜单把文件变成路由)。
-
-## 先验证一次动态路由
-
-打开教程中的「岗位预览」，复制 `/example/position-preview`，再刷新浏览器。页面仍能回来，说明恢复会话后 `menuTree` 重新到位，`useRoutes` 又从它派生出了同一条路由。去菜单管理对照组件路径，它应恰好对应 `src/views/example/position-preview/index.tsx`，但不包含前缀和后缀。
-
-这次操作已经包含路由构建的三个输入：菜单给 URL，组件路径找文件，当前应用提供菜单树。下面再解释静态壳、描述符和 `RouteObject` 怎样分工。
-
-## 静态路由
-
-静态路由分两层。最外层在 `App.tsx`：`/login` 和 `/oauth/callback` 是公开页，其余全部 `/*` 交给 `<Protected>`。受保护区里再排一层：
+公开路由定义在 `web-react/src/App.tsx`，受保护区内的静态路由定义在 `web-react/src/router/Protected.tsx` 的 `DynamicRoutes` 中：
 
 ```tsx
-useRoutes([
-  // 选择器全屏,不进布局壳
-  { path: '/module', element: <ModuleChooser /> },
-  {
-    element: <LayoutShell />,
-    children: [
-      ...buildRoutes(menuTree),            // 菜单派生的动态路由
-      { path: '/personal/profile',  element: <ProfilePage /> },
-      { path: '/personal/password', element: <PasswordPage /> },
-      { path: '/personal/notice',   element: <NoticePage /> },
-      { path: '/personal/sessions', element: <SessionsPage /> },
-      { path: '/personal/bindings', element: <BindingsPage /> },
-      { path: '/', element: <Navigate to={home} replace /> },   // home 随 menuTree 派生
-      { path: '*', element: <NotFoundPage /> },
-    ],
-  },
-])
+const routes = useMemo(
+  () => [
+    { path: '/module', element: <ModuleChooser /> },
+    {
+      element: <LayoutShell />,
+      children: [
+        ...buildRoutes(menuTree),
+        ...buildDetailRoutes(),
+        {
+          element: lazyEl(PersonalLayout),
+          children: [
+            { path: '/personal', element: <Navigate to="/personal/profile" replace /> },
+            { path: '/personal/profile', element: lazyEl(ProfilePage) },
+            { path: '/personal/password', element: lazyEl(PasswordPage) },
+            { path: '/personal/security', element: lazyEl(SecurityPage) },
+            { path: '/personal/sessions', element: lazyEl(SessionsPage) },
+            { path: '/personal/bindings', element: lazyEl(BindingsPage) },
+          ],
+        },
+        { path: '/personal/notice', element: lazyEl(NoticePage) },
+        { path: '/', element: <Navigate to={home} replace /> },
+        { path: '*', element: lazyEl(NotFoundPage) },
+      ],
+    },
+  ],
+  [menuTree, home],
+)
+return useRoutes(routes)
 ```
 
-几处取舍是刻意的：
+几处关键约定：
 
-- **`/` 不写死跳转目标。** 落点是 `<Navigate to={home}>`，`home` 由 `homePath(authStore)` 经 `useMemo` 依赖 `menuTree` 算出来。菜单树没就绪时 `home` 回落 `/module`，就绪后自动指向当前应用首页。写死一个静态 `redirect` 会在菜单树还没建好时就算错落点。
-- **404 挂在壳内。** `*` 是 `<LayoutShell>` 的子路由，打错一个 URL 时侧边栏、标签栏、退出按钮照样在，不会把人甩到一个光秃秃的页面外面去。
-- **`/module` 排在动态 `*` 前面能赢，靠的不是数组顺序。** react-router 按路由特异性排名裁决，静态段 `/module` 天然比通配 `*` 特异，挪到数组末位仍然赢（实测过）。写在最前只是给人读的。
-- **personal 五页是静态路由，不是菜单项。** 它们在后端都走 `[ActiveSession]`，任何登录用户都能读，不需要具体权限码。做成菜单反而得先种子它、再逐个角色授权，纯属多余功课。入口在顶栏用户下拉和通知铃铛，不在侧边栏菜单里。
+- **根路径 `/` 动态重定向**：目标 `home` 由 `homePath()` 根据当前应用和 `menuTree` 实时计算。菜单尚未加载或应用没有配置任何菜单时回退到 `/module`，加载完成后自动跳转到当前应用首页。
+- **404 留在布局壳内**：通配路由 `*` 挂在 `<LayoutShell>` 之下。用户输入错误地址时，顶栏、侧边栏和标签页仍然保留，方便直接切回正常页面。
+- **静态段 `/module` 优先于通配 `*`**：React Router 按路由特异性匹配，精确路径 `/module` 始终优先于通配符 `*`，不会误落入布局壳的 404 页面。
+- **个人中心不走菜单配置**：个人资料、修改密码、安全设置、登录会话、第三方绑定和消息通知这 6 个页面对所有已登录用户开放（后端使用 `[ActiveSession]` 校验），通过顶栏头像菜单和通知铃铛进入，不需要在菜单管理中配置和逐角色授权。
 
-## 动态路由：菜单树 → 真实路由
+## 动态路由：从菜单树生成页面路由
 
-`<LayoutShell>` 下的菜单页来自 `buildRoutes(menuTree)`。这个函数把菜单树拍平，对每个 `type` 为 `MenuType.Menu` 的节点算出一条路由。目录 `Catalog` 只组织层级、不落地成页，按钮 `Button` 不是路由，两者都跳过。约定很直接：菜单的 `component` 字段就是相对 `src/views` 的文件路径去掉 `.tsx` 后缀。比如 `system/user/index` 对应 `/src/views/system/user/index.tsx`。非菜单详情页由后面的 `detail.tsx` 约定补进同一个布局壳。
+`buildRoutes(menuTree)` 会把后端返回的菜单树拍平，只为类型为 `MenuType.Menu` 且带有 `path` 的节点生成路由。目录（`Catalog`）只负责侧边栏层级分组，按钮（`Button`）只用于权限控制，两者都不会生成路由。
 
-### 决策与落地分成两层
+路由构建拆为两层：
 
-`buildRoutes` 内部拆成两块，各管一件事：
+- **决策层（`web-react/src/router/menuRoutes.ts`）**：`menuToRouteDescriptors(tree, hasView)` 判断每个菜单节点应该生成普通页面（`view`）、内嵌页面（`iframe`）、缺失提示（`missing`）还是直接跳过（如外链）。决策逻辑不直接依赖文件系统或全局对象，便于单元测试。
+- **渲染层（`web-react/src/router/buildRoutes.tsx`）**：`buildRoutes` 将描述符转换成 React Router 的 `RouteObject`，普通页面用 `React.lazy` 和 `Suspense` 按需加载，并缓存懒加载组件实例避免重复创建；`handle` 中保留路由名、标题和图标供布局壳读取。
 
-```ts
-// menuRoutes.ts —— 决策:哪些节点建路由、建成什么(view / iframe / missing)
-menuToRouteDescriptors(tree, hasView): RouteDescriptor[]
+### 组件路径映射规则
 
-// buildRoutes.tsx —— 落地:描述符 → react-router 的 RouteObject
-//   view    → React.lazy + Suspense 包的页面
-//   iframe  → 通用 IframeView
-//   missing → 可诊断的 MissingRoute
+`buildRoutes.tsx` 使用 Vite 的 `import.meta.glob` 扫描 `src/views/**/*.tsx` 建立组件映射表。菜单的 `component` 字段只需填相对于 `src/views/` 的路径并去掉 `.tsx` 后缀，例如：
+
+```text
+菜单 component：system/user/index
+对应本地文件：  web-react/src/views/system/user/index.tsx
 ```
 
-两层的职责不同：`menuToRouteDescriptors` 只判断节点应该成为页面、iframe、外链、缺失组件还是被忽略；`buildRoutes` 再把描述符落成 react-router 的 `RouteObject`。判断组件是否存在的 `hasView` 与缺失告警的 `warn` 通过参数传入，因此决策层不依赖 `import.meta.glob` 或 `console`。
+`buildRoutes.tsx` 同时导出 `viewComponentPaths`，把扫描到的合法页面路径直接提供给「菜单管理」表单的组件路径下拉框，减少手写路径出错的概率。
 
-### 组件路径就是文件路径，下拉不靠手敲
+如果菜单配置了不存在的 `component`，路由仍然会注册，但页面会渲染 `MissingRoute` 告警组件，并在控制台输出 `console.warn` 指出缺失的路径，比直接显示 404 更容易排查问题。
 
-能落地成页面的组件由 `import.meta.glob('/src/views/**/*.tsx')` 收集成一张映射表。`component` 字段拿去比对这张表，命中就取它的懒加载 loader。管理员配菜单时不用手敲这个路径：`buildRoutes.tsx` 导出 `viewComponentPaths`，把 glob 表里每个合法键反推成同样格式的 `component` 字符串，喂给菜单管理表单的「组件路径」下拉。下拉从 glob 反推，天然不会和真实文件漂移。
+### 扫描排除清单
 
-### 组件缺失：留一条可诊断的路由
-
-`component` 在 glob 表里找不到时，路由仍然保留，只是渲染成 `MissingRoute`：页面上一行 `role="alert"` 的告警，写明缺的是哪个组件，同时控制台打一条 `console.warn`。Vue 侧采用相同处理。留一条看得见的诊断，比把用户送进没有上下文的 404 好排查。配菜单时用上面那个下拉，通常不会走到这条分支。
-
-### glob 排除表：静态页别混进动态 import
-
-那张 glob 有一串排除项，不是随手加的：
+`import.meta.glob` 显式排除了几类不应作为菜单目标的文件：
 
 ```ts
-import.meta.glob([
+const views = import.meta.glob<ViewModule>([
   '/src/views/**/*.tsx',
   '!/src/views/**/*.spec.tsx',
-  '!/src/views/login/**',    '!/src/views/module/**',
-  '!/src/views/oauth/**',    '!/src/views/error/**',
-  '!/src/views/embed/**',    '!/src/views/personal/**',
+  '!/src/views/**/components/**',
+  '!/src/views/login/**',
+  '!/src/views/module/**',
+  '!/src/views/oauth/**',
+  '!/src/views/error/**',
+  '!/src/views/embed/**',
+  '!/src/views/personal/**',
   '!/src/views/_placeholder/**',
   '!/src/views/**/detail.tsx',
 ])
 ```
 
-登录页、应用选择页、OAuth 回调、404、个人五页都在别处被**静态** import，iframe 视图由 `buildRoutes` 静态 import，`_placeholder` 是内部占位。`detail.tsx` 则交给独立的详情 glob，不进入菜单组件下拉。少了这些排除项，同一个文件可能被两种入口重复 import，Vite 无法 code-split；管理员也可能选到缺少必要上下文的页面。加静态路由页或新的约定页面时，要同步维护排除表。
+- 测试文件（`*.spec.tsx`）和页面内部子组件目录（`**/components/**`）不能作为独立菜单页。
+- `login/`、`module/`、`oauth/`、`error/`、`embed/`、`personal/` 均已通过静态路由或专用入口引入；如果再被动态 `glob` 扫进异步分包，既会影响打包拆包，也会让管理员在菜单下拉里选到缺少上下文的内部页。
+- `**/detail.tsx` 交由独立的详情路由机制处理。
 
-## 外链与内嵌页：没有新的菜单类型
+新增静态路由页面时，记得同步把对应目录加入上述排除清单。
 
-`MenuType` 只有 `Catalog`/`Menu`/`Button` 三种。外链和 iframe 内嵌都没有新增枚举值，而是复用既有的 `Path`/`Component` 两个字段，靠 `isHttpUrl()`（判断字符串是不是 `http(s)://` 开头）区分意图。
+## 外链与内嵌 iframe 菜单
 
-| 想要的效果 | 怎么配 | 运行时怎么处理 |
-| --- | --- | --- |
-| 外链菜单 | `Path` 填完整 URL，`Component` 留空 | `buildRoutes` 跳过，不建路由；菜单里照常显示，点击由布局侧 `window.open` |
-| 内嵌 iframe 菜单 | `Path` 填内部路径，`Component` 填完整 URL | 建一条通用 `IframeView` 路由，`Component` 里的 URL 当 `src` 传进去 |
+菜单类型只有 `Catalog`、`Menu`、`Button` 三种。外链跳转与内嵌 iframe 不需要新增菜单类型，而是通过 `isHttpUrl()` 判断 `path` 或 `component` 是否以 `http://` 或 `https://` 开头来区分：
 
-外链这一条有个不对称：`buildRoutes` 把外链跳过不建路由，`menuItems` 却照常把它放进菜单、`key` 就是那个 URL。理由是外链要在菜单里看得见、点得动，但它不该占一条内部路由。点击时靠 `isHttpUrl(key)` 认出来，`window.open` 新标签打开。
+| 使用场景 | 菜单配置方式 | 运行时行为 |
+|---|---|---|
+| 新标签页打开外部链接 | `path` 填完整 `http(s)://...` URL，`component` 留空 | `buildRoutes` 跳过不建内部路由；侧边栏照常展示菜单项，点击后调用 `window.open` 在新标签打开 |
+| 在后台布局内嵌入外部页面 | `path` 填内部路由路径（如 `/docs/help`），`component` 填完整 `http(s)://...` URL | 自动生成一条内部路由，渲染通用 `IframeView` 组件并将 `component` 作为 `src` 传入 |
 
-iframe 这边 React 省了 Vue 的一处小心思。Vue 版把 URL 存进 `route.meta.iframeSrc`，还得在 `setup` 里只取一次快照，防止 `keep-alive` 缓存复用时 `src` 被响应式重算成空。React 这边 `src` 是建路由时就钉死在 `<IframeView src={...} />` 上的 prop，缓存命中时元素原样复用、prop 不会变，没有那个响应式重算的口子要堵。
+## 约定式详情页路由
 
-## 页面缓存：手写的 keep-alive
+如果某个业务需要独立 URL、支持刷新深链或同时在标签栏打开多条记录的详情页，可以在模块目录下直接新建 `detail.tsx`。`web-react/src/router/detailRoutes.tsx` 会自动扫描 `src/views/**/detail.tsx` 并注册为 `/<目录路径>/:id/detail`：
 
-React 没有 Vue `<keep-alive>` 的对等物，模板用 `KeepAliveOutlet` 实现缓存。它以 `Map<path, 元素>` 保存需要缓存的已开标签，非活动页用 `display:none` 隐藏而不卸载。切走再切回时，组件树、滚动位置和未提交表单仍在。标记为 `noCache` 的详情等瞬时页不进入这个 Map，离开即卸载，复访时重新挂载并取数。标签关闭后，对应缓存按 `aliveKeys` 逐出。
+```text
+文件路径：web-react/src/views/system/user/detail.tsx
+自动路由：/system/user/:id/detail
+```
 
-和 Vue 最大的差别在「按什么匹配缓存」。Vue 的 `<keep-alive :include>` 按组件的 `name` 匹配，而 `src/views/**` 下几十个 `index.vue` 推断出的 `name` 会撞车、也对不上路由名，Vue 只好用 `namedPage` 给每个页面补一个等于路由名的显式 `name`。React 这边缓存直接按路由 `path` 存进 `Map`，`path` 本来就唯一，那套 `namedPage` 的具名机制整个用不上。
+详情页遵循以下规则：
 
-刷新一个标签（`refreshTab`）要强制重挂，光删缓存不够。store 置一个 `excludeKey` 并递增 `reloadKey`，`KeepAliveOutlet` 监听到就给这个 path 的 div `key` 换一个版本号，再删它的缓存条目。`key` 一变 React 才会卸载重挂；只删 Map、`key` 不变的话，React 会复用同一个 fiber，状态清不掉。
+- 路由参数名固定为 `id`，组件内通过 `useParams()` 读取；
+- 无需在后台「菜单管理」里新增菜单记录，硬刷新和直接访问链接都能正常匹配；
+- 标签页按完整 `pathname` 区分，因此可以同时打开多条不同 ID 的详情标签；
+- 默认标签标题取 `common.detail`，拉到记录详情后可调用 `useTabsStore.getState().setTitle(pathname, record.name)` 更新为具体名称；
+- 详情路由默认标记为 `noCache`，切换离开即卸载，再次访问重新拉取最新数据。
 
-页面切换的入场动画只挂在当前可见的那页上，用 CSS `animation` 不用 `transition`。div 从 `display:none` 变回 `block` 时 `animation` 会重跑，`transition` 跨 `display` 切换不触发，所以切走切回也有入场效果，且全程不 remount、不动缓存。
+不需要独立地址的轻量详情，优先使用抽屉或弹窗即可；只有需要可分享链接或多记录并行查看时，再新增 `detail.tsx`。如果需要自定义参数名或同目录多个详情页，改用显式静态路由。
 
-## 详情页的约定路由
+## 多标签页与页面缓存
 
-`views/**/detail.tsx` 会自动生成 `/<模块>/:id/detail` 路由。比如 `views/system/user/detail.tsx` 对应 `/system/user/:id/detail`，组件用 `useParams()` 读取固定参数 `id`。这些路由和菜单路由一起挂在 `<LayoutShell>` 下，硬刷新和深链都能重新匹配，不需要在后端菜单里再配一条详情项。
+后台内容区使用 `web-react/src/layouts/KeepAliveOutlet.tsx` 实现多标签页缓存。它通过 `Map<path, ReactNode>` 保存已打开且允许缓存的标签页元素：
 
-每个详情地址按完整 `pathname` 建标签，所以不同记录 ID 可以同时打开。默认标题是 `common.detail`，页面拿到数据后可用 tabs store 的 `setTitle` 换成记录名。详情路由标记为 `noCache`，切走就卸载，复访重新取数。需要别的参数名或同目录下多个详情页时，改用显式路由。
+- **切换保留状态**：非当前激活的缓存页使用 `display: none` 隐藏而不卸载，切走再切回时，表单草稿、筛选条件与组件内部状态都会保留。
+- **滚动位置恢复**：隐藏时自动移除隐藏页内的输入焦点，并记录 `.shell-page` 容器的滚动位置；重新切回该标签时恢复原滚动位置。
+- **不缓存页面**：标记为 `noCache` 的页面（如详情页）不进入缓存 `Map`，离开即卸载，再次打开重新挂载取数。
+- **关闭标签释放内存**：关闭标签页后，对应路由的缓存节点、滚动位置和刷新版本号会被一并清理。
+- **刷新当前标签**：点击标签栏刷新（`refreshTab`）时，`KeepAliveOutlet` 会递增该路径对应的版本号并删除缓存条目，通过变更容器 `key` 触发 React 彻底卸载并重新挂载组件。
+- **感知激活状态**：如果缓存页里有定时器、轮询或自定义动画，希望切到其他标签时暂停，可以使用 `useCachedPageActive()` 读取当前页面是否处于激活状态。
 
-这条约定没有把现有弹层改成页面。日志仍用 Drawer，通知等轻量详情仍可用 Modal；只有确实需要独立地址、可刷新深链或多记录标签时，才新增 `detail.tsx`。入口按钮照常走 `<Can>` 或 `hasPerm`，真正的数据权限仍由后端接口判定。
-
-::: tip 这两样东西不在这里
-路由链路里没有进度条（不用 NProgress 或类似的库）。`document.title` 也不由守卫按导航设，只在 `App` 启动拉站点配置时设一次，站点标题改了再由系统配置页设一次，不随每次导航联动。
+::: tip 页面标题与进度条说明
+路由跳转时不启用顶部进度条；浏览器标签页的 `document.title` 仅在应用启动读取站点配置以及系统配置保存标题时更新，不随每次路由切换变化。
 :::
 
-## 新页面接通后的检查
+## 常见问题排查
 
-给新视图配置菜单后，先从侧栏进入，再复制地址并刷新；两次都应落到同一页面。把组件路径临时改错时，页面应显示缺失路径，而不是静默丢菜单或只给 404。普通列表页输入一个未提交筛选条件，切换标签再回来，状态应保留；`detail.tsx` 页面离开后再访问则应重新取数。外链应打开新标签，iframe 菜单应留在应用壳内，这两种配置不要互换。
-
-想从零把一条链路走通，先看[目录与装配](/zh/frontend-react/structure)；两个模板的整体对照在[前端模板](/zh/guide/frontend-templates)。
+- **菜单点开后显示「缺少视图组件」**：核对菜单的 `component` 是否与 `src/views/` 下的相对路径（不含 `.tsx`）一致，并检查该文件是否位于 `components/` 等被排除目录中。
+- **直接刷新动态页面变成 404**：检查菜单是否已授予当前角色，且 `enterInitial()` 成功加载了该应用的菜单树；路由守卫与门户恢复流程见[多应用门户与路由守卫](/zh/frontend-react/portal-guards)。
+- **外链点击没反应或打成内部页面**：确认外链把完整 URL 填在 `path` 且 `component` 留空；内嵌 iframe 则把内部路径填在 `path`、完整 URL 填在 `component`。

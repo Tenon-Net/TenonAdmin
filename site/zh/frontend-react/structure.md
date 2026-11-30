@@ -1,66 +1,65 @@
 # 项目结构与启动
 
-第一次进入 `web-react/`，先把模板跑起来，再顺着入口文件定位目录。这样看到 `api/`、`router/`、`stores/` 时，每个名字都能对应到浏览器里已经发生的动作。
+`web-react/` 是基于 React 19、TypeScript、Ant Design 6、Zustand 和 React Router 7 构建的独立管理后台前端项目，使用 Vite 作为开发服务器与构建工具。了解它的目录职责、启动初始化顺序和开发代理配置，能帮你在接手业务开发时快速找到对应文件。
 
-两套模板怎么取舍、各自装了什么见[前端模板对比](/zh/guide/frontend-templates)；写页面的具体约定散在[请求流程](/zh/frontend-react/request)、[权限](/zh/frontend-react/permission)、[国际化](/zh/frontend-react/i18n)几页，这里只讲地基。
+## 快速启动
 
-> 前置：还没有接通过页面时，先完成 [React 前端入门](/zh/frontend-react/getting-started)。
-
-## 先运行，再定位入口
-
-从仓库根目录启动 React 模板：
+先确认后端服务已在 `http://localhost:5100` 运行（例如 `dotnet run --project backend/samples/MinimalHost`），再在仓库根目录启动前端：
 
 ```bash
+npm --prefix web-react install
 npm --prefix web-react run dev
 ```
 
-打开终端打印的地址并登录。浏览器里的侧栏来自 `layouts/`，当前页面来自 `views/`，网络请求经过 `api/`，刷新后恢复登录与菜单则依赖 `stores/` 和 `router/`。
+开发服务器默认监听 `http://localhost:5174`。打开浏览器登录后台后，可以在界面上直接对照各模块源码的位置：顶部栏、侧边栏和标签页在 `layouts/`，业务页面在 `views/`，接口封装在 `api/`，登录状态与界面偏好在 `stores/`，路由与守卫在 `router/`。
 
-[![React 界面与源码目录的对应关系](/screenshots/react-admin.png)](/screenshots/react-admin.png)
-
-接着打开 `web-react/src/main.tsx`，找到 token CSS、store、图标与 Markdown 初始化，再看最后的 React root。这里的顺序会影响运行结果：`@/styles/tokens.css` 若排到 `App` 后面，主题桥读取 CSS 变量时会得到空值，antd 随后静默退回默认色。
+[![React 管理后台界面](/screenshots/react-admin.png)](/screenshots/react-admin.png)
 
 ## 目录结构
 
-以下路径均相对于 `web-react/src/`。
+以下路径均相对于 `web-react/src/`：
 
 | 目录 | 职责 |
 |---|---|
-| `api/` | `client.ts`（类型化客户端及认证、刷新、再认证中间件）+ `index.ts`（按域分组的接口调用）+ 生成的 `schema.d.ts` |
-| `assets/` | 静态资源：`svg/`（本地 SVG）与 `icons.generated.json`（`gen:icons` 构建期生成的离线图标子集，非手写） |
-| `components/` | 可复用组件（DataTable、FormContainer、Can、Dict* 系列等，详见 `web-react/COMPONENTS.md`） |
-| `composables/` | 不依赖组件生命周期的模块级逻辑：门户进入与切换、SignalR 长连接及未读消息发布订阅 |
-| `hooks/` | 需要组件上下文的 React hook：`useConfirm`（二次确认 + 结果 toast，内部用 antd `App.useApp`）、`useBatchDelete`（勾选态 + 批量删除） |
-| `layouts/` | 布局壳：顶栏、侧栏、标签页、设置抽屉、菜单搜索、通知铃铛 |
-| `lib/` | 一次性初始化与运行时基座：`icons`（离线图标注册）、`markdown`（md-editor-rt 的 XSS 过滤接线）、`echarts`（按需注册图种） |
-| `locales/` | i18n 资源与 i18next 实例；业务文案放入 `ext/`，可减少同步上游时修改同一文件的冲突 |
-| `router/` | `buildRoutes`（菜单树 → `RouteObject`）、`menuRoutes`（菜单路由决策）、`detailRoutes`（约定式详情路由）、`Protected`（守卫组件）、`MissingRoute` |
-| `stores/` | Zustand 状态（`app`、`auth`、`user`、`dict`、`site`、`tabs`），各 store 按生命周期选择持久化字段 |
-| `styles/` | `tokens.css`（设计令牌）、`chrome.css`（布局壳裸 CSS + reset）、`code.css`（代码块高亮配色） |
-| `theme/` | antd 主题桥：`antd-theme`（构建 `ThemeConfig`）、`useAntdTheme`（落 `data-*` 并重建主题的 hook）、`accents`/`mix`（强调色候选与混色）、`useDocumentGrayscale`（哀悼灰阶，独立 CSS filter） |
-| `types/` | 手写领域类型（`menu.ts`、`api.ts`），UI 层消费它而不直接用 openapi 生成的 verbose 类型 |
-| `utils/` | 工具函数（`error.ts`、`chunkUpload.ts`、`tree.ts`、`ua.ts`、`url.ts`） |
-| `views/` | 页面，按模块组织 |
+| `api/` | `client.ts`（`openapi-fetch` 客户端与认证、刷新、再认证中间件）、`index.ts`（按领域分组的接口函数）、`schema.d.ts`（OpenAPI 自动生成的类型） |
+| `assets/` | `svg/`（本地自定义 SVG 图标）与 `icons.generated.json`（构建前自动生成的常用图标离线子集） |
+| `components/` | 业务高频复用组件，例如 `DataTable`、`TreeTable`、`FormContainer`、`Can`、`StatusSwitch`、`DictSelect` 等 |
+| `composables/` | 不依赖组件生命周期的模块级逻辑，包括门户初始化、应用切换和 SignalR 实时通知订阅 |
+| `hooks/` | 依赖 React 组件上下文的自定义 Hook，例如 `useConfirm`、`useBatchDelete` |
+| `layouts/` | 后台主布局壳（顶栏、侧边栏、多标签栏、页面缓存容器、设置抽屉、菜单搜索和通知铃铛）以及个人中心二级布局 |
+| `lib/` | 全局第三方能力初始化，包括离线图标注册（`icons.ts`）、Markdown 安全过滤（`markdown.ts`）和 ECharts 按需注册（`echarts.ts`） |
+| `locales/` | `i18next` 实例与中英文词典，业务项目自定义的文案放在 `locales/ext/` 下自动合并 |
+| `motion/` | 动效运行时控制与页面入场动效工具 |
+| `router/` | `buildRoutes.tsx`（菜单树转路由）、`menuRoutes.ts`（菜单路由规则）、`detailRoutes.tsx`（详情页约定路由）、`Protected.tsx`（受保护区守卫）和 `MissingRoute.tsx` |
+| `stores/` | Zustand 状态库（`app`、`auth`、`user`、`dict`、`site`、`tabs`），按需持久化到 `localStorage` |
+| `styles/` | 全局样式：`tokens.css`（设计令牌）、`motion.css`（动效变量）、`chrome.css`（布局与基础重置）和 `code.css`（代码块高亮配色） |
+| `theme/` | CSS 变量到 Ant Design 主题的桥接：`antd-theme.ts`、`useAntdTheme.ts`、`accents.ts`、`mix.ts` 与全站灰阶 `useDocumentGrayscale.ts` |
+| `types/` | 面向页面和业务层的手写领域类型（`menu.ts`、`api.ts`） |
+| `utils/` | 通用工具函数：错误翻译（`error.ts`）、分片上传（`chunkUpload.ts`）、树构建（`tree.ts`）、URL 判断（`url.ts`）等 |
+| `views/` | 按业务模块划分的页面组件 |
 
-`src/` 之上还有两个文件：入口 `main.tsx` 和根组件 `App.tsx`。装配拆成两半：`main.tsx` 管全局单例与副作用，`App.tsx` 管 Provider 树与路由。
+`src/` 根目录下的 `main.tsx` 和 `App.tsx` 分担两类初始化职责：`main.tsx` 负责全局样式与单例初始化，`App.tsx` 负责 React Provider 树与顶层路由。
 
-Vue 版有个 `router/index.ts`，用命令式的 `addRoute` 把动态路由一条条挂上去。React 这边没有对应的文件：路由由 `buildRoutes(menuTree)` 算出来，交给 `useRoutes` 渲染。`menuTree` 一变，路由自动跟着重新计算，不用手动挂载。细节见[路由](/zh/frontend-react/routing)。
+## 启动与装配顺序
 
-## 启动流程
+### 入口文件 `main.tsx`
 
-`main.tsx` 只做全局初始化，然后把 `<App />` 挂上去：
+`web-react/src/main.tsx` 在挂载 React 应用前依次完成样式加载、多语言实例初始化、离线图标注册和 Markdown XSS 过滤配置：
 
 ```tsx
-import '@/styles/tokens.css'   // 必须在 import App 之前:主题桥要 getComputedStyle 读回这些变量
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import '@/styles/tokens.css'
+import '@/styles/motion.css'
 import '@/styles/chrome.css'
 import '@/styles/code.css'
-import '@/locales'             // 副作用:建 i18next 实例并接上 store 订阅
+import '@/locales'
 import { setupIcons } from '@/lib/icons'
 import { setupMarkdown } from '@/lib/markdown'
 import App from './App'
 
-setupIcons()      // 注册 4 套离线图标集(非阻塞,集合就绪后菜单/AppIcon 自动重渲染)
-setupMarkdown()   // 首次渲染前挂上 md-editor-rt 的 XSS 过滤插件
+setupIcons()
+setupMarkdown()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -69,105 +68,127 @@ createRoot(document.getElementById('root')!).render(
 )
 ```
 
-三份样式表写在最前面，因为 ES module 是按书写顺序求值的。`tokens.css` 要是排到 `import App` 后面，`App` 那一整条依赖会先被求值。这些模块求值时如果调了 `getComputedStyle`，读到的就是空值。空值喂给 antd 的 `ConfigProvider`，颜色就悄悄掉回默认色。这和 Vue 版 `app.use(pinia)` 必须排在 `app.use(router)` 前面，是同一类顺序问题。
+样式导入必须排在 `import App` 之前。ES 模块按书写顺序执行，主题桥接逻辑会通过 `getComputedStyle` 读取 `tokens.css` 里定义的 CSS 变量；如果样式排在后面，模块求值阶段可能读到空值，导致 Ant Design 回退到默认配色。
 
-`App.tsx` 补上 `main.tsx` 没做的部分：Provider 树、antd 上下文、路由。
+### 根组件 `App.tsx`
+
+`web-react/src/App.tsx` 组装全局配置、Ant Design 上下文、顶层路由和敏感操作再认证弹窗：
 
 ```tsx
 export default function App() {
-  // 分字段订阅,不整体订阅:无关字段变动不该重建整棵 ConfigProvider
   const dark = useAppStore(isDark)
   const accent = useAppStore((s) => s.accent)
   const density = useAppStore((s) => s.density)
   const locale = useAppStore((s) => s.locale)
+  const motionMode = useAppStore(effectiveMotionMode)
 
-  const themeConfig = useAntdTheme({ dark, accent, density })
-  useDocumentGrayscale() // 灰阶是 <html> 上的一条 CSS filter,不进 antd 主题依赖
+  useMotionRuntime()
+  const themeConfig = useAntdTheme({ dark, accent, density, motionMode })
+  useDocumentGrayscale()
 
-  useEffect(() => { /* loadSite() 拉站点品牌,有值就设 document.title */ }, [])
+  useEffect(() => {
+    void useSiteStore.getState().load().then(() => {
+      const { title } = useSiteStore.getState().site
+      if (title) document.title = title
+    })
+  }, [])
 
   return (
     <ConfigProvider theme={themeConfig} locale={locale === 'en-US' ? antdEnUS : antdZhCN}>
       <AntdApp>
         <BrowserRouter>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/oauth/callback" element={<CallbackPage />} />
-            <Route path="/*" element={<Protected />} />
-          </Routes>
+          <Suspense fallback={routeFallback}>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/oauth/callback" element={<CallbackPage />} />
+              <Route path="/mfa/bind" element={<MfaBindPage />} />
+              <Route path="/*" element={<Protected />} />
+            </Routes>
+          </Suspense>
         </BrowserRouter>
+        <ReauthModal />
       </AntdApp>
     </ConfigProvider>
   )
 }
 ```
 
-- **`ConfigProvider`** 是主题桥。`theme` 来自 `useAntdTheme()`。`locale` 传的是 antd 自带的一套文案（`antd/locale` 里的 `zh_CN`/`en_US`），跟应用自己的 i18n 是两套系统，得一起切换。不切会出现「界面是中文，表格却显示 No data」这种错位。
-- **`AntdApp`**（antd 的 `App` 组件）提供 `message`/`modal`/`notification` 这几个上下文实例。`useConfirm` 一类 hook 要靠它才能用，所以它得套在 `ConfigProvider` 里面。
-- **路由**只有两条静态项：`/login`、`/oauth/callback`。其余全部交给 `/*` 下的 `Protected` 处理。登录守卫、强制改密、F5 深链重建、布局壳，还有从菜单派生出来的动态路由，都在 `Protected` 里面，细节见[路由](/zh/frontend-react/routing)和[门户与守卫](/zh/frontend-react/portal-guards)两页。
-- `useEffect` 里调一次 `loadSite()`，拉匿名站点信息。拿到 `title` 就写进 `document.title`，对应 Vue 侧 `App.vue` 的 `onMounted`。
+几处关键设计：
 
-## Dev 代理
+- **按字段订阅 Zustand 状态**：`App` 分别订阅 `dark`、`accent`、`density`、`locale`、`motionMode`，而不是订阅整个 `app` store，避免侧边栏折叠等无关状态变动引发整棵 `ConfigProvider` 重建。
+- **双语言同步切换**：`ConfigProvider` 接收的 `locale` 控制 Ant Design 内置组件（分页、空状态、日期选择器等）的语言，与 `react-i18next` 一起从 `app.locale` 派生，保证界面不会出现中英文混杂。
+- **`<AntdApp>` 位于 `<ConfigProvider>` 内部**：它提供 `App.useApp()` 所需的 `message`、`modal` 和 `notification` 上下文，`useConfirm` 等 Hook 与 `<ReauthModal />` 都依赖这层上下文。
+- **顶层公开路由只有三条**：`/login`（登录页）、`/oauth/callback`（第三方登录回调）和 `/mfa/bind`（多因素认证绑定）。其他所有路径都交给 `/*` 下的 `<Protected />` 统一处理登录守卫、动态菜单与布局壳。
+- **站点标题同步**：挂载时调用一次 `useSiteStore.getState().load()` 拉取匿名站点配置，拿到 `title` 后写入 `document.title`。
 
-`vite.config.ts` 做了代理，让浏览器只跟 `:5174` 通信：
+## 开发代理与环境变量
+
+`web-react/vite.config.ts` 配置了开发期与预览期代理，让浏览器只需要访问 `http://localhost:5174`：
 
 ```ts
 const apiTarget = process.env.TENON_API_TARGET ?? 'http://localhost:5100'
 
-server: {
-  port: 5174,
-  strictPort: true,
-  proxy: {
-    '/api': { target: apiTarget, changeOrigin: true },
-    '/openapi': { target: apiTarget, changeOrigin: true },
-    '/hub': { target: apiTarget, changeOrigin: true, ws: true }, // SignalR Hub,ws 反代 WebSocket 升级
+export default defineConfig({
+  server: {
+    port: 5174,
+    strictPort: true,
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+      '/openapi': { target: apiTarget, changeOrigin: true },
+      '/hub': { target: apiTarget, changeOrigin: true, ws: true },
+    },
   },
-},
+  preview: {
+    port: 5174,
+    strictPort: true,
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+      '/openapi': { target: apiTarget, changeOrigin: true },
+      '/hub': { target: apiTarget, changeOrigin: true, ws: true },
+    },
+  },
+})
 ```
 
-React 使用 5174，Vue 使用 5175，两个模板可以同时运行。`strictPort: true` 是刻意加的：默认情况下，5174 被占后 Vite 会静默挪到下一个空闲端口。浏览器书签或脚本若仍指向 5174，就会连到占用该端口的进程。直接拒绝启动，端口冲突才不会被掩盖。
+- **端口固定为 `5174`**：启用了 `strictPort: true`，端口被占用时会直接报错而不是静默切换端口，避免联调脚本或浏览器书签连错服务。
+- **通过 `TENON_API_TARGET` 切换后端**：默认指向 `http://localhost:5100`。需要对接其他地址或端口的后端时，在启动前设置环境变量 `TENON_API_TARGET` 即可。
+- **实时通知代理**：`/hub` 开启了 `ws: true`，用于转发 SignalR 的 WebSocket 连接。
+- **同源访问**：后端默认拒绝跨域请求，本地开发借助 Vite 代理实现同源访问；生产部署的同源反代与跨域方案见[部署指南](/zh/guide/deployment/)。
+- **路径别名与版本号**：`resolve.alias` 将 `@` 指向 `./src`；构建期会读取 `package.json` 的 `version` 注入 `__APP_VERSION__` 常量，显示在登录页页脚。
 
-后端 dev 端口默认 5100。要指向别的后端实例，启动 Vite 前设 `TENON_API_TARGET` 即可。后端 CORS 默认 deny-all，本地能同源访问全靠这层代理。`/hub` 那条比 Vue 版多出来，反代 SignalR 的 WebSocket，实时通知走它。
+## 常用脚本命令
 
-`vite.config.ts` 还在构建期从 `package.json` 的 `version` 字段 `define` 出 `__APP_VERSION__`，展示在登录页页脚。这个值打包即固化，不走后端配置。`resolve.alias` 只有一条 `@` → `./src`：本模板自包含，不引 `web/` 也不引任何共享层，所以不需要给别的路径指路。
+以下命令在 `web-react/` 目录下执行（在仓库根目录执行时加 `--prefix web-react`）：
 
-## 常用脚本
-
-以下命令在 `web-react/` 目录下执行：
-
-| 脚本 | 命令 |
+| 命令 | 说明 |
 |---|---|
-| `npm run dev` | `vite`：dev server，`:5174`（`predev` 先跑 `gen:icons`） |
-| `npm run build` | `tsc --noEmit && vite build`（`prebuild` 先跑 `gen:icons`） |
-| `npm run preview` | `vite preview` |
-| `npm run test` | `vitest run` |
-| `npm run test:watch` | `vitest` |
-| `npm run test:e2e` | `playwright test` |
-| `npm run lint` | `oxlint` |
-| `npm run lint:fix` | `oxlint --fix` |
-| `npm run typecheck` | `tsc --noEmit` |
-| `npm run gen:api` | `openapi-typescript http://localhost:5100/openapi/v1.json -o src/api/schema.d.ts` |
-| `npm run gen:icons` | `node scripts/generate-icon-subset.mjs` |
+| `npm run dev` | 启动开发服务器（`:5174`），`predev` 会自动先运行 `gen:icons` |
+| `npm run build` | 执行类型检查并构建生产产物到 `dist/`，`prebuild` 会自动先运行 `gen:icons` |
+| `npm run preview` | 本地预览 `dist/` 构建产物（`:5174`，含同款代理配置） |
+| `npm run test` | 运行 Vitest 单元测试 |
+| `npm run test:watch` | 监听模式运行 Vitest 单元测试 |
+| `npm run test:e2e` | 运行 Playwright 端到端测试 |
+| `npm run lint` | 使用 `oxlint` 执行静态代码检查 |
+| `npm run lint:fix` | 使用 `oxlint --fix` 自动修复可修复的问题 |
+| `npm run typecheck` | 执行 `tsc --noEmit` 类型检查 |
+| `npm run gen:api` | 运行 `scripts/gen-api.mjs`，从后端 `/openapi/v1.json` 生成 `src/api/schema.d.ts` |
+| `npm run gen:icons` | 运行 `scripts/generate-icon-subset.mjs`，扫描源码生成离线图标子集 `src/assets/icons.generated.json` |
 
-类型检查用 `tsc --noEmit`，不是 Vue 版的 `vue-tsc`。
-
-::: tip gen:icons 是自动跑的
-`gen:icons` 扫 `src/**` 里出现过的图标名，连同 `scripts/icon-manifest.json` 里的种子，生成 `assets/icons.generated.json` 这份离线图标子集。`predev`/`prebuild` 已经把它挂在 `dev` 和 `build` 前面，正常开发不用手动跑。
+::: tip 图标子集自动生成
+`predev` 和 `prebuild` 已经自动串联了 `gen:icons`，日常开发和打包不需要手动执行。只有当你手动往 `scripts/icon-manifest.json` 补充后端菜单图标并想立即验证生成结果时，才需要单独运行 `npm run gen:icons`。
 :::
 
-::: warning gen:api 需要后端正在运行
-`gen:api` 要从一个真实运行中的后端拉 `/openapi/v1.json`，所以先启动后端（`dotnet run --project backend/samples/MinimalHost`，或直接跑 `dev.bat`）。生成的 `src/api/schema.d.ts` 禁止手改，下次跑 `gen:api` 就会被覆盖。
+::: warning `gen:api` 依赖运行中的后端
+`npm run gen:api` 会直接请求 `${TENON_API_TARGET}/openapi/v1.json`（默认 `http://localhost:5100/openapi/v1.json`），执行前请确保后端已启动。生成的 `src/api/schema.d.ts` 禁止手动修改。
 :::
 
-仓库根目录还有两个批处理脚本，一次性管理整套服务：
+## 启动自检清单
 
-| 脚本 | 作用 |
-|---|---|
-| `dev.bat` | 开三个窗口：后端（`:5100`）、`web`（Vue，`:5175`）、`web-react`（`:5174`），各自 `npm install && npm run dev` |
-| `stop.bat` | 当前脚本处理 `5100`、`5173`、`5174`；若 Vue 的 `:5175` 仍在运行，请在启动它的终端结束进程 |
+首次跑起项目后，确认以下现象全部正常即可开始业务开发：
 
-## 第一次运行的完成标准
+- 浏览器打开 `http://localhost:5174` 能进入登录页并成功登录；
+- 浏览器网络面板中接口请求发往 `:5174/api/...`，实时通知连接发往 `:5174/hub`；
+- 切换语言、暗色主题或界面密度后刷新页面，设置保持不变；
+- 浏览器控制台无报错。
 
-浏览器应能打开 `http://localhost:5174`，登录后进入一个菜单页面；网络请求从 `:5174/api/...` 发出，实时通知通过 `:5174/hub` 建立；切换语言、主题或密度后刷新，选择仍应保留。开发控制台不应出现 StrictMode 引起的重复初始化错误。做到这些，入口装配、代理和 Zustand 持久化才算一起工作。
-
-这套结构跑通之后，往下一页是[路由](/zh/frontend-react/routing)：后端菜单树怎么派生成路由表。再往后是[请求流程](/zh/frontend-react/request)，一次接口请求怎么走过类型化客户端。
+接下来可以继续查看[路由与动态菜单](/zh/frontend-react/routing)或[HTTP 请求层](/zh/frontend-react/request)。

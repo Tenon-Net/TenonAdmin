@@ -1,124 +1,134 @@
-# Layered Architecture and Package Dependencies
+# Architecture & Project Structure
 
-Most applications only need the `TenonAdmin` meta-package and one call to `AddTenonAdmin()`. The package layout matters when you want only the data layer, add an optional capability, or diagnose a dependency conflict. Five core packages depend downward. Six lightweight extensions—Redis, Excel, and four login packages—depend only on `Core`; Workflow and Integration depend on `AspNetCore` because they add controllers and reuse the host pipeline. The meta-package does not pull in these optional capabilities.
+Most business projects only need to install the `TenonAdmin` meta-package, call `AddTenonAdmin()`, and call `MapTenonAdmin()` to run a complete admin backend. Package dependency directions and directory layout only matter when you reuse the data layer on its own, install optional extension packages, or work directly in the kernel source code.
 
-## The core chain — five packages
+## Package Layers & Dependency Direction
 
-```text
-TenonAdmin.Core        Pure contracts: interfaces (I*Provider, I*Service), Options, Result<T>, ErrorCode, AdminException.
-   ↑                   No SqlSugar, no ASP.NET.
-TenonAdmin.SqlSugar    Data layer: ISqlSugarClient singleton (SqlSugarScope), IRepository<>, entity base classes,
-   ↑                   CodeFirst DatabaseInitializer, seed runner.
-TenonAdmin.Services    Domain layer: entities (Sys*), *Service implementations, RBAC / data-scope providers, event bus.
-   ↑                   Entities are defined here, not in the SqlSugar layer.
-TenonAdmin.AspNetCore  Host integration: AddTenonAdmin / MapTenonAdmin, JWT, [RolePermission] / [ActiveSession]
-                       filters, built-in controllers, envelope / exception / operation-log filters.
-
-TenonAdmin             Meta-package: references AspNetCore only. Consumers install this one package and transitively pull in the whole stack.
-```
-
-Six lightweight extension packages depend only on `Core`, and the core chain does not reference them back:
+TenonAdmin consists of 5 core packages and 8 optional extension packages. The core stack follows a strict one-way dependency chain—lower layers never reference upper layers:
 
 ```text
-TenonAdmin.Caching.Redis   Optional: RedisCacheProvider (StackExchange.Redis-backed ICacheProvider), opt-in via
-                            AddTenonAdminRedisCache(configuration) called *before* AddTenonAdmin().
-TenonAdmin.Auth.WeCom      Optional: an IExternalAuthProvider implementation for WeCom QR-code login.
-TenonAdmin.Auth.DingTalk   Optional: an IExternalAuthProvider implementation for DingTalk QR-code login.
-TenonAdmin.Auth.GitHub     Optional: an IExternalAuthProvider implementation for GitHub OAuth Apps.
-TenonAdmin.Auth.WeChat     Optional: an IExternalAuthProvider implementation for WeChat Open Platform.
-TenonAdmin.Excel           Optional: xlsx read/write and template generation with dropdowns, opt-in via
-                            AddTenonAdminExcel() called *before* AddTenonAdmin().
+TenonAdmin.Core        Pure contracts: interfaces, Options, Result<T>, ErrorCode, AdminException
+   ↑                   No SqlSugar or ASP.NET Core dependency
+TenonAdmin.SqlSugar    Data access: SqlSugarScope singleton, IRepository<>, base entities, table/seed runner
    ↑
-TenonAdmin.Core
+TenonAdmin.Services    Domain services: Sys* entities, service implementations, RBAC, data scope, event bus
+   ↑
+TenonAdmin.AspNetCore  Host integration: AddTenonAdmin / MapTenonAdmin, JWT, auth filters, built-in controllers
+   ↑
+TenonAdmin             Meta-package: references AspNetCore only; installing it pulls in the full core stack
 ```
 
-The six lightweight extensions above depend on `Core` only. The four login packages use Microsoft.* instead of vendor SDKs; Redis and Excel add only their capability-specific libraries. `TenonAdmin.Workflow` and `TenonAdmin.Integration` are host-level optional packages: both reference `TenonAdmin.AspNetCore` to add controllers and reuse the request pipeline, and each requires its own registration and `Use*()` call before it becomes active.
+Optional extension packages are not included by the meta-package and fall into two tiers:
 
-Responsibilities and dependency direction per layer:
+- **Lightweight extensions (depend only on `TenonAdmin.Core`)**: `TenonAdmin.Caching.Redis`, `TenonAdmin.Excel`, and four external login packages (`TenonAdmin.Auth.WeCom`, `TenonAdmin.Auth.DingTalk`, `TenonAdmin.Auth.GitHub`, `TenonAdmin.Auth.WeChat`). None of them pull in the full host stack; the four login packages depend only on `Microsoft.*` and call provider APIs over standard `HttpClient`.
+- **Host-level feature packages (depend on `TenonAdmin.AspNetCore`)**: `TenonAdmin.Workflow` (approval workflows) and `TenonAdmin.Integration` (system integration & open APIs). Both register their own controllers and participate in the host pipeline, so you register their services and enable them explicitly in the options callback.
 
-| Package | Responsibility | Depends on | Third-party runtime dependency |
+The responsibilities and runtime dependencies of every package are summarized below:
+
+| Package | Role | Kernel Dependencies | Third-Party Runtime Dependencies |
 | --- | --- | --- | --- |
-| `TenonAdmin.Core` | Contracts, Options, `Result<T>`, `ErrorCode`, `AdminException`, `IIdGenerator` | None | Microsoft.* only |
-| `TenonAdmin.SqlSugar` | `SqlSugarScope` singleton, `IRepository<>`, `BaseEntity`/`DataEntity`, CodeFirst, seeding | Core | SqlSugarCore |
-| `TenonAdmin.Services` | `Sys*` entities, service implementations, RBAC, data scope, [event bus](/backend/event-bus) | SqlSugar, Core | SqlSugarCore |
-| `TenonAdmin.AspNetCore` | JWT, authorization filters, built-in controllers, global filters, `AddTenonAdmin` | Services, SqlSugar, Core | Microsoft.AspNetCore.* |
-| `TenonAdmin` (meta-package) | Aggregation entry point | AspNetCore | — |
-| `TenonAdmin.Caching.Redis` (optional) | `RedisCacheProvider` — Redis-backed `ICacheProvider` | Core only | StackExchange.Redis |
-| `TenonAdmin.Auth.WeCom` (optional) | `IExternalAuthProvider` for WeCom QR-code login | Core only | Microsoft.* only |
-| `TenonAdmin.Auth.DingTalk` (optional) | `IExternalAuthProvider` for DingTalk QR-code login | Core only | Microsoft.* only |
-| `TenonAdmin.Auth.GitHub` (optional) | `IExternalAuthProvider` for GitHub OAuth Apps | Core only | Microsoft.* only |
-| `TenonAdmin.Auth.WeChat` (optional) | `IExternalAuthProvider` for WeChat Open Platform | Core only | Microsoft.* only |
-| `TenonAdmin.Excel` (optional) | `IExcelReader`/`IExcelWriter`/`IExcelTemplateBuilder` for xlsx | Core only | MiniExcel, DocumentFormat.OpenXml |
-| `TenonAdmin.Workflow` (optional) | Approval definitions, engine, tasks, and designer APIs | AspNetCore | Microsoft.AspNetCore.* |
-| `TenonAdmin.Integration` (optional) | Application credentials, open APIs, outbound calls, and reliable delivery | AspNetCore | Microsoft.AspNetCore.* |
+| `TenonAdmin.Core` | Interface contracts, options, `Result<T>`, `ErrorCode`, `AdminException`, `IIdGenerator` | None | `Microsoft.*` only |
+| `TenonAdmin.SqlSugar` | `SqlSugarScope` singleton, `IRepository<>`, `BaseEntity`, `DataEntity`, CodeFirst table sync, idempotent seeding | `Core` | `SqlSugarCore` |
+| `TenonAdmin.Services` | `Sys*` system entities, domain services, RBAC, data scope, and [Event Bus](/backend/event-bus) | `SqlSugar`, `Core` | `SqlSugarCore` |
+| `TenonAdmin.AspNetCore` | One-call host setup, JWT auth, authorization & response filters, built-in controllers | `Services`, `SqlSugar`, `Core` | `Microsoft.AspNetCore.*` |
+| `TenonAdmin` (meta-package) | Convenience entry point pulling in the full core stack | `AspNetCore` | None |
+| `TenonAdmin.Caching.Redis` (optional) | Distributed `ICacheProvider` backed by `StackExchange.Redis` | `Core` only | `StackExchange.Redis` |
+| `TenonAdmin.Excel` (optional) | Excel read/write and template generation with dropdown options | `Core` only | `MiniExcel`, `DocumentFormat.OpenXml` |
+| `TenonAdmin.Auth.WeCom` (optional) | WeCom QR code and web login | `Core` only | `Microsoft.*` only |
+| `TenonAdmin.Auth.DingTalk` (optional) | DingTalk QR code and web login | `Core` only | `Microsoft.*` only |
+| `TenonAdmin.Auth.GitHub` (optional) | GitHub OAuth App login | `Core` only | `Microsoft.*` only |
+| `TenonAdmin.Auth.WeChat` (optional) | WeChat Open Platform web app login | `Core` only | `Microsoft.*` only |
+| `TenonAdmin.Workflow` (optional) | Approval workflow definitions, execution engine, tasks, and designer APIs | `AspNetCore` | `Microsoft.AspNetCore.*` |
+| `TenonAdmin.Integration` (optional) | App credentials, open APIs, outbound calls, and reliable delivery | `AspNetCore` | `Microsoft.AspNetCore.*` |
 
-System integration uses the separate optional `TenonAdmin.Integration` package, which depends on `AspNetCore` and is not included by the meta-package. With a release containing this module, call `AddTenonAdminIntegration()` before `AddTenonAdmin`, and call `UseIntegration()` in the kernel options callback. Follow [System Integration](/guide/integration) for applications, credentials, and delivery tasks.
-
-## Choose an entry point by use case
-
-- **Build a complete admin application:** install `TenonAdmin`. It transitively brings in the core chain and is the path used by the quick start and business-module examples.
-- **Use only data access:** install `TenonAdmin.SqlSugar` directly and call `AddTenonAdminSqlSugar()`. This does not register JWT, controllers, or host filters.
-- **Add Redis, external login, or Excel:** keep the meta-package, install the matching optional package, and call its registration method. Registrations that use `TryAdd` to replace a built-in interface belong before `AddTenonAdmin()`.
-- **Enable workflow:** install `TenonAdmin.Workflow`, register `AddTenonAdminWorkflow()`, and call `UseWorkflow()` in the `AddTenonAdmin` options callback. The meta-package does not enable it automatically.
-
-The resulting service container is the quickest check: a complete host resolves built-in controllers; a data-only container resolves `ISqlSugarClient` and `IRepository<>` without authentication or MVC services.
-
-`TenonAdmin.Caching.Redis` doesn't introduce a new mechanism — it's the kernel's `TryAdd` replaceability, applied to the cache provider. A consumer calls `AddTenonAdminRedisCache(configuration)` before `AddTenonAdmin()`, which `TryAddSingleton`s a `RedisCacheProvider` that wins the race and replaces the kernel's default in-process `MemoryCacheProvider`. Skip the call, or don't set `TenonAdmin:Cache:Provider=Redis`, and the kernel's in-process default keeps working unchanged.
-
-`TenonAdmin.Excel` takes the same route. Without the optional package, all three default codecs throw `ErrorCode.ExcelProviderMissing` (`46001`). Install the package and call `AddTenonAdminExcel()` before `AddTenonAdmin()` to register the real implementations. Applications that do not use import/export do not carry its runtime dependencies. See [Wire Import/Export on Your Entity](/guide/import-export).
-
-::: tip Entities live in Services, not in SqlSugar
-The data layer only provides `IRepository<>` and entity base classes; the concrete `Sys*` business entities are defined in `TenonAdmin.Services`. This follows from the dependency direction: entities need to reference domain concepts, and the data layer cannot depend upward on the domain layer.
+::: tip Why are system entities placed in `TenonAdmin.Services`?
+`TenonAdmin.SqlSugar` handles only generic repositories, entity base classes, and database initialization. Because concrete `Sys*` business entities rely on domain conventions, keeping them in `TenonAdmin.Services` preserves a clean, independent data layer with strict one-way dependencies.
 :::
 
-::: warning Runtime dependency red line
-The core packages' only third-party runtime dependencies are SqlSugarCore + Microsoft.*. Capabilities that are usually pulled from third-party libraries — logging, snowflake IDs (typically Serilog, Yitter.IdGenerator) — instead ship as single-file implementations inside the kernel (`FileLoggerProvider`, `SnowflakeIdGenerator`), precisely to hold this line.
+::: warning Core package dependency constraints
+Third-party runtime dependencies in the core packages are strictly limited to `SqlSugarCore` and `Microsoft.*`. Both file logging (`FileLoggerProvider`) and Snowflake ID generation (`SnowflakeIdGenerator`) are lightweight built-in implementations, preventing extra dependency conflicts in consumer applications.
 :::
 
-## One `*Setup.cs` per layer
+### Choosing Packages by Scenario
 
-Each layer's DI wiring is a static extension method, named to match the layer:
+- **Building a full admin backend**: Install the `TenonAdmin` meta-package.
+- **Reusing only the data access layer**: Install `TenonAdmin.SqlSugar` and call `AddTenonAdminSqlSugar()`. This does not bring in JWT, MVC controllers, or other web components.
+- **Adding Redis caching, Excel import/export, or external login**: Keep the `TenonAdmin` meta-package, install the extension package, and call its registration method **before** `AddTenonAdmin()` (for example, `AddTenonAdminRedisCache` or `AddTenonAdminExcel`). See [Excel Import & Export](/guide/import-export) and [External Login (SSO)](/backend/external-login) for setup details.
+- **Enabling approval workflows or system integration**: Install `TenonAdmin.Workflow` or `TenonAdmin.Integration`, register its services before `AddTenonAdmin()`, and call `UseWorkflow()` or `UseIntegration()` inside the options callback. See [System Integration](/guide/integration) for details.
 
-- `SqlSugarSetup.AddTenonAdminSqlSugar()` — `backend/src/TenonAdmin.SqlSugar/SqlSugarSetup.cs`
-- `ServicesSetup.AddTenonAdminServices()` — `backend/src/TenonAdmin.Services/ServicesSetup.cs`
-- `TenonAdminSetup.AddTenonAdmin()` — `backend/src/TenonAdmin.AspNetCore/TenonAdminSetup.cs`
+## Solution Directory Structure
 
-`AddTenonAdmin` is the composition root for a complete host: it binds configuration first, then calls down through each layer. A normal business application uses this one entry point instead of calling every lower-level Setup separately.
+`backend/TenonAdmin.slnx` organizes backend projects into three directories:
+
+| Directory | Projects | Description |
+| --- | --- | --- |
+| `samples/` | `MinimalHost` | Zero-configuration sample host for quick local startup and manual verification |
+| `src/` | All core and optional extension packages | Class library source code published to NuGet |
+| `tests/` | `TenonAdmin.TestHost`, `TenonAdmin.Tests` | `TestHost` simulates a real consumer host; `Tests` is the xUnit automated test suite |
+
+If you are reading the repository for the first time, jump straight to the relevant folder:
+
+| Goal | Start Here | Notes |
+| --- | --- | --- |
+| Run the full backend API locally | `backend/samples/MinimalHost/Program.cs` | Minimal service registration and endpoint mapping |
+| See how business entities and controllers plug in | `backend/tests/TenonAdmin.TestHost` | Shows how to wire a business module via `ApplicationAssemblies` |
+| Inspect or modify a built-in layer | Matching package under `backend/src/` | Navigate by layer: contracts, data, domain, or web |
+| Run automated regression tests | `backend/tests/TenonAdmin.Tests` | Covers auth, data scope, replaceability, and multi-database tests |
+
+Repository-wide build files manage shared configuration:
+
+- `backend/Directory.Packages.props`: Enables Central Package Management (`ManagePackageVersionsCentrally=true`). Individual `.csproj` files declare package names only, while versions live in one place.
+- `backend/Directory.Build.props`: Configures `.NET 10`, nullable reference types, XML documentation generation, and SourceLink symbol packages so consumers can step directly into kernel source code while debugging. It also sets `IsPackable` to `false` by default, with only official packages under `src/` opting in.
+
+To contribute changes or run the full multi-database test matrix, see [Contributing & Testing](/community/contributing).
+
+## Startup Registration Order
+
+Each layer exposes a static `*Setup.cs` extension entry point:
+
+- `SqlSugarSetup.AddTenonAdminSqlSugar()` (`backend/src/TenonAdmin.SqlSugar/SqlSugarSetup.cs`)
+- `ServicesSetup.AddTenonAdminServices()` (`backend/src/TenonAdmin.Services/ServicesSetup.cs`)
+- `TenonAdminSetup.AddTenonAdmin()` (`backend/src/TenonAdmin.AspNetCore/TenonAdminSetup.cs`)
+
+Typical business projects only call the top-level `AddTenonAdmin()` and `MapTenonAdmin()` methods in `Program.cs` without invoking lower layers directly:
 
 ```csharp
-// backend/samples/MinimalHost/Program.cs — three lines, zero config, full stack
+// backend/samples/MinimalHost/Program.cs
 var builder = WebApplication.CreateBuilder(args);
+
+// Optional: Redis cache registration must come before AddTenonAdmin();
+// if Cache:Provider is not Redis, this call adds no runtime overhead.
+builder.Services.AddTenonAdminRedisCache(builder.Configuration);
+
 builder.Services.AddTenonAdmin(builder.Configuration);
+
 var app = builder.Build();
 app.MapTenonAdmin();
 app.Run();
 ```
 
-## How the composition root calls down through the layers
+### Registration Steps Inside `AddTenonAdmin`
 
-`AddTenonAdmin`'s assembly order (see `TenonAdminSetup.cs`):
+Calling `AddTenonAdmin` wires up the kernel in a fixed sequence:
 
-1. **Bind configuration.** `configuration.GetSection("TenonAdmin").Bind(options)`, then run the optional `configure` callback to override, then register `TenonAdminOptions` and its sub-sections (`Database` / `Cache` / `Jwt` / `Security` / `Upload` / `Api` / `Id` / `Logging`) as singletons in the container. Everything defaults, so zero-config startup works.
-2. **Snowflake worker ID.** Unset `TenonAdmin:Id:WorkerId` claims a file-lock slot on one machine and a free `sys_worker_lease` row on a shared database. Two instances configured with the same number: the second will not boot. Why a shared `WorkerId` collides on the primary key is in [Data Layer and Auditing](./data-layer.md).
-3. **Current-user + data-scope context.** The HTTP-side implementations `HttpContextCurrentUser` and `HttpContextDataScopeContext` are `TryAdd`-registered here first, taking precedence over the `AsyncLocal`-based fallback in the SqlSugar layer.
-4. **Call down into lower layers.** `AddTenonAdminSqlSugar(options.Database, entityAssemblies, options.AdditionalDatabases)` wires the data layer (main DB plus optional secondaries), `AddTenonAdminServices()` wires the domain services.
-5. **Host integration.** JWT key resolution, authentication/authorization, MVC controllers + global filters, CORS, rate limiting, OpenAPI, health checks.
+1. **Bind configuration and register options**: Reads the `TenonAdmin` section from `appsettings.json`, runs any optional code configuration callback, and registers `TenonAdminOptions` along with each sub-options object as singletons. When nothing is configured, defaults apply everywhere so the host can start with zero config.
+2. **Assign Snowflake worker ID and configure file logging**: If `TenonAdmin:Id:WorkerId` is not explicitly set, the kernel acquires a unique worker ID via a local file lock and the `sys_worker_lease` database table to prevent duplicate IDs across replicas (see [Data Layer, Entities & Auditing](./data-layer.md) for the full algorithm). When built-in file logging is enabled, it also verifies that the log directory does not fall inside static-asset directories such as `wwwroot` so log files cannot be fetched anonymously.
+3. **Register HTTP context implementations**: Pre-registers `HttpContextCurrentUser` and `HttpContextDataScopeContext` via `TryAddSingleton`, replacing the data layer's `AsyncLocal`-based defaults so the current user and data scope flow accurately across each HTTP request.
+4. **Wire the data layer and domain services**: Merges the built-in `Services` assembly with any consumer `ApplicationAssemblies`, then calls `AddTenonAdminSqlSugar` to prepare the primary database, additional databases, and entity table sync. If realtime notifications (`TenonAdmin:Realtime:Enabled`) are enabled, SignalR and the realtime publisher are registered here. Finally, `AddTenonAdminServices` registers all built-in domain services.
+5. **Wire ASP.NET Core host capabilities**: Configures JWT signing key resolution, authentication and authorization, built-in OIDC external login, MVC controllers and global filters, CORS policies, reverse-proxy forwarded header validation, IP fixed-window rate limiting, OpenAPI document generation, and health check probes.
 
-```csharp
-// Inside TenonAdminSetup.AddTenonAdmin, wiring the data and domain layers below it
-var entityAssemblies = new List<Assembly> { typeof(ServicesSetup).Assembly };
-entityAssemblies.AddRange(options.ApplicationAssemblies);
-services.AddTenonAdminSqlSugar(options.Database, [.. entityAssemblies.Distinct()], options.AdditionalDatabases);
-services.AddTenonAdminServices();
-```
+### Endpoints Mapped by `MapTenonAdmin`
 
-Each layer can be assembled independently. A data-only application can call `AddTenonAdminSqlSugar` on its container without registering JWT, controllers, or other host features. The data layer therefore resolves optional dependencies with `GetService`; without a logger factory, it simply emits no logs instead of failing startup.
+`app.MapTenonAdmin()` maps the following endpoints in a single call:
 
-<a id="how-a-consumers-entities-and-controllers-plug-in"></a>
+- **System and business controllers**: Mapped via `MapControllers().RequireAuthorization()`. Every endpoint requires authentication by default unless explicitly decorated with `[AllowAnonymous]`.
+- **Realtime notification hub**: When `TenonAdmin:Realtime:Enabled` is `true`, maps the SignalR hub automatically at the configured `HubPath`.
+- **OpenAPI document**: Exposes `/openapi/v1.json` anonymously in the Development environment for frontend type generation; disabled in Production by default.
+- **Health check probes**: Exposes `/health` (liveness only) and `/health/ready` (database and cache readiness) anonymously for container orchestration probes.
 
-## How a consumer's entities and controllers plug in
+## Registering Your Business Assemblies
 
-A consumer's business assembly is registered via `options.ApplicationAssemblies` (set in code, not bound from configuration):
+Register your application's entities and controllers with the kernel through `options.ApplicationAssemblies`. This property is configured in code and is not bound from JSON:
 
 ```csharp
 builder.Services.AddTenonAdmin(builder.Configuration, options =>
@@ -127,23 +137,100 @@ builder.Services.AddTenonAdmin(builder.Configuration, options =>
 });
 ```
 
-Once registered, this assembly takes two paths through the composition root:
+Once registered, the kernel handles two things automatically:
 
-- **Entities join CodeFirst table creation.** The composition root merges the built-in Services assembly with consumer assemblies into the entity-scanning source passed to `AddTenonAdminSqlSugar`, so consumer entities get tables created by `DatabaseInitializer` alongside the built-in ones.
-- **Controllers join the same MVC pipeline.** The composition root calls `mvc.AddApplicationPart(assembly)` for each consumer assembly, so consumer controllers go through the same filters (exception envelope, operation logging, bare-return wrapping) and the same authentication/authorization as built-in controllers.
+- **Automatic table creation**: Entities in your business assemblies are passed to `DatabaseInitializer` alongside built-in entities and created automatically when CodeFirst is enabled.
+- **Shared MVC pipeline**: Your business assemblies are attached to MVC via `AddApplicationPart`, so your controllers inherit built-in authentication, authorization, response wrapping, exception handling, and operation logging automatically.
 
-```csharp
-// Controllers: built-in + consumer, same MVC pipeline
-var mvc = services.AddControllers(o => { /* global filters */ })
-    .AddApplicationPart(typeof(TenonAdminSetup).Assembly);   // built-in controllers
-foreach (var assembly in options.ApplicationAssemblies.Distinct())
-    mvc.AddApplicationPart(assembly);                        // consumer controllers
+For a complete walkthrough of creating a module, see [Build a Backend Module](/guide/business-module).
+
+## Core `appsettings.json` Configuration Overview
+
+All deployment-time settings live under the `TenonAdmin` section of `appsettings.json`, matching the `TenonAdminOptions` class (`backend/src/TenonAdmin.Core/Options/TenonAdminOptions.cs`). Below is a representative configuration layout:
+
+```jsonc
+{
+  "TenonAdmin": {
+    "Database": {
+      "DbType": "Sqlite",
+      "ConnectionString": "Data Source=./data/admin.db",
+      "EnableCodeFirst": true
+    },
+    "Cache": {
+      "Provider": "Memory",
+      "KeyPrefix": "tenon:",
+      "PermissionMinutes": 20
+    },
+    "Seed": {
+      "AdminAccount": "superAdmin",
+      "AdminPassword": ""
+    },
+    "Jwt": {
+      "SecretKey": "replace-with-a-secret-key-at-least-32-bytes",
+      "Issuer": "TenonAdmin",
+      "ExpireMinutes": 120,
+      "RefreshExpireMinutes": 10080
+    },
+    "Security": {
+      "Session": {
+        "Mode": "Multi",
+        "MaxConcurrent": 0,
+        "CookieMode": false
+      },
+      "LoginLock": {
+        "MaxFailCount": 5,
+        "LockMinutes": 10
+      },
+      "Captcha": {
+        "Enabled": false,
+        "Type": "char"
+      },
+      "RateLimit": {
+        "Enabled": true,
+        "WindowSeconds": 60,
+        "PermitPerWindow": 300,
+        "AuthPermitPerWindow": 20
+      }
+    },
+    "Upload": {
+      "RootPath": "uploads"
+    },
+    "Api": {
+      "DisabledModules": []
+    },
+    "DemoMode": false,
+    "Id": {
+      "WorkerId": null
+    },
+    "Logging": {
+      "File": {
+        "Enabled": false,
+        "Path": "logs"
+      }
+    }
+  }
+}
 ```
 
-::: warning Handle this path with care
-When touching entity scanning or controller registration in `TenonAdminSetup`, make sure both of these mounting paths stay intact. Drop either one and consumer modules silently break: their tables don't get created, their controllers 404 — with no error raised.
-:::
+Each top-level section and its default behavior:
 
-## The meta-package is just an aggregation entry point
+| Section | Options Class | Purpose & Defaults |
+| --- | --- | --- |
+| `Database` | `AdminDatabaseOptions` | Primary database type and connection string; defaults to local SQLite with CodeFirst enabled |
+| `AdditionalDatabases` | `List<AdminDatabaseConnectionOptions>` | Secondary database connections, empty by default; see [Configure Multiple Databases](/guide/multi-database) |
+| `Cache` | `AdminCacheOptions` | Cache provider and key prefix; defaults to in-memory `Memory` cache with prefix `tenon:` |
+| `Seed` | `AdminSeedOptions` | Initial super-admin account and password created on first boot; if left blank, a random password is generated and logged once |
+| `Jwt` | `AdminJwtOptions` | JWT signing secret, issuer, and token lifetimes; `SecretKey` is required in Production |
+| `Security` | `AdminSecurityOptions` | Session mode, login lockout, CAPTCHA, rate limiting, SMS OTP, TOTP, and data protection key |
+| `Upload` | `AdminUploadOptions` | Upload directory (resolved relative to `ContentRootPath`), size limit, and allowed extension list |
+| `Excel` | `AdminExcelOptions` | Maximum row count and file size limits for Excel import/export |
+| `Email` | `AdminEmailOptions` | SMTP server settings; logs messages to dev output only when `Host` is blank |
+| `ExternalAuth` | `AdminExternalAuthOptions` | Callback base URL, frontend result path, and built-in OIDC provider list |
+| `Api` | `AdminApiOptions` | Disabled built-in module list, CORS policy, and reverse-proxy forwarded header settings |
+| `Realtime` | `AdminRealtimeOptions` | SignalR realtime push switch and hub path; disabled by default |
+| `Jobs` | `AdminJobsOptions` | Scheduled job runner switch, node heartbeat lease, and outbound URL validation rules |
+| `DemoMode` | `bool` | Read-only demo mode switch (`false` by default); blocks non-auth write requests when enabled |
+| `Id` | `AdminIdOptions` | Snowflake worker ID (`null` by default for automatic assignment); manual range is `0` to `63` |
+| `Logging` | `AdminLoggingOptions` | Built-in file logger switch, directory, and retention days; disabled by default |
 
-`TenonAdmin.csproj` itself has no code — just a single `ProjectReference` pointing at `TenonAdmin.AspNetCore`. A consumer installing the meta-package alone transitively pulls in the whole stack: AspNetCore → Services → SqlSugar → Core. For finer-grained control (e.g. needing only the data layer), a consumer can install a lower-layer package directly.
+To trace how an HTTP request moves through authentication, permissions, data scope, and response wrapping, continue to [Request Pipeline](/backend/request-pipeline). For a production launch checklist, see [Deployment Guide](/guide/deployment/).

@@ -1,78 +1,264 @@
-# Approval Workflows {#approval-workflows-0-7-0-preview}
+# Approval Workflows
 
-Use approval workflows to assign approvers and processing order for requests such as leave or expenses. Workflows are an optional package with pages in both Vue and React. For a first run, use MinimalHost, which already integrates it, and complete a single-approval-node flow before integrating your application.
+Business processes that require rule-based multi-person confirmation—such as leave requests, expense claims, and contract sealing—can orchestrate nodes, assignees, and routing conditions with approval workflows. Delivered as the optional package `TenonAdmin.Workflow`, it comes with a workflow designer, approval center, and monitor pages built into both the Vue and React frontend templates.
 
-## Run your first approval
+## Installation and Setup
 
-Follow [Quick Start](/guide/getting-started) to run MinimalHost and your chosen frontend, then sign in as `superAdmin`. That account can access both System and Business Center for a first run.
-
-1. Under System → Workflow Management → Workflow Definitions, create a draft and name it. Open the designer, add an approval node below Start, and choose a user who can sign in as the approver. For a first run, you can choose the super admin.
-2. Save and publish the definition. Only published definitions appear on the start page.
-3. Switch to Business Center → Approval Center → Start Workflow, choose the published definition, fill in the requested fields, and submit.
-4. Open the task under My Pending Approvals and approve it. Check My Requests and My Completed Tasks for the instance and task history. An administrator can also inspect the instance under System → Workflow Management → Workflow Monitor.
-
-For a form, configure the built-in form and approval-node field permissions in the designer, then publish a new version. Conditional and parallel branches, CC, and long-term delegation are also available. Verify accounts and permissions with the single-node flow before adding branches.
-
-After approval, confirm the result in My Requests and the handling record in My Completed Tasks. If the definition is missing from the start page, check that it is published. If an approver cannot see a task, check the assigned account and role permissions.
-
-This expense flow includes a condition branch. Identify Start, Approval, and End first; add branches after completing the single-node exercise. The screenshots show the Chinese interface.
-
-[![Workflow designer with approval nodes and a condition branch](/screenshots/workflow-designer.png)](/screenshots/workflow-designer.png)
-
-The approver checks the request and its history before approving or rejecting. Click a screenshot to open the full-size image.
-
-[![Approval details and processing history](/screenshots/workflow-approval.png)](/screenshots/workflow-approval.png)
-
-## Add the optional package
-
-Check the [changelog](/changelog) before installation, choose the release you need, and install matching kernel and workflow versions in your ASP.NET Core project:
+Check the [Changelog](/changelog) to confirm the release version, then install matching versions of `TenonAdmin` and the workflow package in your backend project:
 
 ```bash
 dotnet add package TenonAdmin
 dotnet add package TenonAdmin.Workflow
 ```
 
-Register workflow services in `Program.cs` and include the workflow assembly in kernel discovery:
+Register workflow services and mount the assembly in `Program.cs`:
 
 ```csharp
 using TenonAdmin.AspNetCore;
 using TenonAdmin.Workflow;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// 1. Register workflow services (must be called before AddTenonAdmin)
 builder.Services.AddTenonAdminWorkflow(builder.Configuration);
-builder.Services.AddTenonAdmin(builder.Configuration, options => options.UseWorkflow());
+
+// 2. Enable workflow table creation and route discovery inside AddTenonAdmin
+builder.Services.AddTenonAdmin(builder.Configuration, options =>
+{
+    options.ApplicationAssemblies.Add(typeof(Program).Assembly);
+    options.UseWorkflow();
+});
 
 var app = builder.Build();
 app.MapTenonAdmin();
 app.Run();
 ```
 
-Call `AddTenonAdminWorkflow` before `AddTenonAdmin` so earlier registrations of replaceable services can win. `UseWorkflow` includes workflow entities in table creation and controllers in route discovery. The repository's `backend/samples/MinimalHost` is wired this way. The bundled `web/` and `web-react/` apps include workflow pages; the standalone app under `templates/` does not yet wire up workflow, so install and register it as shown above when using that template.
+`AddTenonAdminWorkflow` must be called before `AddTenonAdmin` so replaceable extension points resolve in the expected order. `UseWorkflow()` includes workflow tables in auto-table creation and mounts workflow management and approval endpoints. `backend/samples/MinimalHost` is already wired this way; if you use the standalone project template, install and register the package as shown above.
 
-## Grant employee access
+**Granting role permissions**: In **Role Management**, grant regular employees the menus and corresponding button permissions under **Business Center → Approval Center** (menu access alone does not authorize approval API calls). Grant workflow administrators workflow definition, workflow monitor, and long-term delegation permissions under **System → Workflow Management**. Long-term delegation applies only to tasks created after the rule takes effect and does not reassign existing pending tasks; existing tasks can be transferred or delegated from the task detail page.
 
-Regular employees need the relevant menus under Business Center → Approval Center and their button permissions granted through role management. Seeing a menu alone does not allow every approval API call. Grant workflow administrators the appropriate Workflow Management permissions under System for definitions, monitoring, or long-term delegation. Do not grant design, publishing, or global monitoring to every employee by default.
+## Designing and Running Your First Approval
 
-Long-term delegation affects newly created tasks after a rule takes effect; it does not reassign existing pending tasks. Transfer or one-time delegation from a task detail is a separate operation.
+For a first run, start `MinimalHost` and your frontend by following [Quick Start](/guide/getting-started), then sign in as `superAdmin`:
 
-## Interpret runtime status
+1. Go to **System → Workflow Management → Workflow Definitions**, create a draft, and give it a name. Open the workflow designer, add an approval node after the Start node, and assign an active user (for a first test, pick the current admin).
+2. Save and click **Publish**. Only published definitions appear on the start page.
+3. Go to **Business Center → Approval Center → Start Workflow**, select the published workflow, fill out the form, and submit.
+4. Open the task under **My Pending Approvals** and approve it, then inspect the result and history under **My Requests** and **My Completed Tasks**. Administrators can also view global status under **System → Workflow Management → Workflow Monitor**.
 
-`status=1` means that an instance has not reached a terminal state. It does not guarantee that a pending task exists. List and detail responses also include `blockedNodeIds`, `hasPendingTask`, and `returnedToStarter`. Apply the following rules in order to match the Vue and React interfaces:
+Once the single-node flow works, expand it in the designer with built-in forms, field read/write permissions, conditional branches, parallel branches, CC, and long-term delegation. If a workflow does not appear on the start page, check that its definition is published; if an assignee cannot see a pending task, check their role permissions.
 
-| Order | Condition | Interpretation | Built-in UI label |
+Below is an expense approval flow with conditional branches. Click the image to view full size:
+
+[![Workflow designer: approval nodes and conditional branches](/screenshots/workflow-designer.png)](/screenshots/workflow-designer.png)
+
+On the detail page, approvers can review the submitted form and history before choosing to approve, reject, return, or transfer:
+
+[![Approval details and processing history](/screenshots/workflow-approval.png)](/screenshots/workflow-approval.png)
+
+## Starting an Approval from Business Code
+
+Besides letting users submit built-in forms directly from the Approval Center, business modules (such as leave requests or purchase orders) often start an approval from backend code when saving a record and link it to the business document.
+
+Inject `IWfInstanceService` into your business service and call `StartAsync`:
+
+```csharp
+using System.Text.Json;
+using TenonAdmin.Core;
+using TenonAdmin.Workflow;
+
+public class LeaveOrderService(
+    IRepository<LeaveOrder> orders,
+    IWfInstanceService wfInstances,
+    ICurrentUser currentUser) : ILeaveOrderService
+{
+    public async Task<long> SubmitAsync(SubmitLeaveInput input, CancellationToken cancellationToken = default)
+    {
+        var order = new LeaveOrder
+        {
+            ApplicantId = currentUser.UserId,
+            Days = input.Days,
+            Reason = input.Reason,
+            ApprovalStatus = "Pending",
+        };
+        await orders.InsertAsync(order);
+
+        // Start the workflow, linking the document via BusinessKey and passing summary fields for conditional branches in VariablesJson
+        var result = await wfInstances.StartAsync(
+            new WfStartInput
+            {
+                DefinitionId = input.WorkflowDefinitionId,
+                BusinessKey = $"leave:{order.Id}",
+                VariablesJson = JsonSerializer.Serialize(new
+                {
+                    days = order.Days,
+                    reason = order.Reason,
+                }),
+                // Optional idempotency key to prevent duplicate instances on network retries
+                RequestId = input.RequestId,
+            },
+            starterUserId: currentUser.UserId,
+            starterOrgId: currentUser.OrgId,
+            cancellationToken: cancellationToken);
+
+        order.WorkflowInstanceId = result.InstanceId;
+        await orders.UpdateAsync(order);
+
+        return result.InstanceId;
+    }
+}
+```
+
+Core fields of `WfStartInput`:
+
+| Field | Description |
+|---|---|
+| `DefinitionId` | ID of the published workflow definition |
+| `BusinessKey` | Unique key of the business document (e.g., `leave:10086`), used for status write-back and exact lookup in Workflow Monitor |
+| `VariablesJson` | JSON summary variables (such as amount, days, type) used to evaluate conditional branches and display in approval lists |
+| `SelectedUserIdsByNode` | Optional; maps node IDs to user ID lists when nodes are configured for "starter-selected approvers" |
+| `RequestId` | Optional idempotency key (up to 64 trimmed characters, no line breaks); retries with the same key return the initial result |
+
+`StartAsync` returns a `WfEngineResult` containing `InstanceId`, `InstanceStatus`, `CreatedTaskId`, and the first node's assignees (`NewAssigneeUserIds`). If your business code also needs starter cancellation or resubmission after a return, call `IWfInstanceService.CancelAsync` and `ResubmitAsync`.
+
+## Updating Business Data on Completion and Customizing Notifications
+
+Every extension point in the workflow engine is registered via DI `TryAdd`. Register your own implementation **before** `AddTenonAdminWorkflow()` and the framework picks it up automatically.
+
+### 1. Pre-Start Validation and Terminal Write-Back (Replacing `IWorkflowFormBinder`)
+
+The default implementation is a no-op (`NoOpWorkflowFormBinder`). Implementing `IWorkflowFormBinder` lets you validate business records before a workflow starts and automatically update business tables when an instance is approved, rejected, cancelled, or terminated by an administrator:
+
+```csharp
+using TenonAdmin.Core;
+using TenonAdmin.Workflow;
+
+public class OrderWorkflowFormBinder(IRepository<LeaveOrder> orders) : IWorkflowFormBinder
+{
+    public async Task ValidateOnStartAsync(
+        WfFormBindContext context, CancellationToken cancellationToken = default)
+    {
+        if (context.BusinessKey is null || !context.BusinessKey.StartsWith("leave:"))
+            return;
+
+        var orderId = long.Parse(context.BusinessKey["leave:".Length..]);
+        var order = await orders.GetByIdAsync(orderId);
+        AdminException.ThrowIf(order is null, ErrorCode.NotFound);
+    }
+
+    public async Task OnInstanceCompletedAsync(
+        WfFormBindContext context, CancellationToken cancellationToken = default)
+    {
+        if (context.BusinessKey is null || !context.BusinessKey.StartsWith("leave:"))
+            return;
+
+        var orderId = long.Parse(context.BusinessKey["leave:".Length..]);
+        var order = await orders.GetByIdAsync(orderId);
+        if (order is null) return;
+
+        order.ApprovalStatus = context.Status switch
+        {
+            WfInstanceStatus.Approved => "Approved",
+            WfInstanceStatus.Rejected => "Rejected",
+            WfInstanceStatus.Cancelled => "Cancelled",
+            WfInstanceStatus.Terminated => "Terminated",
+            _ => order.ApprovalStatus,
+        };
+        await orders.UpdateAsync(order);
+    }
+}
+```
+
+Register it in `Program.cs` before `AddTenonAdminWorkflow`:
+
+```csharp
+builder.Services.AddScoped<IWorkflowFormBinder, OrderWorkflowFormBinder>();
+builder.Services.AddTenonAdminWorkflow(builder.Configuration);
+```
+
+### 2. Custom Approval Notifications (Replacing `IWorkflowNotifier`)
+
+By default, `WfDefaultNotifier` sends real-time in-app notices. To also push alerts via WeCom, DingTalk, SMS, or email, register a custom `IWorkflowNotifier` before `AddTenonAdminWorkflow`:
+
+```csharp
+using TenonAdmin.Workflow;
+
+public class CustomWorkflowNotifier(IMessagePushService push) : IWorkflowNotifier
+{
+    public Task TaskAssignedAsync(
+        WfNotifyContext ctx, IReadOnlyList<long> userIds, CancellationToken cancellationToken = default)
+        => push.SendTodoAsync(userIds, $"New approval task: {ctx.NodeName}", ctx.BusinessKey, cancellationToken);
+
+    public Task InstanceCompletedAsync(
+        WfNotifyContext ctx, CancellationToken cancellationToken = default)
+        => push.SendResultAsync(ctx.StarterUserId, ctx.Status, ctx.BusinessKey, cancellationToken);
+
+    public Task TaskUrgedAsync(
+        WfNotifyContext ctx, long taskId, long? fromUserId,
+        IReadOnlyList<long> toUserIds, CancellationToken cancellationToken = default)
+        => push.SendUrgeAsync(toUserIds, ctx.NodeName, ctx.BusinessKey, cancellationToken);
+}
+```
+
+`IWorkflowNotifier` also provides default no-op methods `TaskRecalledAsync` (notifying original assignees when a task is recalled) and `TaskSignChangedAsync` (notifying affected assignees after add-sign or remove-sign), which you can override as needed.
+
+### 3. External Message Delivery (Replacing `IWfOutboxTransport`)
+
+The workflow module's default outbox transport is `NoOpWfOutboxTransport`, which fails immediately when invoked. To reliably deliver workflow events to an external HTTP endpoint or message queue, register your own `IWfOutboxTransport` before `AddTenonAdminWorkflow`:
+
+```csharp
+using TenonAdmin.Workflow;
+
+public class HttpWorkflowOutboxTransport(HttpClient http) : IWfOutboxTransport
+{
+    public async Task<WfOutboxDispatchResult> DispatchAsync(
+        WfOutboxMessage message, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var resp = await http.PostAsync(
+                "https://partner.example.com/workflow-events",
+                new StringContent(message.PayloadJson ?? "{}"),
+                cancellationToken);
+
+            return resp.IsSuccessStatusCode
+                ? WfOutboxDispatchResult.Succeeded($"HTTP {(int)resp.StatusCode}")
+                : WfOutboxDispatchResult.RetryableFailure((int)resp.StatusCode, "External service temporarily unavailable");
+        }
+        catch (HttpRequestException ex)
+        {
+            return WfOutboxDispatchResult.RetryableFailure(summary: ex.Message);
+        }
+    }
+}
+```
+
+`DispatchAsync` executes outside the database transaction; do not directly mutate workflow tables or advance approval nodes inside it. Results support three factory methods: `Succeeded`, `RetryableFailure` (with optional `retryAfter`), and `TerminalFailure` (non-retryable terminal failure).
+
+## Operations Monitoring and Current Boundaries
+
+### Understanding "Blocked Workflows" and Runtime Status Evaluation
+
+Any non-terminal workflow instance has `Status = 1` (`WfInstanceStatus.Running`), which does not guarantee that a regular approver currently has an actionable pending task. Two special cases exist:
+
+- **Returned to starter** (`returnedToStarter = true`): The workflow was returned to the applicant to edit and resubmit; because it has not ended, `status` remains `1`.
+- **Blocked** (`blockedNodeIds` non-empty): Execution paused at a node that **did not produce any pending task**. Common causes include an approval node resolving to no eligible assignee (such as an unset department head), or an asynchronous Webhook or AI Decision node waiting for background execution to complete.
+
+With parallel branches, one branch may be blocked while another still has active pending tasks (`hasPendingTask = true`), known as "partially blocked." When building custom frontends or dashboards, evaluate status in this exact order to match the built-in Vue and React UIs:
+
+| Order | Condition | Meaning | Built-in UI Label |
 |---|---|---|---|
-| 1 | `returnedToStarter=true` | Returned to the starter and waiting for edits and resubmission | Returned to starter |
-| 2 | `returnedToStarter=false`, `status=1`, non-empty `blockedNodeIds`, and `hasPendingTask=true` | Partially blocked: at least one active token has no associated pending task while another part of the instance still has one | Running (a node is blocked) |
-| 3 | `returnedToStarter=false`, `status=1`, non-empty `blockedNodeIds`, and `hasPendingTask=false` | Blocked: active tokens have no associated pending task, and the instance has no other pending task | Blocked |
-| 4 | None of the above | Use `status`; `status=1` means an ordinary running instance here | Running |
+| 1 | `returnedToStarter = true` | Returned to the starter, awaiting edits and resubmission | Returned to starter |
+| 2 | `returnedToStarter = false`, `status = 1`, non-empty `blockedNodeIds`, `hasPendingTask = true` | Partially blocked: a branch is paused with no pending task while another branch still has one | Running (node blocked) |
+| 3 | `returnedToStarter = false`, `status = 1`, non-empty `blockedNodeIds`, `hasPendingTask = false` | Fully blocked: no actionable pending task exists; admin intervention required | Blocked |
+| 4 | None of the above | Display directly by `status` (`1` Running, `2` Approved, `3` Rejected, `4` Cancelled, `5` Terminated) | Running / Approved, etc. |
 
-`blockedNodeIds` is a runtime marker derived by the current implementation. It contains node IDs for active tokens that have no associated pending task and are not at the Start node. Besides approval nodes without an assignee, it may include Webhook or AI Decision nodes waiting for asynchronous execution to finish. Do not treat this field alone as proof of a missing approver or a failed node execution. `hasPendingTask` describes the entire instance, not an individual node. `returnedToStarter` has the highest priority. A returned instance remains at `status=1` because it can be resubmitted and has not ended.
+Because `blockedNodeIds` also includes Webhook or AI Decision nodes waiting for asynchronous completion, do not treat a non-empty list as definitive proof of a missing approver. When a node cannot recover on its own, an administrator can force-transfer, skip the node, or terminate the instance in **Workflow Monitor**.
 
-The administrator monitor endpoint, `GET /api/v1/workflow/instance/monitor`, accepts `Status`, `DefinitionId`, `BusinessKey`, `StarterUserId`, `ActorUserId`, and `CcUserId` filters. The business key is an exact match. The actor filter matches either a current pending actor or a historical actor. The bundled monitor pages expose status, business key, starter, actor, and CC filters; `DefinitionId` is currently available through the API only.
+### Monitor Filters and Current Boundaries
 
-The monitor endpoint does not currently provide filters for blocked, partially blocked, or returned instances, and these derived states have no separate enum values. `Status=1` returns every non-terminal instance. A client may classify the current page with the rules above, but the number left after client-side filtering is not a global count.
-
-## External delivery and AI behavior {#preview-boundaries}
-
-- The default `IWfOutboxTransport` is `NoOpWfOutboxTransport`. To deliver messages to an external system, register a real implementation **before** `AddTenonAdminWorkflow`; otherwise outgoing messages enter a failed state. APIs support listing failed records and replaying them, but there is no full Outbox dead-letter management page yet.
-- AI Decision currently evaluates and records audit results in shadow mode only. It never automatically approves, rejects, or advances an approval.
+- **Monitor endpoint filters**: `GET /api/v1/workflow/instance/monitor` supports `Status`, `DefinitionId`, `BusinessKey` (exact match), `StarterUserId`, `ActorUserId` (matches current pending or historical actors), and `CcUserId`. Built-in monitor pages expose status, business key, starter, actor, and CC filters; `DefinitionId` can be passed directly via the API.
+- **Derived-state filtering limits**: The monitor endpoint does not currently provide dedicated query parameters for "blocked only," "partially blocked only," or "returned to starter only." Querying `Status = 1` returns all non-terminal instances; clients may classify the current page using the table above, but must not treat the client-filtered page count as a global total.
+- **External outbox management**: Without a real `IWfOutboxTransport` registered, outgoing messages enter a failed state. Listing and replaying failed records are currently available via backend APIs only, with no full admin UI page yet.
+- **AI Decision nodes**: Currently operate in shadow evaluation mode only. Background evaluation runs and records audit results without automatically approving, rejecting, or advancing the workflow.

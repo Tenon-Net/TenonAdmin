@@ -1,10 +1,10 @@
-# Vue 前端入门：接通第一个页面
+# Vue 单页快速上手
 
-这条路线只做一件事：在现有 Vue 模板里新增一个只读的「岗位预览」页，并让它从侧栏菜单打开。后端无需改动；页面复用已有的岗位分页接口。完成后，你会亲手走过页面文件、生成类型、API 封装、动态菜单和权限五个连接点。
+如果不改后端代码，直接复用现有的岗位分页接口，几分钟就能在 Vue 模板里跑通一个只读的「岗位预览」页面，快速熟悉页面文件、动态菜单、API 封装和角色授权这几个连接点。如果需要从建表、写接口到完整增删改查的一整套流程，请直接查看 [新增 Vue 业务页面](/zh/guide/frontend-page)。
 
-## 0. 启动并认识界面
+## 准备环境
 
-先启动后端，再启动 Vue 模板：
+在仓库根目录分别启动后端示例宿主和 Vue 前端模板：
 
 ```bash
 dotnet run --project backend/samples/MinimalHost
@@ -15,28 +15,28 @@ npm --prefix web install
 npm --prefix web run dev
 ```
 
-Vite 默认监听 `http://localhost:5175`，实际地址以终端输出为准。用首启时控制台打印的管理员账号登录。登录后的主要工作区由左侧菜单、顶部应用栏和中间页面组成：
+Vue 开发服务器默认监听 `http://localhost:5175`（实际地址以终端输出为准）。使用后端首次启动时控制台打印的管理员账号登录，进入主界面后可以看到顶部应用栏、左侧菜单和主内容区：
 
 [![Vue 管理后台界面](/screenshots/vue-admin.png)](/screenshots/vue-admin.png)
 
-先打开**岗位管理**。如果列表为空，先新增一条测试岗位，记住它的名称。后面看到这条数据，就能确认新页面确实接通了后端，而不是只渲染了一段静态文字。
+先打开左侧的**岗位管理**。如果列表为空，新建一条测试岗位并记住名称，稍后用来确认新页面已经真正接通了后端接口。
 
-## 1. 先认四个位置
+## 会用到的四个位置
 
-后续操作只会碰到下面四处：
+整个过程只涉及下面四处：
 
-| 位置 | 作用 | 本次是否修改 |
-|---|---|---|
-| `web/src/views/` | 页面组件 | 新增页面 |
-| `web/src/api/index.ts` | 按领域封装后端调用 | 直接复用 `positionApi.page` |
-| `web/src/api/schema.d.ts` | 从 OpenAPI 生成的类型 | 只读取，禁止手改 |
-| 系统管理 → 菜单管理 | 把文件路径变成用户可访问的路由 | 新增菜单 |
+| 位置 | 作用 | 本次操作 |
+| --- | --- | --- |
+| `web/src/views/` | 存放业务页面组件 | 新建页面文件 |
+| `web/src/api/index.ts` | 按业务域封装后端接口调用 | 直接复用 `positionApi.page` |
+| `web/src/api/schema.d.ts` | 从后端 OpenAPI 自动生成的类型定义 | 只读，不要手工修改 |
+| 系统管理 → 菜单管理 | 将页面文件绑定为可访问的动态路由 | 新增一条菜单 |
 
-TenonAdmin 不要求给每个业务页手写路由。菜单记录里的组件路径会在登录后映射到 `views/` 下的文件。
+TenonAdmin 不需要为每个业务页手写静态路由。菜单记录里填写的组件路径，会在登录后自动映射到 `web/src/views/` 下对应的 `.vue` 文件。
 
-## 2. 先新建一个静态页面
+## 第一步：新建静态页面
 
-新建 `web/src/views/example/position-preview/index.vue`：
+新建文件 `web/src/views/example/position-preview/index.vue`：
 
 ```vue
 <script setup lang="ts">
@@ -50,32 +50,32 @@ import { NCard } from 'naive-ui'
 </template>
 ```
 
-先不要接接口。此时只有一个可识别的结果：路由接通后，浏览器应该显示「页面文件已经被 Vue 加载」。
+先不接接口，用这段最小代码确认动态菜单和组件路径已经打通。
 
-## 3. 用菜单把文件变成路由
+## 第二步：在菜单管理中配置路由
 
-打开**菜单管理**，在当前应用下新增一条菜单：
+打开**系统管理 → 菜单管理**，在当前应用下新增一条菜单：
 
-| 字段 | 值 |
-|---|---|
+| 字段 | 填写内容 |
+| --- | --- |
 | 类型 | 菜单 |
 | 名称 | 岗位预览 |
 | 路由路径 | `/example/position-preview` |
 | 组件路径 | `example/position-preview/index` |
 
-组件路径不带 `web/src/views/` 前缀，也不带 `.vue` 后缀。保存后刷新浏览器，让菜单树和动态路由重新加载。点击新菜单，应看到刚才那句静态文字。这一步只验证「菜单 → 路由 → 文件」，即使后端岗位接口暂时不可用也能判断结果。
+组件路径不带 `web/src/views/` 前缀，也不带 `.vue` 后缀。保存后刷新浏览器，让前端重新拉取菜单树并注册动态路由。点击侧边栏里的「岗位预览」，页面应显示「页面文件已经被 Vue 加载。」。
 
-如果页面显示缺失组件，先对照这三处是否完全一致：
+如果页面提示缺少视图组件，请核对下面三处路径是否一致：
 
 ```text
-菜单 component: example/position-preview/index
-文件位置:       src/views/example/position-preview/index.vue
-浏览器路由:     /example/position-preview
+菜单组件路径: example/position-preview/index
+实际文件位置: web/src/views/example/position-preview/index.vue
+浏览器路由:   /example/position-preview
 ```
 
-## 4. 再接上真实接口和类型
+## 第三步：接入岗位分页接口
 
-确认静态页能打开后，用下面的完整内容替换 `index.vue`：
+确认静态页面能正常打开后，将 `web/src/views/example/position-preview/index.vue` 替换为以下完整代码：
 
 ```vue
 <script setup lang="ts">
@@ -114,7 +114,7 @@ onMounted(load)
     <n-spin v-else :show="loading">
       <n-list bordered>
         <n-list-item v-for="row in rows" :key="row.id">
-          {{ row.name }} · {{ row.code || '—' }}
+          {{ row.name }} · {{ row.code || '-' }}
         </n-list-item>
       </n-list>
     </n-spin>
@@ -122,11 +122,11 @@ onMounted(load)
 </template>
 ```
 
-刷新页面后，列表中应出现第 0 步创建或记下的岗位。视图没有直接写 `fetch`，只调用 `positionApi.page()` 并得到统一的 `{ items, total }`。令牌、刷新、CSRF、响应解包和错误翻译都由已有层次处理。
+刷新页面后，列表会显示刚才准备好的岗位数据。组件里不需要手写 `fetch`、拼接令牌或解包响应结构，直接调用 `positionApi.page()` 就能拿到统一的 `{ items, total }`，认证头、令牌自动刷新、CSRF 校验和错误文案翻译都由底层请求层自动处理。
 
-### 类型从哪里来
+### 接口类型从哪里来
 
-打开 `web/src/api/index.ts`，搜索 `positionApi`。分页函数最终调用：
+打开 `web/src/api/index.ts` 搜索 `positionApi`，可以看到分页函数内部调用的是强类型客户端：
 
 ```ts
 client.GET('/api/v1/sys/position/page', {
@@ -134,55 +134,50 @@ client.GET('/api/v1/sys/position/page', {
 })
 ```
 
-路径、查询参数和响应 DTO 的原始类型来自 `src/api/schema.d.ts`。后端接口改变后，在仓库根目录运行：
+其中的路径、查询参数和响应类型均来自 `web/src/api/schema.d.ts`。后端接口或 DTO 变更后，在确保后端处于运行状态的前提下，执行以下命令重新同步类型：
 
 ```bash
 npm --prefix web run gen:api
 ```
 
-后端必须正在 `http://localhost:5100` 运行。生成后再运行类型检查，调用方不匹配的地方会直接报错。不要手改 `schema.d.ts`，下次生成会覆盖它。
+该命令默认从 `http://localhost:5100/openapi/v1.json` 拉取契约（支持通过环境变量 `TENON_API_TARGET` 指定其他后端地址）。生成后运行类型检查即可立刻发现不匹配的调用处，切勿手工修改 `schema.d.ts`。
 
-## 5. 给普通角色补齐访问权
+## 第四步：给普通角色分配权限
 
-超级管理员会直接通过前端权限判断。用普通角色验收时，需要同时授予两项：
+超级管理员默认拥有全部权限。若要让普通角色也能访问这个页面，需要在角色授权中同时勾选两项：
 
-1. 新增的「岗位预览」菜单；
-2. 现有岗位查询权限 `GET:/api/v1/sys/position/page`。
+1. 刚才新增的「岗位预览」菜单；
+2. 现有的岗位查询接口权限 `GET:/api/v1/sys/position/page`。
 
 [![角色权限配置界面](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
 
-在截图所示的权限树里，先勾选新菜单，再找到岗位查询对应的接口权限。只勾菜单时页面入口可能出现，但数据请求仍会被后端拒绝；两项都勾上才是完整授权。
+如果只勾选了菜单而没有勾选接口权限，用户虽然能在侧边栏看到菜单入口，但进入页面发请求时仍会被后端返回 403 拒绝。退出当前账号并用该普通角色重新登录，确认菜单可见且列表正常加载；再撤掉接口权限重新验证，确认接口返回 403。前端控制菜单和按钮显示只用于优化体验，后端校验才是最终的权限边界。
 
-登出并用该角色重新登录。能看到菜单且列表成功加载，说明菜单权与接口权都已生效。随后撤掉岗位查询权限再登录：菜单是否保留取决于你的菜单授权，但接口必须返回 403。前端隐藏按钮只改善操作体验，服务端仍是最终权限边界。
+## 验收检查
 
-## 6. 做完再检查
+完成上述步骤后，可以按以下清单逐项确认：
 
-依次完成下面五项：
-
-- 从侧栏进入页面，能看到岗位名称；
-- 复制当前 URL 后刷新，仍回到同一页；
-- 网络面板中的请求是 `/api/v1/sys/position/page`；
-- 普通角色有查询权限时成功，无权限时收到 403；
-- 以下命令通过。
-
-在仓库根目录运行：
+- 从侧边栏点击「岗位预览」，能正常显示岗位列表；
+- 复制当前浏览器地址并按 F5 刷新，页面仍回到「岗位预览」而不是 404；
+- 在开发者工具网络面板中可以看到请求发往 `/api/v1/sys/position/page`；
+- 普通角色在拥有查询权限时加载成功，撤销查询权限后收到 403；
+- 在仓库根目录执行代码检查和类型检查全部通过：
 
 ```bash
 npm --prefix web run lint
 npm --prefix web run typecheck
 ```
 
-## 接下来按问题读
+## 下一步阅读
 
-已经跑通的页面就是后续原理页的共同样本：
-
-| 想解决的问题 | 下一页 |
-|---|---|
-| 入口为何必须按固定顺序安装 | [项目结构与启动](/zh/frontend/structure) |
-| 菜单怎样找到刚建的 `.vue` 文件 | [路由与动态菜单](/zh/frontend/routing) |
-| 请求怎样自动带令牌并处理 401 | [HTTP 请求层](/zh/frontend/request) |
-| 响应怎样变成数据或可展示错误 | [响应契约与错误码](/zh/frontend/api-contract) |
-| 怎样控制按钮显隐 | [前端权限](/zh/frontend/permission) |
-| 怎样把硬编码文案放进词典 | [国际化](/zh/frontend/i18n) |
-| 怎样让自定义样式跟随主题 | [主题与图标](/zh/frontend/appearance) |
-| 刷新后为何仍能回到动态页面 | [多应用门户与路由守卫](/zh/frontend/portal-guards) |
+| 想了解的内容 | 推荐页面 |
+| --- | --- |
+| 从后端接口到前端增删改查的完整开发流程 | [新增 Vue 业务页面](/zh/guide/frontend-page) |
+| 目录分工、启动装配顺序与开发代理 | [项目结构与启动](/zh/frontend/structure) |
+| 菜单树如何映射为动态路由及页面缓存 | [路由与动态菜单](/zh/frontend/routing) |
+| 多应用门户选择与路由守卫拦截流程 | [多应用门户与路由守卫](/zh/frontend/portal-guards) |
+| 请求拦截、401 自动刷新与 403 二次认证 | [HTTP 请求层](/zh/frontend/request) |
+| 响应解包、长整型 ID 与错误码多语言翻译 | [响应契约与错误码](/zh/frontend/api-contract) |
+| 按钮级权限控制与 `v-auth` 指令 | [前端权限](/zh/frontend/permission) |
+| 多语言词典组织与页面文案国际化 | [国际化](/zh/frontend/i18n) |
+| 主题色、暗黑模式与离线图标使用 | [主题与图标](/zh/frontend/appearance) |

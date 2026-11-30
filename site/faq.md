@@ -1,13 +1,13 @@
 # FAQ
 
-If sign-in fails, first check how you started the application and where its password comes from. If startup fails, look for a named configuration key, table, or column in the log. The questions below cover common symptoms. Before recovering data, distinguish disposable local environments from those whose data must be kept.
+When sign-in fails, start by checking how you launched the app and where the initial password came from. When startup fails, read the console error for the specific config key, database table, or column mentioned. Below are the most common issues during development and deployment along with where to dig deeper.
 
-## What account and password do I log in with on first startup?
+## Which account and password should I use on first launch?
 
-The account is `superAdmin`, and the password depends on which path you took — the password comes from a completely different place in these three cases, and if you can't log in it's usually because you've mistaken which path you're on:
+The default super administrator account is `superAdmin`, and its initial password depends on how you started the backend:
 
-- **Local clone running MinimalHost**: the repo only has the `appsettings.Development.json.example` template (the real file is gitignored, never committed), so **a fresh clone's first startup also takes the random-password path below**. For a fixed password, copy the template to `appsettings.Development.json` and fill in `Seed:AdminPassword` — the repo's dev convention value is `Aa123456` (what the frontend login form pre-fills in dev mode). Once set, no random password is printed, and the console just carries a plain "super admin created from configuration" log line.
-- **Zero-config / production (no `Seed:AdminPassword`)**: the kernel generates a 16-character random password (with easily-confused characters like `0/O` and `1/l/I` stripped out so you can copy it from the log), printed inside a prominent box in the startup log via `LogWarning`, **only once, on the startup that actually creates the account**. The banner is emitted in Chinese — it is a hard-coded log template in the kernel:
+- **Running MinimalHost from a fresh repository clone**: the repo only commits `appsettings.Development.json.example`; the real `appsettings.Development.json` is listed in `.gitignore`. Because of that, a fresh clone generates a random password on first launch (see next bullet). If you prefer a fixed local password, copy the example file to `appsettings.Development.json` and set `Seed:AdminPassword` (the repo's local dev convention is `Aa123456`, which the frontend dev mode pre-fills automatically). Once configured, no random password is printed and the console only logs `已按配置创建超级管理员`.
+- **Zero-config or production first launch (no `Seed:AdminPassword` configured)**: the backend generates a 16-character random password (excluding easily confused characters such as `0/O` and `1/l/I`) and prints it in a bordered `Warning`-level banner. **This password is displayed only on the initial launch that creates the admin account**:
 
 ```text
 ╔══════════════════════════════════════════════════════╗
@@ -18,37 +18,48 @@ The account is `superAdmin`, and the password depends on which path you took —
 ╚══════════════════════════════════════════════════════╝
 ```
 
-- **Compose demo environment (repo-root `docker-compose.yml`)**: the password comes from the `TENON_ADMIN_PASSWORD` environment variable, default `Tenon@123456`. To change it, override it in the `.env` file in the same directory.
+- **Docker Compose demo (`docker-compose.yml` at the repository root)**: controlled by the `TENON_ADMIN_PASSWORD` environment variable, defaulting to `Tenon@123456`, which you can override in a `.env` file in the same directory.
 
-To pin your own password (CI, automation), just configure `Seed:AdminPassword` before startup:
+For CI or automated tests that need a predictable password, set `Seed:AdminPassword` before starting the app:
 
 ```json
-{ "TenonAdmin": { "Seed": { "AdminAccount": "superAdmin", "AdminPassword": "your-password" } } }
+{
+  "TenonAdmin": {
+    "Seed": {
+      "AdminAccount": "superAdmin",
+      "AdminPassword": "your-password"
+    }
+  }
+}
 ```
 
-Only leaving it empty (the default) takes the random-generation path. The seed runs once, only when the `sys_user` table is empty: once any user exists, changing this config won't overwrite the existing account.
+Random generation only triggers when `AdminPassword` is left blank. In addition, admin seeding runs only once when the `sys_user` table is empty—as soon as any user exists in the table, changing this setting will not overwrite or reset existing passwords.
 
-## I missed the first-startup log — how do I recover the random password?
+## What if I missed the first-run log and lost the random password?
 
-The database stores a password hash, so the plaintext cannot be recovered. If another administrator account is available, reset the password through the management interface. Seed configuration affects initial account creation and cannot reset an existing account.
+The database stores only password hashes, so the plaintext password cannot be recovered. How to recover depends on the environment:
 
-Only in a disposable local environment, stop the app, remove the local SQLite database, and initialize it again after setting `Seed:AdminPassword`. Do not clear `sys_user` or delete a database whose data must be retained. If no administrator is available, back up the database and have the system maintainer arrange account recovery.
+- **Environments where data must be kept (staging, production)**: never truncate `sys_user` or drop the database. If another administrator account is available, sign in and reset the password from the UI. If no administrator account is accessible, take a database backup first and have an operator follow your security recovery procedure.
+- **Throwaway local test environments**: stop the backend process, delete the local SQLite database file (such as the `.db` file under `backend/samples/MinimalHost/data/`), configure `Seed:AdminPassword` in `appsettings.Development.json`, and restart to reinitialize.
 
-## Why isn't `appsettings.Development.json` in the repo?
+## Why is `appsettings.Development.json` not in the repository?
 
-It's excluded by `.gitignore`, so it isn't in version control. Its absence doesn't stop anything: the default SQLite database and its tables are created for you on first run. What the file holds is local credentials — the database connection string, the JWT secret — which shouldn't go into git. To pin the super-admin password, or to keep any other local credential, copy `backend/samples/MinimalHost/appsettings.Development.json.example` and rename it.
+It is excluded by `.gitignore` so developers do not accidentally commit local database connection strings, JWT secrets, or other sensitive settings to version control.
 
-## Where to find switching databases, gen:api, proxying, health checks
+You do not need this file to run the app: it defaults to local SQLite and automatically initializes tables and seed data. Whenever you want a fixed password, a local MySQL connection, or custom debug secrets, copy `backend/samples/MinimalHost/appsettings.Development.json.example` and rename it.
 
-Each of these has its own page with the full detail; here are just the symptoms and where to land:
+## Where do I find guides on databases, frontend type generation, CORS, and deployment?
 
-| What you want to do | Where to look |
+These frequent topics each have dedicated documentation—jump straight to the one you need:
+
+| Question or task | Documentation |
 |---|---|
-| Switch the default SQLite to MySQL / SqlServer / PostgreSQL | The database-switching section of [Quick Start](/guide/getting-started) |
-| Attach a log/legacy DB in-process (multiple ConfigIds) | [Configure Multiple Databases](/guide/multi-database) |
-| `npm run gen:api` errors / generates the wrong types (start the backend first) | [Frontend API Contract](/frontend/api-contract) |
-| Why `/api` works locally, and whether production needs CORS | [Request & Proxying](/frontend/request) |
-| What `/health` and `/health/ready` each probe, and whether a production 404 on `/openapi` means something's missing | The go-live self-check in the [Deployment guide](/guide/deployment/) |
-| A multi-replica startup errors with something about `WorkerId` | [Containers & Multi-Replica](/guide/deployment/docker) |
+| Switch from SQLite to MySQL / SqlServer / PostgreSQL | [Quick Start: Switch to a production database](/guide/getting-started) |
+| Connect to a log database or legacy business database in the same process | [Configure Multiple Databases](/guide/multi-database) |
+| `npm run gen:api` fails or misses new endpoints (backend must be running first) | [Vue API Contract](/frontend/api-contract) / [React API Contract](/frontend-react/api-contract) |
+| How the local `/api` proxy works and whether production needs CORS | [Vue Requests & Error Handling](/frontend/request) / [React Requests & Error Handling](/frontend-react/request) |
+| Difference between `/health` and `/health/ready`, or why `/openapi` returns 404 in production | [Production Config & Security Baseline](/guide/deployment/) and [Health Checks & Ops Endpoints](/backend/ops) |
+| `WorkerId` conflicts or out-of-sync caches in multi-replica deployments | [Docker & Multi-Replica Scaling](/guide/deployment/docker) |
+| Enable graphical CAPTCHA, login lockout, or multi-factor authentication (MFA) | [Security Hardening & MFA](/backend/security-hardening) |
 
-Nothing in the table fits? Search the repo's [issues](https://github.com/Tenon-Net/TenonAdmin/issues) for keywords. When you open a new one, bring your .NET / Node version, `TenonAdmin:Database:DbType`, whether it's single-instance or multi-replica, and a redacted error stack — it saves a round trip.
+If these pages do not answer your question, search or open a thread in [GitHub Issues](https://github.com/Tenon-Net/TenonAdmin/issues). Including your .NET and Node.js versions, `TenonAdmin:Database:DbType`, whether you run single-instance or multi-replica, and a redacted stack trace helps narrow down the cause much faster.

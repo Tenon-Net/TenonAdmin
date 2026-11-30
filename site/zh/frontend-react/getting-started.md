@@ -1,10 +1,14 @@
-# React 前端入门：接通第一个页面
+# React 单页快速上手
 
-这条路线在现有 React 模板里新增一个只读的「岗位预览」页，并从侧栏菜单打开它。后端无需改动；页面复用已有的岗位分页接口。完成后，你会亲手走过页面组件、生成类型、API 封装、动态菜单和权限五个连接点。
+不修改任何后端代码，直接复用现有的岗位分页接口，就能在 `web-react/` 里跑通一个带动态菜单和权限控制的 React 页面。通过这个轻量示例，你可以快速熟悉页面文件、API 封装、生成类型、菜单配置和角色授权五个环节。
 
-## 0. 启动并认识界面
+::: tip 需要完整的增删改查教程？
+如果你要结合后端从零开发一个完整的业务模块（包含列表查询、新增、编辑、删除与弹窗表单），请直接查看[开发 React 业务页](/zh/guide/frontend-page-react)。
+:::
 
-先启动后端，再启动 React 模板：
+## 1. 启动前后端服务
+
+在仓库根目录分别启动后端示例宿主与 React 前端开发服务器：
 
 ```bash
 dotnet run --project backend/samples/MinimalHost
@@ -15,63 +19,65 @@ npm --prefix web-react install
 npm --prefix web-react run dev
 ```
 
-React 模板固定监听 `http://localhost:5174`。用首启时控制台打印的管理员账号登录：
+React 前端默认运行在 `http://localhost:5174`。打开浏览器，使用后端首次启动时在控制台输出的管理员账号登录后台：
 
 [![React 管理后台界面](/screenshots/react-admin.png)](/screenshots/react-admin.png)
 
-先打开**岗位管理**。如果列表为空，先新增一条测试岗位，记住它的名称。后面看到这条数据，就能确认新页面确实接通了后端。
+进入**岗位管理**确认列表里至少有一条岗位记录。如果列表为空，先随手新建一条测试岗位，方便稍后验证新页面是否正确拉到了后端数据。
 
-## 1. 先认四个位置
+## 2. 了解涉及的四个位置
 
-| 位置 | 作用 | 本次是否修改 |
+新增一个复用现有接口的页面，只需要接触以下四个位置：
+
+| 位置 | 作用 | 本次操作 |
 |---|---|---|
-| `web-react/src/views/` | 页面组件 | 新增页面 |
-| `web-react/src/api/index.ts` | 按领域封装后端调用 | 直接复用 `positionApi.page` |
-| `web-react/src/api/schema.d.ts` | 从 OpenAPI 生成的类型 | 只读取，禁止手改 |
-| 系统管理 → 菜单管理 | 把文件路径变成用户可访问的路由 | 新增菜单 |
+| `web-react/src/views/` | 存放业务页面组件 | 新建页面文件 |
+| `web-react/src/api/index.ts` | 按业务领域封装好的接口函数 | 直接调用 `positionApi.page` |
+| `web-react/src/api/schema.d.ts` | 从后端 OpenAPI 自动生成的类型定义 | 只读，禁止手动修改 |
+| 后台「系统管理 → 菜单管理」 | 把页面组件注册成侧边栏菜单和路由 | 新增一条菜单记录 |
 
-菜单树变化后，`useRoutes` 会重新根据它派生路由。业务页不需要维护第二张手写路由表。
+动态路由直接根据后台返回的菜单树生成，新增业务页面时不需要手动编辑路由表。
 
-## 2. 先新建一个静态页面
+## 3. 新建静态页面组件
 
-新建 `web-react/src/views/example/position-preview/index.tsx`：
+创建文件 `web-react/src/views/example/position-preview/index.tsx`：
 
 ```tsx
 import { Card } from 'antd'
 
 export default function PositionPreviewPage() {
   return (
-    <Card title="岗位预览">页面文件已经被 React 加载。</Card>
+    <Card title="岗位预览">页面组件已经成功加载。</Card>
   )
 }
 ```
 
-先不要接接口。路由接通后，浏览器应该显示「页面文件已经被 React 加载」。
+先保持纯静态内容，把「菜单 → 路由 → 页面文件」这条链路跑通后再接接口。
 
-## 3. 用菜单把文件变成路由
+## 4. 在菜单管理里注册路由
 
-打开**菜单管理**，在当前应用下新增一条菜单：
+打开后台的**系统管理 → 菜单管理**，在当前应用下新增一条菜单：
 
-| 字段 | 值 |
+| 字段 | 填写内容 |
 |---|---|
 | 类型 | 菜单 |
 | 名称 | 岗位预览 |
 | 路由路径 | `/example/position-preview` |
 | 组件路径 | `example/position-preview/index` |
 
-组件路径不带 `web-react/src/views/` 前缀，也不带 `.tsx` 后缀。保存后刷新浏览器。点击新菜单，应看到上一节的静态文字。这一步只验证「菜单 → 路由 → 文件」。
+组件路径相对于 `web-react/src/views/`，不需要带目录前缀，也不需要带 `.tsx` 后缀，直接从「组件路径」下拉列表里选择即可。保存后刷新浏览器，点击侧边栏的「岗位预览」，页面会显示刚才写好的文字。
 
-如果页面显示缺失组件，逐项对照：
+如果页面提示找不到组件，对照检查三项路径是否完全一致：
 
 ```text
-菜单 component: example/position-preview/index
-文件位置:       src/views/example/position-preview/index.tsx
-浏览器路由:     /example/position-preview
+菜单组件路径：example/position-preview/index
+本地文件路径：web-react/src/views/example/position-preview/index.tsx
+浏览器访问路径：/example/position-preview
 ```
 
-## 4. 再接上真实接口和类型
+## 5. 接入真实接口和类型
 
-确认静态页能打开后，用下面的完整内容替换 `index.tsx`：
+路由通了以后，把 `web-react/src/views/example/position-preview/index.tsx` 替换为完整代码：
 
 ```tsx
 import { useEffect, useState } from 'react'
@@ -103,75 +109,74 @@ export default function PositionPreviewPage() {
   }, [])
 
   return (
-    <Card title="岗位预览" extra={<Button loading={loading} onClick={() => void load()}>刷新</Button>}>
+    <Card
+      title="岗位预览"
+      extra={<Button loading={loading} onClick={() => void load()}>刷新</Button>}
+    >
       {error && <Alert type="error" title={error} showIcon />}
       <List
         loading={loading}
         dataSource={rows}
-        renderItem={(row) => <List.Item>{row.name} · {row.code || '—'}</List.Item>}
+        renderItem={(row) => (
+          <List.Item>
+            {row.name}（{row.code || '无编码'}）
+          </List.Item>
+        )}
       />
     </Card>
   )
 }
 ```
 
-刷新页面后，列表中应出现第 0 步创建或记下的岗位。视图只调用 `positionApi.page()`，不直接拼 URL 或令牌。它得到统一的 `{ items, total }`；认证、刷新、CSRF、响应解包和错误翻译沿用模板现成的请求层。
+刷新浏览器，列表会展示后端返回的岗位数据。页面代码只需要调用 `positionApi.page()`，令牌附加、401 自动刷新、CSRF 防护、响应解包和错误提示翻译全部由请求层统一处理。
 
-### 类型从哪里来
+### 后端接口变更后如何同步类型
 
-打开 `web-react/src/api/index.ts`，搜索 `positionApi`。分页函数最终调用：
-
-```ts
-client.GET('/api/v1/sys/position/page', {
-  params: { query: { Current, Size, Name, SortField, SortOrder } },
-})
-```
-
-路径、查询参数和响应 DTO 的原始类型来自 `src/api/schema.d.ts`。后端接口改变后，在仓库根目录运行：
+`positionApi.page()` 内部通过 `openapi-fetch` 客户端发起请求，路径、查询参数和响应类型全部来自 `web-react/src/api/schema.d.ts`。后端新增或修改接口后，保持后端运行，在仓库根目录执行：
 
 ```bash
 npm --prefix web-react run gen:api
 ```
 
-后端必须正在 `http://localhost:5100` 运行。生成后再运行类型检查。不要手改 `schema.d.ts`，下次生成会覆盖它。
+命令会自动从后端拉取 `/openapi/v1.json` 并重新生成 `src/api/schema.d.ts`。如果后端运行在非默认地址，可以通过环境变量 `TENON_API_TARGET` 指定目标地址。切勿手动编辑 `schema.d.ts`，下次生成时会直接覆盖。
 
-## 5. 给普通角色补齐访问权
+## 6. 为普通角色分配权限
 
-超级管理员会直接通过前端权限判断。普通角色需要同时授予：
+超级管理员默认跳过权限检查。要让普通角色也能看到并使用这个页面，打开**系统管理 → 角色管理**，给对应角色同时勾选两项权限：
 
-1. 新增的「岗位预览」菜单；
-2. 现有岗位查询权限 `GET:/api/v1/sys/position/page`。
+1. 新增的「岗位预览」菜单权限；
+2. 岗位分页查询接口权限 `GET:/api/v1/sys/position/page`。
 
 [![角色权限配置界面](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
 
-在截图所示的权限树里，先勾选新菜单，再找到岗位查询对应的接口权限。只勾菜单时入口可能出现，但数据请求仍会被后端拒绝；两项都勾上才是完整授权。
+只勾菜单不勾接口权限时，侧边栏能看到入口，但打开页面拉取数据时后端会返回 403。两项都勾选后，退出登录并换该普通角色账号重新登录，菜单和岗位列表就能正常显示。
 
-登出并用该角色重新登录。能看到菜单且列表成功加载，说明菜单权和接口权都已生效。撤掉岗位查询权限后重新登录，接口必须返回 403。前端门控只负责操作体验，服务端仍是最终权限边界。
+## 7. 验证与收尾
 
-## 6. 做完再检查
+逐项核对以下结果：
 
-- 从侧栏进入页面，能看到岗位名称；
-- 复制当前 URL 后刷新，仍回到同一页；
-- 网络面板中的请求是 `/api/v1/sys/position/page`；
-- 普通角色有查询权限时成功，无权限时收到 403；
-- 以下命令通过。
-
-在仓库根目录运行：
+- 从侧边栏点击「岗位预览」能看到岗位列表，网络面板中的请求地址为 `/api/v1/sys/position/page`；
+- 复制当前 URL 后直接刷新页面，页面能正常恢复，不会跳到 404；
+- 撤掉普通角色的岗位查询接口权限后重新登录，直接请求接口会返回 403；
+- 在仓库根目录执行代码检查与类型检查均通过：
 
 ```bash
 npm --prefix web-react run lint
 npm --prefix web-react run typecheck
 ```
 
-## 接下来按问题读
+## 延伸阅读
 
-| 想解决的问题 | 下一页 |
+按实际需要查阅其余参考文档：
+
+| 关注主题 | 参考文档 |
 |---|---|
-| 入口与主题为何依赖固定装配顺序 | [项目结构与启动](/zh/frontend-react/structure) |
-| 菜单怎样找到刚建的 `.tsx` 文件 | [路由与动态菜单](/zh/frontend-react/routing) |
-| 请求怎样自动带令牌并处理 401 | [HTTP 请求层](/zh/frontend-react/request) |
-| 响应怎样变成数据或可展示错误 | [响应契约与错误码](/zh/frontend-react/api-contract) |
-| 怎样用 `<Can>` 控制操作按钮 | [前端权限](/zh/frontend-react/permission) |
-| 怎样把硬编码文案放进词典 | [国际化](/zh/frontend-react/i18n) |
-| 怎样让自定义样式跟随主题 | [主题与图标](/zh/frontend-react/appearance) |
-| 刷新后为何仍能回到动态页面 | [多应用门户与路由守卫](/zh/frontend-react/portal-guards) |
+| 目录结构、入口装配与开发代理 | [项目结构与启动](/zh/frontend-react/structure) |
+| 动态菜单、详情页约定路由与页面缓存 | [路由与动态菜单](/zh/frontend-react/routing) |
+| 多应用门户选择、登录守卫与刷新恢复 | [多应用门户与路由守卫](/zh/frontend-react/portal-guards) |
+| 请求客户端、401 自动刷新与敏感操作再认证 | [HTTP 请求层](/zh/frontend-react/request) |
+| 响应解包、分页转换、长整型 ID 与错误码翻译 | [响应契约与错误码](/zh/frontend-react/api-contract) |
+| 按钮权限组件 `<Can>` 与 `useHasPerm()` | [前端权限](/zh/frontend-react/permission) |
+| 多语言配置、扩展目录与 Ant Design 日期本地化 | [国际化](/zh/frontend-react/i18n) |
+| 主题变量、离线图标机制与常用内置组件速查 | [主题、图标与常用组件](/zh/frontend-react/appearance) |
+| 从零搭建完整业务 CRUD 页面 | [开发 React 业务页](/zh/guide/frontend-page-react) |

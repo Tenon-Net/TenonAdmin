@@ -1,37 +1,49 @@
 # 前端权限
 
-没权限的按钮不会渲染出来。React 没有指令系统，Vue 的 `v-auth` 到这边成了一个组件 `<Can>`：命中权限码就渲染子节点，不命中返回 `null`，按钮不进虚拟 DOM。授权状态存在哪、判定怎么算，决定了这套门控怎么搭起来。
+TenonAdmin 的权限码直接使用规范化后的后端路由（形如 `POST:/api/v1/sys/user`），前后端共享同一套标识，无需维护额外的权限编码映射。在 `web-react/` 中，按钮和区域级的权限控制通过 `<Can>` 组件和 `useHasPerm()` Hook 完成：有权限才渲染对应内容，无权限则返回 `null`，元素不会进入 DOM。
 
-> 前置：先完成[入门教程的普通角色授权](/zh/frontend-react/getting-started#_5-给普通角色补齐访问权)。
+::: warning 前端权限只负责交互体验
+`<Can>` 和 `useHasPerm()` 只用来隐藏或禁用无权操作的界面元素，避免误点。真正的权限校验始终在服务端由 `[RolePermission]` 过滤器强制执行，未授权请求即使绕过前端也会收到 HTTP 403。
+:::
 
-## 先给刷新按钮加一道门
+## 快速用法：`<Can>` 与 `useHasPerm()`
 
-在教程页导入 `Can`，再包住刷新按钮：
+### 1. 用 `<Can>` 包裹受控按钮
+
+最常见的场景是在工具栏中按权限码控制按钮显隐（源码见 `web-react/src/components/Can.tsx`）：
 
 ```tsx
-<Can code="GET:/api/v1/sys/position/page">
-  <Button loading={loading} onClick={() => void load()}>刷新</Button>
+import { Button } from 'antd'
+import { Can } from '@/components/Can'
+
+// 单个权限码
+<Can code="POST:/api/v1/sys/user">
+  <Button type="primary" onClick={openAdd}>新增</Button>
+</Can>
+
+// 多个权限码，默认满足任意一个即显示（OR）
+<Can code={['PUT:/api/v1/sys/user/{id}', 'DELETE:/api/v1/sys/user/{id}']}>
+  <Button>管理操作</Button>
+</Can>
+
+// 传入 every，全部满足才显示（AND）
+<Can code={['GET:/api/v1/sys/user/page', 'POST:/api/v1/sys/user/export']} every>
+  <Button>导出用户</Button>
 </Can>
 ```
 
-有岗位查询权限时按钮渲染；撤掉权限并重新登录后，`<Can>` 返回 `null`。直接请求接口仍必须收到 403。`<Can>` 改善操作体验，服务端才是权限边界。
-
-[![在角色权限树中同时检查菜单与接口权限](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
-
-## 全景：两个 store，按持久化需求拆分
-
-- **`user` store**（`src/stores/user.ts`）：保存令牌、会话模式、CSRF 标记和用户资料。body 会话持久化 access/refresh 与资料；Cookie 会话只持久化模式、CSRF 标记和资料，access 留在内存，refresh 只存在 HttpOnly Cookie。
-- **`auth` store**（`src/stores/auth.ts`）：`modules`、`currentModuleId`、`defaultModuleId`、`menuTree`、`permissionCodes`、`permissionsLoaded`、`isSuperAdmin`、`routesReady`。判定逻辑走 `hasPerm` 纯函数和 `useHasPerm` hook，不是 Vue 那种 store getter。persist 的 `partialize` 只落 `currentModuleId` 一项。
-
-两边生命周期不同。body 会话靠持久化令牌维持登录；Cookie 会话刷新后用 HttpOnly refresh Cookie 静默换取新的 access。权限码、菜单树和 `routesReady` 每次启动都要重新拉取，因为动态路由只存在于内存。若持久化 `routesReady: true`，刷新会跳过重建并让动态页面落到 404。`currentModuleId` 单独保留，用于恢复上次应用，再由守卫拉取其余授权状态。
-
-## `<Can>`：没有指令，用组件包门控
-
-React 没有指令系统，因此把受保护内容作为 children 放进 `<Can>`：
+`<Can>` 的实现非常精简：
 
 ```tsx
-// web-react/src/components/Can.tsx
-export function Can({ code, every = false, children }: { code: string | string[]; every?: boolean; children: ReactNode }) {
+export function Can({
+  code,
+  every = false,
+  children,
+}: {
+  code: string | string[]
+  every?: boolean
+  children: ReactNode
+}) {
   const has = useHasPerm()
   const codes = Array.isArray(code) ? code : [code]
   const ok = every ? codes.every(has) : codes.some(has)
@@ -39,26 +51,55 @@ export function Can({ code, every = false, children }: { code: string | string[]
 }
 ```
 
-单个字符串是最常见的写法，也收权限码数组：默认 OR（`some`，命中任一即显），加 `every` 变 AND（全命中才显）。真实的用户管理页（`web-react/src/views/system/user/index.tsx`）工具栏就这样写：
+权限未命中时直接返回 `null`，React 不会创建对应的 DOM 节点。
+
+### 2. 用 `useHasPerm()` 处理复杂条件或禁用态
+
+在表格操作列、下拉菜单或状态开关中，往往需要把接口权限码和业务数据状态叠加判断（例如超级管理员行不允许删除或停用）。这时在组件顶部调用一次 `useHasPerm()` 拿到判断函数即可：
 
 ```tsx
-<Can code="POST:/api/v1/sys/user">
-  <Button type="primary" onClick={openAdd}>{t('common.add')}</Button>
-</Can>
-<Can code="POST:/api/v1/sys/user/batch-delete">
-  <Button danger disabled={!batch.hasSelection} onClick={batch.run}>{t('common.batchDelete')}</Button>
-</Can>
+import { Button, Dropdown, Space, type MenuProps } from 'antd'
+import { useHasPerm } from '@/stores/auth'
+import { StatusSwitch } from '@/components/StatusSwitch'
+
+const has = useHasPerm()
+
+// 1. 组合业务条件（如超级管理员行不可删除）
+const canEdit = has('PUT:/api/v1/sys/user/{id}')
+const canDelete = !record.isSuperAdmin && has('DELETE:/api/v1/sys/user/{id}')
+
+// 操作列渲染
+<Space size={4}>
+  {canEdit && <Button type="link" size="small" onClick={() => openEdit(record)}>编辑</Button>}
+  {canDelete && <Button type="link" size="small" danger onClick={() => handleDelete(record)}>删除</Button>}
+</Space>
+
+// 2. 下拉菜单按权限动态过滤，若一项都没有则隐藏整个「更多」按钮
+const moreItems = ([
+  has('POST:/api/v1/sys/org/add') ? { key: 'addChild', label: '新增下级' } : null,
+  has('DELETE:/api/v1/sys/org/{id}') ? { key: 'delete', label: '删除', danger: true } : null,
+] as MenuProps['items'])!.filter(Boolean)
+
+{moreItems.length > 0 && (
+  <Dropdown menu={{ items: moreItems, onClick: onMore }} trigger={['click']}>
+    <Button type="link" size="small">更多</Button>
+  </Dropdown>
+)}
+
+// 3. 状态开关更适合置灰而非隐藏，将权限接到 disabled
+<StatusSwitch
+  value={record.enabled}
+  disabled={record.isSuperAdmin || !has('PUT:/api/v1/sys/user/{id}/enabled')}
+  request={(next) => userApi.setEnabled(record.id, next)}
+  onChange={reload}
+/>
 ```
 
-不命中时 `<Can>` 返回 `null`，React 不会渲染这棵子树，按钮也不会进入 DOM。Vue 的 `v-auth` 保留节点并切换 `display`，React 则从一开始就不创建节点。两边都会在授权状态变化后重新判定。
+如果在组件之外（例如普通工具函数）需要判断权限，直接调用纯函数 `hasPerm(useAuthStore.getState(), code)` 即可。
 
-`<Can>` 通过 `useHasPerm()` 订阅权限相关字段，权限码变化会触发重新渲染。Vue 侧通过 `watchEffect` 达到同样效果，只是更新现有 DOM 节点的显示状态。
+## 权限判断规则：`hasPerm`
 
-别把 `<Can>` 当安全边界。真正的授权判定始终在服务端，后端的 `[RolePermission]` 过滤器才是权威。这个组件只管 UX，把用户用不了的按钮挡在视线外。
-
-## `hasPerm`：超管放行 / 未加载藏起来 / 精确匹配
-
-`<Can>` 和操作列里命令式判权限的按钮，走的是同一个判定，显隐规则因此只收敛在一处：
+`<Can>`、`useHasPerm()` 和组件外调用共用 `web-react/src/stores/auth.ts` 里的纯函数 `hasPerm`：
 
 ```ts
 export function hasPerm(
@@ -69,86 +110,53 @@ export function hasPerm(
 }
 ```
 
-它写成纯函数，不是 store 里返回闭包的选择器，这是 zustand 逼出来的。zustand 的选择器每次渲染都会被调用，再拿返回值和上次做 `Object.is` 比对。选择器要是返回一个新建的函数，每次都「变了」，就无限重渲染。所以判定收敛在这个纯函数里，组件里的反应式取用交给 `useHasPerm()`，非组件处直接 `hasPerm(useAuthStore.getState(), code)`。
+判定逻辑分为三种状态：
 
-`useHasPerm()` 只订三个细粒度字段（`isSuperAdmin`、`permissionsLoaded`、`permissionCodes`），不订整个 store。否则 `menuTree`、`routesReady` 这些无关字段一动，全页带权限门的按钮都会跟着重渲染。
+1. **超级管理员（`isSuperAdmin === true`）**：直接放行，与后端超级管理员声明绕过规则一致。
+2. **权限码尚未成功加载（`permissionsLoaded === false`）**：对普通用户一律返回 `false`（安全收紧，隐藏受控按钮），避免权限接口异常时误把未授权按钮显示出来。
+3. **已加载权限的普通用户**：检查 `permissionCodes` 是否精确包含目标 `code`。当 `permissionCodes` 为空数组时，所有受控按钮均保持隐藏；因为超管身份由独立的 `isSuperAdmin` 字段表示，空权限数组永远不会被误判为超管。
 
-三种状态：
+### 为什么拆分 `hasPerm` 和 `useHasPerm()`
 
-1. **超管（`isSuperAdmin`）→ fail-open。** 全放行，和后端 `[RolePermission]` 里 `sadm` claim 的绕过呼应。
-2. **权限码没加载完（`permissionsLoaded === false`）→ fail-closed。** 所有受控按钮先藏起来。这不是可忽略的边角情况。守卫会 await 住 `enterInitial`，正常登录不会出现权限没到位的闪烁窗口。fail-closed 真正兜的是另一种情况：`/personal/permissions` 取码失败。这时候不知道用户到底有没有权限，谎报「有」比谎报「无」糟得多。把「未加载」当成「有权限」，所有受控按钮会先闪一下再消失，包括用户根本没权限的那些。
-3. **已加载的普通用户 → 按 `permissionCodes` 精确匹配。** 空的 `permissionCodes` 匹配不上任何码，受控按钮全部保持隐藏。超管与空权限集由两个独立字段（`isSuperAdmin` 和 `permissionCodes`）分别承载，空集不会被误当成超管而意外解锁一切。
+Zustand 选择器每次渲染都会用 `Object.is` 对比返回值。如果在选择器里直接返回新闭包，会导致组件无限重渲染。因此 `auth.ts` 把判定逻辑抽成纯函数 `hasPerm`，再由 `useHasPerm()` 只订阅 `isSuperAdmin`、`permissionsLoaded`、`permissionCodes` 三个字段并用 `useCallback` 包装。这样 `menuTree`、`routesReady` 等无关字段变化时，页面里大量的权限按钮不会跟着无效重渲染。
 
-## 把门控铺到每个操作按钮
+## 权限数据的来源与持久化策略
 
-工具栏用 `<Can>` 包一下就够，操作列的行内按钮多半不走 `<Can>`，而是直接调 `useHasPerm()` 拿到的谓词。原因是操作列常要在权限码之外再叠一层判断，比如超管行不给删除、不给停用（防自锁），把这类判据和权限码合成一个谓词，比在 JSX 里套两层条件清楚。
+身份认证与授权状态按生命周期拆在两个 Zustand store 中：
 
-组件顶部取一次谓词：
+| Store | 位置 | 职责 | 持久化策略 |
+|---|---|---|---|
+| `user` store | `src/stores/user.ts` | 令牌、会话模式（`body` / `cookie`）、CSRF 标记、用户基本信息（含登录快照 `isSuperAdmin`） | 普通令牌模式持久化令牌和用户信息；Cookie 会话模式只持久化会话模式、CSRF 标记与用户信息，`accessToken` 仅存内存，`refreshToken` 由 HttpOnly Cookie 托管 |
+| `auth` store | `src/stores/auth.ts` | 应用列表、当前应用 ID、默认应用 ID、菜单树、`permissionCodes`、`permissionsLoaded`、`isSuperAdmin`、`routesReady` | 仅持久化 `currentModuleId` 一项，其余全部只存内存 |
 
-```ts
-const has = useHasPerm()
-```
+只持久化 `currentModuleId` 是刻意的设计：动态路由和权限码每次刷新页面都必须向后端重新拉取，既能防止权限变更后前端长期使用过期缓存，也能避免把 `routesReady: true` 写进 `localStorage` 后跳过路由重建导致页面 404。
 
-用户管理页把组合判据放进 `userForm.ts`，操作列只消费最终的 `true` 或 `false`：
+### 门户初始化如何加载权限数据
 
-```ts
-// web-react/src/views/system/user/userForm.ts
-export const canEdit = (_r: { isSuperAdmin: boolean }, has: (c: string) => boolean) =>
-  has('PUT:/api/v1/sys/user/{id}')
+登录或硬刷新后，`Protected` 守卫会触发 `web-react/src/composables/useModule.ts` 里的 `enterInitial()`。它会并行发出 **3 个请求**，随后按选路规则确定应用后再发 **第 4 个请求**拉取菜单树：
 
-// 删除:超管行一律不可(自锁保护),叠加删除权限码。
-export const canDelete = (r: { isSuperAdmin: boolean }, has: (c: string) => boolean) =>
-  !r.isSuperAdmin && has('DELETE:/api/v1/sys/user/{id}')
-```
+1. **`personalApi.modules()`**：拉取可用应用列表和默认应用 ID。若失败，门户初始化整体失败并清空登录态返回登录页。
+2. **`personalApi.permissions()`**：拉取权限码数组。成功时写入 `permissionCodes` 并把 `permissionsLoaded` 设为 `true`；失败时局部降级（不阻断进入后台），`permissionsLoaded` 保持 `false`，普通用户的受控按钮默认隐藏。
+3. **`personalApi.profile()`**：拉取最新个人资料与 `isSuperAdmin` 标记。失败时局部降级，沿用登录响应中保存的 `userInfo.isSuperAdmin` 快照（无快照时按普通用户 `false` 处理）。
+4. **`personalApi.menu(moduleId)`**：自动命中唯一应用、上次记住的应用或默认应用后，由 `enter(moduleId)` 拉取该应用的菜单树并写入 `menuTree` 与 `routesReady: true`。
 
-操作列的 render 只问「能不能」，命中才出按钮：
+门户选路与路由守卫的完整细节见[多应用门户与路由守卫](/zh/frontend-react/portal-guards)。
 
-```tsx
-// web-react/src/views/system/user/index.tsx —— 操作列
-render: (_, r) => (
-  <Space size={4}>
-    {canEdit(r, has) && <Button type="link" size="small" onClick={() => openEdit(r)}>{t('common.edit')}</Button>}
-    {canReset(r, has) && <Button type="link" size="small" onClick={() => openReset(r)}>{t('user.resetPassword')}</Button>}
-    {canDelete(r, has) && <Button type="link" size="small" danger onClick={() => handleDelete(r)}>{t('common.delete')}</Button>}
-  </Space>
-),
-```
+## 权限码格式与双端验证
 
-操作多到一行放不下时（机构页把编辑之外的操作收进「更多▾」），下拉里每个选项同样按码过滤，一个都不剩就不出这个下拉：
+接口权限码与后端路由模板一一对应，格式为 `{HTTP方法}:/{路由模板}`，例如：
 
-```tsx
-// web-react/src/views/system/org/index.tsx —— 操作列
-const moreItems = ([
-  has('POST:/api/v1/sys/org/add') ? { key: 'addChild', label: t('org.addChild') } : null,
-  has('POST:/api/v1/sys/org/{id}/copy') ? { key: 'copy', label: t('org.copy') } : null,
-  has('DELETE:/api/v1/sys/org/{id}') ? { key: 'delete', label: t('common.delete'), danger: true } : null,
-] as MenuProps['items'])!.filter(Boolean)
-// ...
-{moreItems!.length > 0 && (
-  <Dropdown menu={{ items: moreItems, onClick: onMore }} trigger={['click']}>
-    <Button type="link" size="small">{t('common.more')}</Button>
-  </Dropdown>
-)}
-```
+- 分页查询：`GET:/api/v1/sys/user/page`
+- 新增记录：`POST:/api/v1/sys/user`
+- 按 ID 更新：`PUT:/api/v1/sys/user/{id}`
+- 按 ID 删除：`DELETE:/api/v1/sys/user/{id}`
 
-不是所有门控都靠隐藏。启停开关这类按钮更适合置灰而不是藏起来：藏了用户以为功能不存在，置灰是在告诉他「这里有个开关，你动不了」。所以状态列的 `StatusSwitch` 把权限接到 `disabled` 上，判据仍是那个组合谓词（超管行禁停，叠加启停权限码）：
+[![角色权限配置界面](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
 
-```tsx
-// web-react/src/views/system/user/index.tsx —— 状态列
-<StatusSwitch
-  value={r.enabled}
-  disabled={!canToggleEnabled(r, has)}
-  request={(next) => userApi.setEnabled(r.id, next)}
-  onChange={reload}
-/>
-```
+开发完新功能后，建议用两个普通测试角色（一个授予该菜单与接口权限，一个不授予）完成验收：
 
-## 权限码约定
+1. 有权限的账号登录后能看到菜单、工具栏按钮和行内操作，操作成功；
+2. 无权限的账号看不到普通受控按钮，受保护的状态开关处于禁用状态；
+3. 使用无权限账号的令牌直接请求后端接口，服务端稳定返回 HTTP 403。
 
-权限码就是规范化后的路由本身，形如 `{METHOD}:/{路由模板}`，例如 `GET:/api/v1/ping`，没有另一套独立字符串要对齐。前端进入门户时，`enterInitial()` 并行发两个请求：`GET /personal/permissions` 拉权限码集合，成功后把 `permissionsLoaded` 置真；请求失败则保留 `false`，普通权限门控按 fail-closed 隐藏。`GET /personal/profile` 提供超管标记，失败时沿用登录响应里的用户快照，没有快照才按普通用户处理。
-
-既然权限码就是路由，前端也没必要自造一套权限词汇，两端分工因此很清楚：前端只按码决定按钮的显隐与禁用，后端才计算并强制同一个码。后端怎么把路由归一化成权限码、`[RolePermission]` 又怎么校验会话与授权，见[请求管线](/zh/backend/request-pipeline)。想围绕授权环节做替换，比如换权限计算、换会话校验，那部分设计见[可替换性模型](/zh/backend/replaceability)。
-
-## 用两个账号验收
-
-准备一个拥有目标权限的角色和一个没有该权限的角色。前者应看到按钮并能完成操作；后者不应看到普通操作按钮，受保护的状态开关应保持禁用。随后直接调用同一个后端接口，确认无权限账号仍返回 403。界面检查证明 `<Can>`、render 谓词和禁用态没有漏铺，直接请求则证明安全边界仍在服务端。
+后端权限码自动收集与 `[RolePermission]` 校验原理见[请求管线](/zh/backend/request-pipeline)和[可替换性模型](/zh/backend/replaceability)。

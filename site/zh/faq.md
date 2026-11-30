@@ -1,13 +1,13 @@
 # 常见问题
 
-登录失败时，先确认启动方式和密码来源；启动失败时，先查看日志中点名的配置项、表或列。下面按常见现象给出排查步骤，涉及数据恢复的操作请先区分本地实验环境和需要保留数据的环境。
+登录失败时，先确认自己的启动方式和初始密码来源；应用启动失败时，优先查看控制台报错中提到的配置项、数据库表或字段。下面整理了日常开发和部署中最常遇到的问题与排查入口。
 
 ## 首次启动该用什么账号密码登录？
 
-账号是 `superAdmin`，密码取决于你走的是哪条路径。三种情况的密码来源完全不同，登不上多半是认错了路径：
+超级管理员账号默认是 `superAdmin`，初始密码取决于启动方式：
 
-- **本地 clone 跑 MinimalHost**：仓库里只有 `appsettings.Development.json.example` 模板，真文件被 gitignore，不入库。所以**全新 clone 首启走的也是下面那条随机密码路径**。想要固定密码，把模板拷成 `appsettings.Development.json`，再给 `Seed:AdminPassword` 填上值。仓库的开发约定值是 `Aa123456`，前端登录表单在 dev 模式预填的就是它。配好之后不再打印随机密码，控制台只有一行「已按配置创建超级管理员」的普通日志。
-- **零配置 / 生产（没配 `Seed:AdminPassword`）**：内核生成一个 16 位随机密码，字符集剔除了 `0/O`、`1/l/I` 这类易混淆字符，好让你从日志里照抄。密码用 `LogWarning` 在启动日志里打一个醒目的边框，**只在真正建号的那次启动打印一次**：
+- **本地克隆仓库运行 MinimalHost**：仓库中只提供 `appsettings.Development.json.example` 示例文件，真正的 `appsettings.Development.json` 已被 `.gitignore` 忽略。因此全新克隆后首次运行，默认会生成随机密码（见下一条）。如果想使用固定密码，可以把示例文件复制并改名为 `appsettings.Development.json`，填入 `Seed:AdminPassword`（仓库约定的本地开发值为 `Aa123456`，前端在开发模式下会自动预填该值）。配置完成后不再打印随机密码，控制台仅输出「已按配置创建超级管理员」。
+- **零配置或生产环境首次启动（未配置 `Seed:AdminPassword`）**：系统会生成一个 16 位随机密码（已剔除 `0/O`、`1/l/I` 等易混淆字符），并以 `Warning` 级别在控制台用边框醒目打印。**该密码只在首次创建管理员账号那一次启动时显示**：
 
 ```text
 ╔══════════════════════════════════════════════════════╗
@@ -18,37 +18,48 @@
 ╚══════════════════════════════════════════════════════╝
 ```
 
-- **compose 演示环境（仓库根 `docker-compose.yml`）**：密码走 `TENON_ADMIN_PASSWORD` 环境变量，默认 `Tenon@123456`。要改就在同目录 `.env` 里覆盖。
+- **Docker Compose 演示环境（仓库根目录 `docker-compose.yml`）**：密码由环境变量 `TENON_ADMIN_PASSWORD` 控制，默认值为 `Tenon@123456`，可在同目录 `.env` 文件中覆盖。
 
-想固定成自己的密码，比如 CI、自动化场景，启动前配 `Seed:AdminPassword` 即可：
+在 CI 或自动化测试等需要固定密码的场景中，启动前配置 `Seed:AdminPassword` 即可：
 
 ```json
-{ "TenonAdmin": { "Seed": { "AdminAccount": "superAdmin", "AdminPassword": "你的密码" } } }
+{
+  "TenonAdmin": {
+    "Seed": {
+      "AdminAccount": "superAdmin",
+      "AdminPassword": "你的密码"
+    }
+  }
+}
 ```
 
-留空（默认）才走随机生成那条路径。种子只在 `sys_user` 表为空时跑一次：库里已经有任意用户，改这段配置都不会覆盖已存在的账号。
+留空时才会走随机生成逻辑。另外，初始账号种子只在 `sys_user` 表为空时执行一次；只要表里已有任意用户，修改该配置不会覆盖或重置已有账号的密码。
 
-## 忘了看首启那次日志，随机密码找不回了怎么办？
+## 漏看了首次启动日志，找不回随机密码怎么办？
 
-数据库保存的是密码哈希，无法还原明文。已有可用管理员账号时，请通过管理界面重置密码；种子配置只影响首次建号，不能重置现有账号。
+数据库只保存密码哈希，无法反推明文。具体处理方式要分清环境：
 
-仅限不需要保留数据的本地实验环境，可以停止应用、删除本地 SQLite 数据库后重新初始化，并在启动前设置 `Seed:AdminPassword`。需要保留数据的环境不要清空 `sys_user` 或删库；没有可用管理员时，先备份，再由系统维护人员制定账号恢复方案。
+- **需要保留数据的环境（测试库、生产库）**：不要清空 `sys_user` 表，也不要删库。如果还有其他可用的管理员账号，直接登录后台重置密码；如果已无可用管理员，请先做好数据库备份，再由维护人员按安全流程执行账号恢复。
+- **不需要保留数据的本地实验环境**：停止后端进程，删除本地 SQLite 数据库文件（如 `backend/samples/MinimalHost/data/` 下的 `.db` 文件），在 `appsettings.Development.json` 中配置好 `Seed:AdminPassword` 后重新启动即可重新初始化。
 
-## `appsettings.Development.json` 为什么不在仓库里？
+## 为什么仓库里没有 `appsettings.Development.json`？
 
-它被 `.gitignore` 排除了，不在版本库里。缺它不影响启动：默认 SQLite 与 CodeFirst 会创建数据库和表，启动时按实体类自动建表，不用手写建表 SQL。里面放的是数据库连接串、JWT 密钥这类本地凭证，不该进 git。要固定超管密码或者落别的本地凭证，从 `backend/samples/MinimalHost/appsettings.Development.json.example` 拷一份改名即可。
+它被 `.gitignore` 排除了，以防止开发者误把本地数据库连接串、JWT 密钥等敏感配置提交到代码仓库。
 
-## 换库、gen:api、代理、健康检查这些去哪找
+缺少这个文件并不影响运行：默认使用本地 SQLite，并自动建表和初始化基础数据。需要配置固定密码、连接本地 MySQL 或填写其他调试密钥时，从 `backend/samples/MinimalHost/appsettings.Development.json.example` 复制一份并改名即可。
 
-这几件事各自有专页详解，这里只给现象和落点：
+## 换数据库、生成前端类型、跨域和部署问题去哪查？
 
-| 你想做的事 | 去哪看 |
+下面这些高频问题都有对应的专题说明，按现象直接跳转查阅：
+
+| 你遇到的问题或需求 | 对应文档 |
 |---|---|
-| 把默认 SQLite 换成 MySQL / SqlServer / PostgreSQL | [快速上手](/zh/guide/getting-started) 的换库一节 |
-| 同进程再挂日志库 / 遗留库（多 ConfigId） | [配置多数据库](/zh/guide/multi-database) |
-| `npm run gen:api` 报错 / 生成的类型不对（得先起后端） | [前端 API 契约](/zh/frontend/api-contract) |
-| 本地 `/api` 为什么能通、生产要不要配 CORS | [前端请求与代理](/zh/frontend/request) |
-| `/health` 和 `/health/ready` 分别探什么、`/openapi` 生产 404 是不是漏了 | [部署指南](/zh/guide/deployment/) 的上线自检 |
-| 多副本启动报 `WorkerId` 相关错误 | [容器化部署](/zh/guide/deployment/docker) |
+| 把默认 SQLite 切换成 MySQL / SqlServer / PostgreSQL | [快速开始：切换到正式数据库](/zh/guide/getting-started) |
+| 同一个进程需要同时连接日志库或遗留业务库 | [配置多数据库连接](/zh/guide/multi-database) |
+| `npm run gen:api` 报错或未生成新接口类型（需先启动后端） | [Vue 接口契约](/zh/frontend/api-contract) / [React 接口契约](/zh/frontend-react/api-contract) |
+| 本地 `/api` 代理怎么工作、生产环境要不要配跨域（CORS） | [Vue 请求与错误处理](/zh/frontend/request) / [React 请求与错误处理](/zh/frontend-react/request) |
+| `/health` 与 `/health/ready` 的区别、生产环境 `/openapi` 返回 404 | [生产配置与安全基线](/zh/guide/deployment/)与[健康检查与运维监控](/zh/backend/ops) |
+| 多副本部署启动时报 `WorkerId` 冲突或缓存不同步 | [Docker 部署与多副本扩容](/zh/guide/deployment/docker) |
+| 开启图形验证码、登录锁定或双因素认证（MFA） | [安全防护与多因素认证](/zh/backend/security-hardening) |
 
-表里都没有，去仓库 [issue](https://github.com/Tenon-Net/TenonAdmin/issues) 搜关键字。开新 issue 时把 .NET / Node 版本、`TenonAdmin:Database:DbType`、单实例还是多副本、脱敏后的报错堆栈一并带上，能省一轮来回。
+如果以上文档未能解决你的问题，可以在仓库的 [Issues](https://github.com/Tenon-Net/TenonAdmin/issues) 搜索关键词或提交新问题。提单时建议附上 .NET 与 Node.js 版本、`TenonAdmin:Database:DbType`、单实例还是多副本部署，以及脱敏后的报错堆栈，有助于更快定位原因。

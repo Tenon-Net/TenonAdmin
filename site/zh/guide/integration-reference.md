@@ -1,47 +1,23 @@
-# 系统集成技术参考
+# 系统集成：开发参考
 
-实现开放端点、自定义数据范围、出站客户端或可靠投递适配器时，可以在这里查阅完整开发约定。第一次配置接入应用、凭据和授权时，请先完成[系统集成教程](./integration.md)。
+编写开放接口控制器、自定义数据范围策略、出站 HTTP 客户端或可靠投递适配器时，可以直接查阅下面的代码契约、配置项与错误码。如果是第一次安装模块或在后台管理应用与凭据，请先阅读[系统集成：快速上手](./integration.md)。
 
-装上 `TenonAdmin.Integration`、接好两行之后，业务代码只剩三样：对外的 DTO、对方的协议、入队那一句。凭据、授权、数据范围、调用记录、目标地址安全和投递恢复都归框架。别的系统调你，写开放接口。你调别的系统时，结果要和本地业务一起成败就入队走可靠投递，否则直接普通调用。不装这个包，就没有 `itg_*` 表、接口、菜单和后台任务，已有功能一点不变。
+启用模块后，框架会自动注册独立的开放接口认证方案 `TenonOpenApp`，并随种子新增两个后台定时任务：`itg-delivery`（每 5 秒扫描到期投递任务）和 `itg-retention`（每天 03:30 清理过期记录）。如需替换模块的任意内置服务，请在 `AddTenonAdminIntegration()` **之前**注册自定义实现。
 
-Agent 施工用的逐步清单在仓库 `skills/wire-integration.md`。能直接跑的例子有两份：`dotnet new tenon-app --integration` 生成的 `Integrations/` 目录，以及内核仓库的 `backend/samples/IntegrationSample`，后者配本地可控第三方 `backend/samples/IntegrationMockPartner`，不用任何商业账号就能演示去重、查询确认、响应丢失和异步受理。
+完整可运行的参考代码有两处：`dotnet new tenon-app --integration` 生成的 `Integrations/` 目录，以及源码仓库中的 `backend/samples/IntegrationSample`（配合本地模拟服务 `backend/samples/IntegrationMockPartner`）。使用 AI 辅助开发时，可参考 `skills/wire-integration.md`。
 
-## 启用
+## 开放接口开发
 
-```bash
-dotnet add package TenonAdmin.Integration
-```
+### 编写开放端点
 
-接线和工作流包一样是两步，缺一步都不行：
+开放接口就是一个普通 ASP.NET Core 控制器，额外标记 `[OpenApi]` 和 `[OpenApiDataScope]` 即可：
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+using TenonAdmin.Core;
 using TenonAdmin.Integration;
+using TenonAdmin.SqlSugar;
 
-builder.Services.AddTenonAdminIntegration(builder.Configuration); // 选项与服务，全部 TryAdd
-builder.Services.AddTenonAdmin(builder.Configuration, o =>
-{
-    o.ApplicationAssemblies.Add(typeof(Program).Assembly);
-    o.UseIntegration();                                            // itg_* 建表、管理与开放端点挂载
-});
-```
-
-只调了 `AddTenonAdminIntegration` 而漏掉 `UseIntegration` 时，启动直接报错，免得后台任务对着不存在的表空转。只引用包而两步都没调用时，模块控制器上的 `[NonController]` 会让默认发现跳过它们，因此不会暴露端点。只调用 `UseIntegration` 时会让 `itg_*` 实体参与建表，但不会注册控制器特性提供者、菜单和后台任务。不要采用这两种不完整接线；启用模块时应同时调用两个入口。
-
-要替换其中任何一个内置服务，在 `AddTenonAdminIntegration` 之前注册同一接口。启用后多出这些东西：
-
-- 后台菜单「第三方接入」：接入应用、开放接口调用记录、第三方接口调用记录、发送任务。`web/` 和 `web-react/` 两套模板都自带这四个页面，菜单与按钮权限随种子下发，模块没启用时菜单不出现。
-- 两个编译型任务：`itg-delivery` 每 5 秒扫描一次投递，`itg-retention` 每天 03:30 清理过期记录，都受「任务调度」的开关、运行日志与告警管理。
-- 独立的认证方案 `TenonOpenApp`，只认开放端点。
-
-配置都在 `TenonAdmin:Integration` 节，缺省即默认值；非法值在启动时直接报错，消息里带出配置键。
-
-## 开放接口：让第三方调你
-
-### 写一个端点
-
-开放端点就是一个普通控制器，多挂两个特性：
-
-```csharp
 public sealed record SampleDocDto(long Id, string Title, DateTimeOffset CreatedAt);
 
 [ApiController]
@@ -52,321 +28,378 @@ public class SampleDocOpenController(IRepository<SampleDoc> docs) : ControllerBa
 {
     [HttpGet]
     public async Task<Result<PagedList<SampleDocDto>>> Page([FromQuery] OpenApiPageInput input) =>
-        Result<PagedList<SampleDocDto>>.Ok(await docs.AsQueryable().OrderBy(d => d.Id)
-            .ToOpenPagedListAsync(input, d => new SampleDocDto(d.Id, d.Title,
-                new DateTimeOffset(d.CreateTime, TimeZoneInfo.Local.GetUtcOffset(d.CreateTime)))));
+        Result<PagedList<SampleDocDto>>.Ok(
+            await docs.AsQueryable()
+                .OrderBy(d => d.Id)
+                .ToOpenPagedListAsync(input, d => new SampleDocDto(
+                    d.Id,
+                    d.Title,
+                    new DateTimeOffset(d.CreateTime, TimeZoneInfo.Local.GetUtcOffset(d.CreateTime)))));
 }
 ```
 
-启动时会逐个检查开放端点，下面任何一条不满足都拒绝启动：
+应用启动时会逐一校验所有开放接口，以下四条规范任意一条不满足都会拒绝启动：
 
-- 路由以 `api/open/v{n}/` 开头；`api/open/` 下的动作都必须挂 `[OpenApi]`。
-- 显式声明 HTTP 方法，并声明 `[OpenApiDataScope]`，键对应一个已注册的范围策略。
-- 返回 `Result<T>`，`T` 里直接或经属性都不能含持久化实体。
-- 不挂 `[RolePermission]`、`[ActiveSession]`、`[RequireReauth]` 或 `[AllowAnonymous]`。开放端点只用 `TenonOpenApp` 认证，用户令牌进不了开放端点，接入凭据也进不了后台接口。
+1. 路由必须以 `api/open/v{n}/` 开头，且 `api/open/` 下的所有动作都必须标注 `[OpenApi]`。
+2. 必须显式标注 HTTP 方法（如 `[HttpGet]`、`[HttpPost]`）以及 `[OpenApiDataScope]`，且数据范围键已注册对应策略。
+3. 返回值必须为 `Result<T>`，且 `T` 中（含嵌套属性）**禁止直接包含数据库实体**，必须使用专门的对外 DTO，避免泄露审计列或内部字段。
+4. 禁止混用 `[RolePermission]`、`[ActiveSession]`、`[RequireReauth]` 或 `[AllowAnonymous]`。开放接口仅接受 `TenonOpenApp` 机器凭据，与后台用户会话完全隔离。
 
-第三条逼着你为对方单写 DTO：实体上的审计列、机构 Id 和内部字段一旦出现在开放文档里，就成了必须长期兼容的契约。分页入参用 `OpenApiPageInput`，沿用内核 `current`/`size` 约定，单页最多 100 条。开放端点的写操作不进用户操作日志，改记开放调用记录。
+分页参数使用 `OpenApiPageInput`（沿用 `current`、`size` 命名，单页上限 100 条）。开放接口的写操作不记入后台用户操作日志，而是统一记入「开放接口调用记录」。
 
-### 数据范围
+### 数据范围隔离与自定义策略
 
-每个开放端点都要说清它按什么隔离数据。应用没绑定端点声明的范围时，调用直接 403，不会退化成看全部数据。
+每个开放接口都必须明确自己的数据隔离方式。应用未绑定接口所需范围时，请求直接返回 `403`（`49003`），绝不退化为放开全部数据。
 
-| 键 | 含义 | 业务代码要做的 |
+| 数据范围键 | 含义 | 业务代码要求 |
 |---|---|---|
-| `none` | 端点不读写受范围约束的数据 | 无；内核机构维度按拒绝处理 |
-| `org` | 内置机构范围，绑定机构 Id，含全部下级 | 无；`DataEntity` 的查询与按主键改删由内核过滤器和仓储写守卫约束 |
-| 自定义键 | 你的业务分区，如对接方编码 | 写一个策略，查询时 `WhereInScope`，写入前 `EnsureAllowed` |
+| `none` | 接口不读取受范围约束的数据 | 无需额外代码；内置组织机构维度默认按拒绝处理 |
+| `org` | 按组织机构及全部下级隔离 | 无需额外代码；`DataEntity` 的查询和按主键修改删除自动受内核数据范围约束 |
+| 自定义键 | 按业务维度隔离（如对接方编码、仓库编号） | 实现自定义策略；查询调用 `WhereInScope`，写入前调用 `EnsureAllowed` |
 
-自定义策略继承 `OpenApiDataScopePolicyBase`，给出键、名称和候选值；如果这个分区本身就是完整的隔离维度，再显式放开内核机构维度：
+**关于 `ResolveKernelScope` 的作用**：当接口使用自定义数据范围（例如 `partner`）时，出于安全兜底，框架默认会对内置的「组织机构数据范围」采用**拒绝访问**策略，防止业务表忘了做机构过滤而越权。如果你的业务表本身就完全按自定义字段（如 `PartnerCode`）隔离、不需要再叠加组织机构过滤，就在自定义策略中重写 `ResolveKernelScope` 返回 `DataScopeResult.Unrestricted`，显式放开机构维度：
 
 ```csharp
+using SqlSugar;
+using TenonAdmin.Core;
+using TenonAdmin.Integration;
+
 public sealed class PartnerScopePolicy(ISqlSugarClient db) : OpenApiDataScopePolicyBase
 {
     public override string Key => "partner";
-    public override string Name => "工单对接方（示例）";
+    public override string Name => "工单对接方";
 
-    public override async Task<IReadOnlyList<OpenApiScopeOption>> ListOptionsAsync(string? keyword, CancellationToken cancellationToken = default) =>
-        (await db.Queryable<PartnerTicket>().Select(t => t.PartnerCode).Distinct().Take(200).ToListAsync(cancellationToken))
-            .Select(c => new OpenApiScopeOption(c, c)).ToList();
+    public override async Task<IReadOnlyList<OpenApiScopeOption>> ListOptionsAsync(
+        string? keyword, CancellationToken cancellationToken = default) =>
+        (await db.Queryable<PartnerTicket>()
+            .Select(t => t.PartnerCode)
+            .Distinct()
+            .Take(200)
+            .ToListAsync(cancellationToken))
+        .Select(code => new OpenApiScopeOption(code, code))
+        .ToList();
 
-    // 默认按拒绝处理内核机构维度;放开必须写出来
-    protected override DataScopeResult ResolveKernelScope(OpenAppDataScope scope) => DataScopeResult.Unrestricted;
-}
-
-// 注册:集合注册,同一个键重复注册会在启动时报错
-builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IOpenApiDataScopePolicy, PartnerScopePolicy>());
-```
-
-控制器里注入 `IOpenAppContext`，列表用 `query.WhereInScope(app.DataScope, t => t.PartnerCode)` 过滤，写入前用 `app.DataScope.EnsureAllowed(input.PartnerCode)` 校验，越界返回业务码 `49004`。完整例子是 `IntegrationSample` 的 `PartnerTicketOpenController`。
-
-`WhereInScope` 按数据库的比较规则匹配，`EnsureAllowed` 按原值精确比较。MySQL 和 SQL Server 的默认排序规则不区分大小写，`ab` 与 `AB` 在查询里会被当成同一个值，写入时却不是。范围编码要统一大小写，或者给这类列用区分大小写的排序规则。
-
-### 应用、凭据与授权
-
-这些都在「第三方接入 → 接入应用」里操作：
-
-1. 新增应用，填编码、名称，可选归属机构与每分钟调用上限。归属机构是应用写入数据时的机构锚点；不设置时，应用写入的行只对不受限范围可见。
-2. 发放凭据。凭据形如 `tna_<keyId>.<secret>`，完整值只在发放和轮换的响应里出现一次，库里只存摘要，后台和记录只显示 `keyId`。默认有效期 365 天，每个应用最多 5 把有效凭据。
-3. 在「接口与数据权限」里逐个勾选开放端点，没勾的一律拒绝；再给端点用到的范围绑定取值。权限码与后台一样是规范化路由，如 `GET:/api/open/v1/sample-docs`。
-
-轮换会发一把新凭据，旧凭据在并存窗口结束时过期，对方换好新凭据之前两把都能用。窗口留空按系统默认（`Credentials:DefaultRotationOverlapHours`，默认 24 小时），最长 `Credentials:MaxRotationOverlapHours`（默认 720 小时）；填 0 即旧凭据立刻失效。撤销和停用对所有副本在下一次请求时生效：每个开放请求都按 `keyId` 读库核对凭据与应用状态，没有进程内凭据缓存。
-
-扩大或恢复应用能力的操作只有超级管理员能做：授权端点、绑定数据范围、发放和轮换凭据、调整凭据到期、启用应用、修改归属机构。其他管理员即使有这些按钮权限，也会收到 `41003`。这与内核「角色授权和数据范围仅限超级管理员」同源：能决定一把凭据看到多少数据的人，就等同于超级管理员。停用、撤销、删除这类止损操作，以及修改名称、说明和调用上限，可以按按钮权限交给其他管理员。
-
-### 调用约定
-
-对方把凭据放在请求头 `X-Api-Key`，凭据不从 URL 读取。可以带 `X-Request-Id`，合法时原样回显；每个响应都带 `X-Trace-Id`，排障时按它在「开放接口调用记录」和异常日志里都能找到。响应沿用内核的 `{ code, data, ... }` 信封，失败时 HTTP 状态与业务码对应：
-
-| HTTP | 业务码 | 含义 |
-|---|---|---|
-| 401 | `49001` | 凭据缺失、错误、过期、已撤销或应用已停用，对外不区分原因 |
-| 403 | `49002` | 应用没有被授予这个端点 |
-| 403 | `49003` | 应用没有绑定端点声明的数据范围 |
-| 429 | `49005` | 超过应用的每分钟调用上限 |
-| 429 | `49006` | 同一来源认证失败过多，暂时拒绝 |
-| 400 | `49007` | 请求参数不合法，`args.errors` 是字段错误 |
-
-每个应用每分钟默认 600 次（`OpenApi:DefaultRateLimitPerMinute`，应用上可单独设置，0 表示不限）。认证失败按来源计数：格式正确的凭据按「IP + `keyId`」分别计数，格式错误的按 IP 计数，每分钟超过 30 次（`OpenApi:AuthFailuresPerMinutePerIp`）后在查库之前就返回 429。一个来源反复用错凭据，不会连累同一出口后面的其他应用。部署在反向代理后面时要打开内核的转发头配置，否则所有来源都算作代理的 IP。没装 Redis 时这些计数按副本各算各的，N 个副本相当于 N 倍阈值。
-
-版本放在路由里。同一版本内只做兼容变更（加可选字段、加端点）；不兼容的改动放到新版本，在 `OpenApi:Versions` 里追加 `v2`，旧版本继续服务到对方迁移完。每个版本单独一份 OpenAPI 文档，只含开放端点，在「接入应用」页下载，对应管理接口 `GET /api/v1/integration/catalog/open-api/{version}`，受后台权限保护，生产环境不匿名公开。
-
-「开放接口调用记录」记下每次调用的应用、凭据 `keyId`、端点、状态码、业务码、结果、失败原因、耗时、追踪标识和来源 IP。请求体、响应体和请求头一概不记。
-
-## 普通调用：你调第三方
-
-### 配置目标
-
-每个第三方是一个命名目标：
-
-```json
-"TenonAdmin": {
-  "Integration": {
-    "Outbound": {
-      "Targets": {
-        "partner": {
-          "BaseUrl": "https://partner.example.com/api/",
-          "TimeoutSeconds": 10,
-          "TrustedCidrs": [],
-          "Auth": { "Type": "Bearer" }
-        }
-      }
-    }
-  }
+    // 默认按拒绝处理机构维度；如果当前业务表完全由自定义字段隔离，显式放开即可
+    protected override DataScopeResult ResolveKernelScope(OpenAppDataScope scope)
+        => DataScopeResult.Unrestricted;
 }
 ```
 
-`Auth.Type` 可选 `None`、`Bearer`、`Header`（配 `HeaderName`）和 `Basic`（配 `Username`）。秘密不写在这里，用环境变量 `TenonAdmin__Integration__Outbound__Targets__partner__Secret`、`dotnet user-secrets` 或密钥库配置源提供；每次调用时现取，改了配置下一次调用就生效。凭据来源另有要求时，在 `AddTenonAdminIntegration` 之前注册自己的 `IOutboundCredentialProvider`。
-
-目标地址按解析结果逐个判定：
-
-- 回环、私网和 CGNAT 地址默认拒绝，解析结果落在 `TrustedCidrs` 列出的网段内才放行。调内部系统时显式列出它的网段，不会因为「支持内网」就放开任意目标。
-- 链路本地（含云元数据地址）、未指定、组播与保留地址恒拒绝，列进 `TrustedCidrs` 也无效。
-- 每次建连都按当时的 DNS 结果复检；不跟随重定向，3xx 按拒绝处理；不走系统代理。基础地址写成 IP 的，启动时就判定。
-
-### 写客户端
-
-继承 `OutboundAdapterBase`，只写路径和结果含义：
+在 `Program.cs` 中以集合方式注册策略（重复注册相同的 `Key` 会在启动时报错）：
 
 ```csharp
+builder.Services.TryAddEnumerable(
+    ServiceDescriptor.Scoped<IOpenApiDataScopePolicy, PartnerScopePolicy>());
+```
+
+在开放接口控制器中注入 `IOpenAppContext`，查询时使用 `WhereInScope`，写入前使用 `EnsureAllowed`（值不在允许范围内会直接抛出业务错误码 `49004`）：
+
+```csharp
+// 查询过滤
+var list = await query
+    .WhereInScope(app.DataScope, t => t.PartnerCode)
+    .ToListAsync(cancellationToken);
+
+// 写入前校验，越界抛出 49004
+app.DataScope.EnsureAllowed(input.PartnerCode);
+```
+
+::: tip 注意数据库排序规则大小写
+`WhereInScope` 最终翻译为 SQL 条件，遵循数据库默认排序规则（MySQL、SQL Server 默认不区分大小写），而 `EnsureAllowed` 在内存中按精确字符串比对。为避免 `ab` 与 `AB` 行为不一致，建议统一将范围编码规范为全小写或全大写，或给对应列设置区分大小写的排序规则。
+:::
+
+### 调用约定、限流与版本管理
+
+- **请求头与追踪**：调用方通过 `X-Api-Key` 传递凭据（不支持从 URL 查询串传递）；可选传入 `X-Request-Id`（合法时响应原样回显）；所有响应均返回 `X-Trace-Id`，用于在调用记录与异常日志中关联排查。
+- **凭据即时失效**：每个开放请求均按 `keyId` 查库校验凭据与应用状态，无进程内缓存，撤销凭据或停用应用在多副本下均即时生效。
+- **应用限流与防暴力探测**：每个应用默认每分钟 600 次（`OpenApi:DefaultRateLimitPerMinute`，应用级可单独调整，`0` 为不限）。认证失败按来源计数（格式合法的凭据按「IP + `keyId`」计数，格式错误的按 IP 计数），超过 `OpenApi:AuthFailuresPerMinutePerIp`（默认 30 次/分）后在查库前直接返回 `429`。部署在反向代理后须启用转发头配置；多副本如需共享限流计数，请启用 Redis 缓存。
+- **版本演进**：同一版本内仅做向后兼容变更（新增可选字段或端点）；破坏性变更应发布新版本并在 `TenonAdmin:Integration:OpenApi:Versions` 追加（如 `["v1", "v2"]`）。每个版本通过后台受保护接口 `GET /api/v1/integration/catalog/open-api/{version}` 提供独立 OpenAPI 文档。
+
+开放接口公共响应错误码如下：
+
+| HTTP 状态 | 业务错误码 | 说明 |
+|---|---|---|
+| `401` | `49001` | 凭据缺失、错误、过期、已撤销或应用已停用（对外不泄露具体原因，后台调用记录可见详情） |
+| `403` | `49002` | 应用未获授权访问该端点 |
+| `403` | `49003` | 应用未绑定该端点声明的数据范围 |
+| `403` | `49004` | 请求数据中的业务范围值超出应用绑定范围（由 `EnsureAllowed` 抛出） |
+| `429` | `49005` | 超过该应用的每分钟调用上限 |
+| `429` | `49006` | 同一来源认证失败次数过多，触发临时拦截 |
+| `400` | `49007` | 请求参数校验失败，`args.errors` 包含字段明细 |
+
+## 出站 HTTP 客户端（普通调用）
+
+不需要和本地事务强绑定、仅需即时查询或调用外部接口时，使用普通出站客户端。
+
+### 目标认证与地址安全
+
+在 `TenonAdmin:Integration:Outbound:Targets` 下定义目标后，`Auth.Type` 支持四种方式：
+
+- `None`：不附加认证头。
+- `Bearer`：附加 `Authorization: Bearer {Secret}`。
+- `Header`：附加自定义头 `{Auth.HeaderName}: {Secret}`。
+- `Basic`：附加 `Authorization: Basic base64({Auth.Username}:{Secret})`。
+
+密钥默认从 `Targets:{name}:Secret` 配置项动态读取（由环境变量或密钥管理服务注入），修改配置后下一次调用即生效。如需对接自有密钥库，可在 `AddTenonAdminIntegration()` 之前注册自定义 `IOutboundCredentialProvider`。
+
+地址安全规则在每次建连前按真实 DNS 解析结果执行：
+
+- 回环、私网与 CGNAT 地址默认拒绝，仅当解析 IP 落在目标的 `TrustedCidrs` 网段内才放行。
+- 链路本地（含云元数据地址）、未指定、组播与保留地址恒拒绝，即使写入 `TrustedCidrs` 也不放行。
+- 禁用自动重定向（3xx 视作拒绝）并绕过系统代理；如果 `BaseUrl` 直接写 IP，启动时即完成校验。
+
+### 编写客户端与结果分类
+
+继承 `OutboundAdapterBase`，只需关注相对路径和响应解析：
+
+```csharp
+using TenonAdmin.Integration;
+
 public class PartnerClient(OutboundAdapterServices services) : OutboundAdapterBase(services)
 {
     protected override string TargetName => "partner";
 
-    public virtual async Task<PartnerInfo?> FindAsync(string code, CancellationToken cancellationToken = default)
+    public virtual async Task<PartnerInfo?> FindAsync(
+        string code, CancellationToken cancellationToken = default)
     {
-        var response = await GetAsync($"partners/{Uri.EscapeDataString(code)}",
-            new OutboundCallOptions { Operation = "partner.get" }, cancellationToken);
+        var response = await GetAsync(
+            $"partners/{Uri.EscapeDataString(code)}",
+            new OutboundCallOptions { Operation = "partner.get" },
+            cancellationToken);
+
         if (response.StatusCode == 404) return null;
-        response.EnsureSucceeded(allowAccepted: false); // 未完成即抛 4903x,前端按码提示
+
+        // 未成功时按结果分类抛出 49030~49034 业务码
+        response.EnsureSucceeded(allowAccepted: false);
         return ReadJson<PartnerInfo>(response);
     }
 }
+```
 
+注册客户端：
+
+```csharp
 builder.Services.TryAddScoped<PartnerClient>();
 ```
 
-`GetAsync`、`PostJsonAsync`、`PutJsonAsync`、`DeleteAsync` 的路径相对 `BaseUrl`，写成绝对地址或用 `../` 跳出都会被拒绝。每次调用都带 `X-Request-Id`，值就是这次的调用 Id。对方要签名或先换令牌时覆写 `AuthenticateAsync`，秘密用 `GetCredentialAsync` 取；对方用响应体表达受理或业务失败时覆写 `Classify`。
+内置辅助方法 `GetAsync`、`PostJsonAsync`、`PutJsonAsync`、`DeleteAsync` 均要求传入相对路径（禁止绝对地址或 `../` 越出 `BaseUrl`），且每次调用会自动携带当前调用标识作为 `X-Request-Id`。对方需要签名或换取临时 Token 时重写 `AuthenticateAsync`（可用 `GetCredentialAsync` 取密钥）；对方使用 HTTP 200 响应体表达业务失败或异步受理时重写 `Classify`。
 
-框架不做任何自动重试。写请求每次新建连接并带 `Connection: close`，传输层也不会替你把它再发一遍。结果分成下面几类，默认按 HTTP 状态判定：
+普通出站调用**不做任何自动重试**（写请求每次使用独立连接并携带 `Connection: close`，防止传输层隐式重发）。调用结果默认按以下规则分类：
 
-| 结果 | 默认判定 | 对方执行了吗 |
+| 结果类别 | 默认判定条件 | 对方是否可能已执行 |
 |---|---|---|
-| `Succeeded` 成功 | 2xx（202 除外） | 执行了 |
-| `Accepted` 已受理 | 202 | 接下了，最终结果待确认 |
-| `AuthenticationFailed` 认证失败 | 401、403 | 没有 |
-| `Rejected` 拒绝 | 其他 4xx、3xx | 没有 |
-| `NotSent` 未发出 | DNS、建连、TLS 失败，目标被拦截，凭据缺失，429 | 没有 |
-| `Unknown` 结果未知 | 超时、连接中断、408、所有 5xx（包括带 `Retry-After` 的 503） | 可能执行了 |
-| `Cancelled` 已取消 | 调用方取消 | 可能执行了 |
+| `Succeeded` | 2xx（`202` 除外） | 是 |
+| `Accepted` | `202` | 已受理，最终结果待确认 |
+| `AuthenticationFailed` | `401`、`403` | 否 |
+| `Rejected` | 其他 4xx、3xx | 否 |
+| `NotSent` | DNS、建连、TLS 失败、目标被拦截、凭据缺失、`429` | 否 |
+| `Unknown` | 超时、连接中断、`408`、所有 5xx（含带 `Retry-After` 的 `503`） | 可能已执行 |
+| `Cancelled` | 调用方取消 | 可能已执行 |
 
-未发出的结果另带 `Transient` 标记：网络失败和限流属于暂时性问题，稍后重发可能成功；目标被拦截、凭据缺失或不合法是配置问题，重发也没用。网关在上游已经执行请求之后也可能回 503。`Retry-After` 只说明建议的重试时间，不能证明未执行，因此 503 一律按结果未知处理；有效的重试时间仍会保留。
+`NotSent` 带有 `Transient` 标记：网络故障和 `429` 限流属于暂时性问题（`Transient = true`），稍后重发可能成功；目标被拦截或凭据缺失属于配置错误，重发无意义。网关在上游执行完毕后仍可能返回 `503`，因此所有 5xx 一律归类为 `Unknown`（保留 `Retry-After` 供参考）。
 
-`EnsureSucceeded` 把未完成的结果翻成业务码：目标未配置 `49030`，未发出 `49031`，被拒 `49032`，结果未知 `49033`，已受理 `49034`（仅在 `allowAccepted: false` 时）。「第三方接口调用记录」记下每次调用的目标、操作、方法、地址（不含查询串）、状态码、结果、原因、耗时和调用 Id，请求头、请求体和响应体一概不记。
+调用 `response.EnsureSucceeded(...)` 时对应的错误码：目标未配置 `49030`、未发出 `49031`、对方拒绝 `49032`、结果未知 `49033`、已受理但未完成 `49034`（仅在 `allowAccepted: false` 时抛出）。
 
-## 可靠投递：与业务同一事务的外呼
+## 事务内入队与可靠投递
 
-普通调用发生在事务外，本地提交和对方执行各管各的。需要「本地写成了，对方就一定会收到」时，在业务事务里入队，由后台投递器送达。
+当业务要求「本地数据提交成功，外部系统就必须可靠收到」时，在业务事务内入队，交由后台投递器负责发送、重试与状态追踪。
 
-### 入队
+### 1. 在业务事务中入队
+
+注入 `IDeliveryOutbox`，将业务表写入与 `EnqueueAsync` 放在同一个数据库事务里：
 
 ```csharp
-var result = await docs.Db.Ado.UseTranAsync(async () =>
+using System.Globalization;
+using TenonAdmin.Integration;
+
+var tran = await docs.Db.Ado.UseTranAsync(async () =>
 {
     var doc = new SampleDoc { Title = title };
     await docs.InsertAsync(doc);
+
     await outbox.EnqueueAsync(new DeliveryRequest
     {
         Adapter = SampleDocSyncAdapter.AdapterName,
         Operation = "doc.create",
-        DeliveryKey = $"sample-doc:{doc.Id}",     // 稳定的业务键,所有重试与人工操作都用它作幂等标识
+        DeliveryKey = $"sample-doc:{doc.Id}",
         BusinessKey = doc.Id.ToString(CultureInfo.InvariantCulture),
-        Payload = new SampleDocPayload(doc.Title), // 只放业务数据
+        Payload = new SampleDocPayload(doc.Title),
     }, cancellationToken);
 });
-if (!result.IsSuccess) throw result.ErrorException;
+if (!tran.IsSuccess) throw tran.ErrorException;
 ```
 
-投递记录和业务行写在同一个库、同一个事务里：提交则两者都在，回滚则两者都没有，进程重启后照样被处理。几条规矩：
+入队必须遵守四条规则：
 
-- 入队必须在活动事务里，否则返回 `49041`。确实没有业务写入要一起提交时，设 `Standalone = true`。
-- `DeliveryKey` 用稳定的业务键。同一个键、同样的内容重复入队返回同一条记录；同一个键配了不同的适配器、操作或载荷则返回 `49042`。
-- 载荷里不放秘密，凭据在每次投递时由框架现取。
-- 事务里不做网络调用。业务主库之外的副库不和主库同事务，入队必须和业务写在同一个库。
+- **必须在活动事务内调用**，否则返回错误码 `49041`；如果确实不需要伴随本地业务表写入，显式设置 `Standalone = true`。
+- **幂等键一致性**：相同的 `DeliveryKey` 搭配完全相同的适配器、操作与业务数据重复入队时，直接返回原记录；若内容不一致则返回错误码 `49042`。
+- **数据脱敏**：`Payload` 只存放业务数据，不要放入任何密钥或凭据。
+- **同库且无网络请求**：事务内禁止直接发起 HTTP 请求；业务数据与投递表须在同一个主数据库中，跨库无法共享本地事务。
 
-### 适配器
+### 2. 实现投递适配器
 
-适配器继承 `DeliveryAdapterBase`，按名字注册：
+继承 `DeliveryAdapterBase` 并以集合方式注册到依赖注入容器：
 
 ```csharp
+using TenonAdmin.Integration;
+
 public class SampleDocSyncAdapter(OutboundAdapterServices services) : DeliveryAdapterBase(services)
 {
     public const string AdapterName = "sample-doc-sync";
     public override string Name => AdapterName;
     protected override string TargetName => "partner";
 
-    public override bool SupportsIdempotency => true; // 对方确实按幂等标识去重才能写 true
-    public override bool SupportsQuery => true;       // 对方能按幂等标识查询结果时写 true
+    // 必须如实声明对方能力；拿不准时保持 false
+    public override bool SupportsIdempotency => true;
+    public override bool SupportsQuery => true;
 
-    public override async Task<DeliverySendResult> SendAsync(DeliveryContext context, CancellationToken cancellationToken)
+    public override async Task<DeliverySendResult> SendAsync(
+        DeliveryContext context, CancellationToken cancellationToken)
     {
-        var response = await PostJsonAsync("tickets", context.ReadPayload<SampleDocPayload>(), context.SendOptions, cancellationToken);
+        var response = await PostJsonAsync(
+            "tickets",
+            context.ReadPayload<SampleDocPayload>(),
+            context.SendOptions,
+            cancellationToken);
+
         return DeliverySendResult.From(response, ReadJson<PartnerTicketStatus>(response)?.TicketNo);
     }
 
-    // SupportsQuery 为 true 时实现 QueryAsync:把对方状态翻成 Succeeded、Accepted、Failed 或 NotFound
+    // SupportsQuery 为 true 时重写 QueryAsync，把对方状态映射为 Succeeded、Accepted、Failed 或 NotFound
 }
-
-builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeliveryAdapter, SampleDocSyncAdapter>());
 ```
 
-`context.SendOptions` 已经带上幂等标识（按目标的 `IdempotencyHeader`，默认 `Idempotency-Key`）和投递记录的关联。两个能力声明决定了结果未知时框架怎么做，所以必须与对方真实行为一致：对方并不去重，你却声明了 `SupportsIdempotency`，响应丢失时框架会用同一标识重发，对方就会再执行一次。拿不准就保持 `false`。
+注册适配器：
 
-适配器自己构造 `NotSent` 结果时（例如对方用 200 响应体表示「稍后再来」），要让框架按退避重发，就把 `Transient` 设为 `true`；不设按配置类问题处理，直接转「重试耗尽」。
+```csharp
+builder.Services.TryAddEnumerable(
+    ServiceDescriptor.Scoped<IDeliveryAdapter, SampleDocSyncAdapter>());
+```
 
-适配器名写进了投递记录，改名前先处理完存量记录。名字须为 1 到 64 位字母、数字及 `._-`，不区分大小写唯一，否则拒绝启动。
+开发适配器时注意三点：
 
-### 投递器怎么处理
+- `context.SendOptions` 已自动注入幂等请求头（由目标的 `IdempotencyHeader` 指定，默认 `Idempotency-Key`）与投递任务关联。
+- `SupportsIdempotency` 和 `SupportsQuery` 直接决定超时或断连（结果未知）时的恢复动作：如果对方实际上并不按幂等键去重，却声明了 `SupportsIdempotency = true`，响应丢失后的自动重发会导致对方重复执行。不确定时务必保持 `false`。
+- 如果在适配器中手动返回 `NotSent`（例如对方用 HTTP 200 响应体提示「系统繁忙请重试」），需要把 `Transient` 设为 `true` 才会触发退避重试；否则按配置类故障处理，直接转为「重试耗尽」。
+- 适配器名称会持久化到投递记录，须为 1 到 64 位字母、数字及 `._-`，全局不区分大小写唯一（非法或重名将阻止启动）；修改名称前请先处理完存量任务。
 
-后台任务领取到期的记录，在事务外调用适配器，再按领取时的栅栏回写。领取之后记录若被别人改过，这次回写不生效，迟到的结果只追加尝试记录。结果未知时按对方能力分流，所有重发都沿用同一个幂等标识：
+### 3. 投递器执行机制与乐观锁并发控制
 
-| 对方能力 | 结果未知时 |
+后台定时任务 `itg-delivery` 扫描到期记录时，采用**乐观锁版本号（并发校验值）**保证多副本与人工操作之间的并发安全：
+
+1. 领取任务时，将记录状态更新为处理中并递增乐观锁版本号。
+2. 在数据库事务外调用适配器的 `SendAsync` 或 `QueryAsync`。
+3. 回写结果时校验记录的乐观锁版本号是否与领取时一致。如果执行期间记录已被其他节点或管理员人工改动，本次回写自动忽略，仅追加一条尝试记录，防止迟到响应覆盖最新状态。
+
+**不同结果与异常的自动处理规则**：
+
+| 场景 | 自动处理策略 |
 |---|---|
-| 按幂等标识去重 | 按退避重发 |
-| 只能查询 | 先查询，按对方的真实结果推进 |
-| 两者都没有 | 转「待核对」并告警，不自动重发 |
+| 暂时性未发出（网络异常、`429`） | 指数退避重发：从 30 秒起翻倍，最长 1 小时（若对方返回更长的 `Retry-After` 则取更长值）；达到 8 次或入队超过 24 小时转「重试耗尽」 |
+| 配置类未发出（目标拦截、凭据缺失） | 不自动重发，直接转「重试耗尽」并触发告警，修复配置后人工重试 |
+| 结果未知（超时、断连、5xx、进程崩溃恢复） | 对方支持幂等去重 → 沿用原 `DeliveryKey` 退避重发；仅支持查询 → 先调用 `QueryAsync` 确认真实状态；两者都不支持 → 直接转「待核对」并告警 |
+| 已受理待确认（HTTP 202） | 适配器支持查询时每 60 秒轮询一次，否则等待对方回调；超过 72 小时仍未确认则转「待核对」 |
 
-进程在调用途中崩溃、租约过期后，恢复逻辑同样按这张表处理，不会只因租约到期就认定可以安全重发。未发出的结果中，网络和限流类按退避重发：从 30 秒起翻倍，最长 1 小时，对方给了 `Retry-After` 时取更长的那个；发满 8 次或入队满 24 小时转「重试耗尽」。目标被拦截、凭据缺失这类配置问题不自动重发，直接转「重试耗尽」并告警，改好配置后人工重试。已受理的记录可查询时每 60 秒轮询一次，否则等对方回调，72 小时仍未确认就转「待核对」。
+当任务进入「待核对」「重试耗尽」或「失败」状态时，系统会调用所有已注册的 `IDeliveryAlertSink`（默认写一条 `Warning` 日志）。如需接入邮件、企微或钉钉告警，使用 `TryAddEnumerable` 追加自定义实现即可。
 
-| 状态 | 含义 |
-|---|---|
-| 待处理 | 等待发送或重发 |
-| 处理中 | 投递器正在处理 |
-| 已受理待确认 | 对方接下了，还没有最终结果，这不是成功 |
-| 成功 | 对方已完成 |
-| 待核对 | 结果未知且不能安全重发，要人核实 |
-| 重试耗尽 | 次数或时间用完 |
-| 失败 | 对方明确拒绝或认证失败 |
-| 已取消 | 人工关闭 |
+### 4. 接收对方回调确认
 
-对方用回调告知最终结果时，写一个开放端点，把对方的状态翻成成功或失败，交给 `IDeliveryConfirmationService.ConfirmAsync(new DeliveryConfirmation { ... })`。回调端点和其他开放端点一样要授权给具体应用；为了不让一个对方确认另一个对方的投递，还有三条约束：
+当外部系统采用异步回调通知最终结果时，编写一个开放接口并调用 `IDeliveryConfirmationService.ConfirmAsync`。为防止一个合作方越权确认另一个合作方的任务，必须满足三条安全约束：
 
-- `Adapters` 必填，列出这个端点负责的适配器，别的适配器的投递一律当作不存在。
-- 端点声明业务范围（例如 `partner`），先按调用应用的范围核实投递对应的业务行，再把它的业务键填进 `BusinessKey`。
-- 还没发出过的投递不接受回调。
+1. `Adapters` 必填，限定该回调端点只允许确认指定适配器的投递记录。
+2. 先按当前调用应用的数据范围校验关联业务记录存在且有权访问，再传入 `BusinessKey`。
+3. 尚未实际发出过的投递不接受回调。
 
 ```csharp
 [HttpPost("ticket-status")]
-public async Task<Result<PartnerTicketCallbackResult>> TicketStatus(PartnerTicketCallback input, CancellationToken cancellationToken)
+public async Task<Result<PartnerTicketCallbackResult>> TicketStatus(
+    PartnerTicketCallback input, CancellationToken cancellationToken)
 {
-    // 标识来自对方,不能直接信任:先反解出工单,按本应用的工单对接方范围核实,看不到就当不存在
+    // 不可直接信任外部传入的 DeliveryKey，先按本应用的数据范围核实关联单据
     var ticket = PartnerTicketService.TryParseTicketId(input.DeliveryKey, out var ticketId)
-        ? await tickets.Query().Where(t => t.Id == ticketId).WhereInScope(app.DataScope, t => t.PartnerCode).FirstAsync(cancellationToken)
+        ? await tickets.Query()
+            .Where(t => t.Id == ticketId)
+            .WhereInScope(app.DataScope, t => t.PartnerCode)
+            .FirstAsync(cancellationToken)
         : null;
+
     var outcome = ticket is null
         ? DeliveryConfirmOutcome.NotFound
         : await confirmations.ConfirmAsync(new DeliveryConfirmation
         {
             DeliveryKey = input.DeliveryKey,
-            Succeeded = input.Status == "done",   // 按对方协议翻译;完整示例对未知状态直接拒绝
-            Adapters = [PartnerTicketSyncAdapter.AdapterName, LegacyTicketSyncAdapter.AdapterName],
+            Succeeded = input.Status == "done",
+            Adapters = [PartnerTicketSyncAdapter.AdapterName],
             BusinessKey = ticket.Id.ToString(CultureInfo.InvariantCulture),
             RemoteReference = input.TicketNo,
         }, cancellationToken);
+
     return Result<PartnerTicketCallbackResult>.Ok(new(outcome.ToString()));
 }
 ```
 
-不满足任何一条都返回 `NotFound`，不透露记录是否存在。重复回调返回 `AlreadyApplied`，与已确认结果相反的回调不自动改写。完整例子是 `IntegrationSample` 的 `PartnerCallbackOpenController`。
+任意校验不通过均返回 `NotFound`（不泄露任务是否存在）；重复的相同回调返回 `AlreadyApplied`；与已确认结论冲突的回调不会覆盖原结果。完整示例见 `IntegrationSample` 中的 `PartnerCallbackOpenController`。
 
-记录进入待核对、耗尽或失败时，每个 `IDeliveryAlertSink` 都会收到一条告警，默认实现写一条 Warning 日志；要接邮件或即时通讯，用 `TryAddEnumerable` 追加实现。
+### 5. 人工处理规则与并发校验
 
-### 人工处理
+管理后台「发送任务」详情页允许执行的操作由服务端根据任务状态、适配器能力和尝试历史动态计算，不可通过直接调接口绕过：
 
-「发送任务」页按状态筛选，详情里有载荷、每次尝试的时间线和能跳到对应出站调用的调用 Id。可执行的操作由服务端按状态、对方能力和尝试历史计算，页面只负责显示：
+- **重试**：适用于「失败」记录，或本轮未发生「对方不支持去重且结果未知」的「重试耗尽」记录；重试沿用原 `DeliveryKey`。
+- **查询对方结果**：仅在适配器 `SupportsQuery` 为 `true` 时可用。
+- **确认已成功 / 确认未执行**：必须填写处理说明；执行「确认未执行」后，任务会按常规退避规则重新发送。
+- **取消**：关闭任务，停止后续自动处理。
 
-- 重试：失败，或本轮发送里没有「对方不去重、结果未知」的耗尽记录。沿用原幂等标识。
-- 查询对方结果：适配器可查询时。
-- 确认已成功、确认未执行：必须写处理说明；确认未执行之后按常规规则重新发送。
+当执行**重试**、**确认未执行**，或通过查询确认对方不存在该记录时，系统会开启新一轮发送：尝试次数预算、自动处理截止时间、确认时限和外部引用编号都会重新计算，上一轮已处理的异常不再阻碍本轮调度。
 
-重试、确认未执行，以及查询得知对方没有这条记录时，都会开启新一轮发送：次数预算、截止时刻、确认时限和对方引用都重新开始，上一轮已经人工处理过的结果不再影响本轮。
-- 取消：关闭记录，不再自动处理。
+所有人工操作提交时都须回传页面当前持有的乐观锁版本号（并发校验值）。如果期间记录已被后台投递器或其他管理员修改，接口返回错误码 `49046`（提示刷新后重新判断）；若当前状态不允许该操作，返回 `49045`。所有人工操作均记入系统操作日志。
 
-操作时回传页面看到的栅栏值，记录已被投递器或他人改动就返回 `49046`，刷新后再决定；状态不允许的操作返回 `49045`，直接调接口也绕不过去。所有操作都记操作人和说明，并进入操作日志。
+## 核心配置项与数据保留
 
-## 部署与保留
+所有配置位于 `TenonAdmin:Integration` 节，缺省即采用默认值；配置值不合法时应用会在启动阶段报错并指明具体配置键。
 
-- 多副本：凭据与应用状态每次读库，撤销和停用即时生效；投递按栅栏领取，多个副本同时扫描也只会有一个成功；两个任务由调度器选主执行。开放接口的两个限流计数要跨副本共享时装 Redis。
-- 秘密：出站秘密只来自配置源或你的凭据提供器，不进库、不进载荷；调用记录、管理接口和日志都不回显。开放凭据的原文只在发放和轮换时返回一次。
-- 代理：出站调用不走系统代理，否则地址判定会失效。必须经代理出网时，在代理一侧限制可达目标。
-- `Delivery:LeaseSeconds`（默认 120）必须大于最长的出站超时加安全余量 `Delivery:LeaseSafetyMarginSeconds`（默认 30 秒），启动时检查，你在 `AddTenonAdminIntegration` 之前自己注册的选项实例也一样检查。投递里的单次调用指定了更长的超时时，会被截断到「租约减安全余量」并记一条警告，调用不会拖过租约。
+### 关键配置参考
 
-`itg-retention` 每天按下表清理，天数填 0 表示永久保留：
-
-| 配置 | 默认 | 清理什么 |
+| 配置键 | 默认值 | 说明 |
 |---|---|---|
-| `Retention:InboundLogDays` | 30 | 开放调用记录 |
-| `Retention:OutboundLogDays` | 30 | 出站调用记录 |
-| `Retention:DeliveryDays` | 90 | 成功和已取消的投递及其尝试记录，按完成时刻算 |
+| `Credentials:DefaultLifetimeDays` | `365` | 凭据默认有效期（天），`0` 表示不过期 |
+| `Credentials:MaxActivePerApp` | `5` | 单个应用同时有效凭据上限（轮换期允许临时多 1 把） |
+| `Credentials:DefaultRotationOverlapHours` | `24` | 凭据轮换默认并存窗口（小时），上限 `720`；`0` 表示旧凭据立即失效 |
+| `OpenApi:Versions` | `["v1"]` | 开放接口版本列表，每项形如 `v1`、`v2` |
+| `OpenApi:DefaultRateLimitPerMinute` | `600` | 应用默认每分钟调用上限，`0` 表示不限 |
+| `OpenApi:AuthFailuresPerMinutePerIp` | `30` | 来源每分钟允许的最大认证失败次数，`0` 表示不限 |
+| `Outbound:DefaultTimeoutSeconds` | `30` | 出站目标未单独设置时的超时时间（秒） |
+| `Delivery:MaxAttempts` | `8` | 每轮发送的最大尝试次数 |
+| `Delivery:MaxAgeHours` | `24` | 入队后自动重试的最大有效时长（小时） |
+| `Delivery:LeaseSeconds` | `120` | 投递器领取租约时长（秒），**必须大于最长出站超时 + 30 秒安全余量** |
+| `Delivery:BackoffBaseSeconds` / `BackoffMaxSeconds` | `30` / `3600` | 指数退避基数与上限（秒） |
+| `Delivery:ConfirmPollSeconds` / `ConfirmDeadlineHours` | `60` / `72` | 异步受理后的轮询间隔（秒）与确认等待上限（小时） |
 
-待处理、处理中、待确认、待核对、耗尽和失败的投递永不自动删除。
+关于租约安全校验：如果单次出站调用设置了比 `LeaseSeconds - 30` 更长的超时，框架会自动截断并记录一条警告，确保调用不会拖过租约期限导致并发恢复重叠。
 
-## 故障排查
+### 过期数据清理（`itg-retention`）
 
-| 现象 | 原因与处理 |
+内置清理任务每天 03:30 分批清理历史数据，天数设为 `0` 表示永久保留：
+
+| 配置键 | 默认值（天） | 清理范围 |
+|---|---|---|
+| `Retention:InboundLogDays` | `30` | 开放接口调用记录 |
+| `Retention:OutboundLogDays` | `30` | 第三方接口调用记录 |
+| `Retention:DeliveryDays` | `90` | 处于「成功」或「已取消」状态的投递及其尝试记录（按完成时间计） |
+
+处于待处理、处理中、已受理待确认、待核对、重试耗尽和失败状态的投递记录**永不自动删除**。
+
+## 开发与错误码速查
+
+| 现象或错误码 | 原因与处理方式 |
 |---|---|
-| 启动报 `TenonAdmin:Integration:...` | 配置非法，消息指明了键 |
-| 启动报「开放接口声明不合法」 | 消息逐条列出违规的动作，按「写一个端点」的四条规则改 |
-| 启动报「可靠投递适配器声明不合法」 | 适配器名格式不对或重名 |
-| 开放调用 401 `49001` | 凭据错、过期、已撤销或应用已停用。对外不区分原因，「开放接口调用记录」里有具体原因 |
-| 开放调用 403 `49002`、`49003` | 端点没勾选，或端点声明的范围没绑定 |
-| 管理操作返回 `41003` | 扩大应用能力的操作只有超级管理员能做，见「应用、凭据与授权」 |
-| 启动报缺少 `UseIntegration` | 调了 `AddTenonAdminIntegration`，却没在 `AddTenonAdmin` 的选项里调 `UseIntegration` |
-| 回调确认返回 `NotFound` | 投递不属于端点声明的适配器、业务行不在调用应用的范围内，或这条投递还没发出过 |
-| 出站 `target_unknown`，业务码 `49030` | 目标名没配置 |
-| 出站 `target_blocked` | 地址被拒：内部地址要列进 `TrustedCidrs`，链路本地与元数据地址永远不放行 |
-| 出站 `credential_missing` | 没提供秘密，请求没有发出 |
-| `dns_failed`、`connection_failed`、`tls_failed`、`connect_timeout` | 未发出，可以稍后重发 |
-| `timeout`、`transport_error`、`response_ended` | 结果未知，对方可能已执行，先核实再处理 |
-| 入队 `49041`、`49042`、`49043` | 不在事务里、同一标识配了不同内容、适配器没注册 |
-| 投递停在「待核对」 | 结果未知且对方既不去重也不能查询。在对方系统核实后确认已成功或确认未执行 |
-| 长时间「已受理待确认」 | 对方还没完成。检查轮询间隔 `Delivery:ConfirmPollSeconds` 或对方回调是否授权到位 |
+| 启动报 `TenonAdmin:Integration:...` | 配置项数值或格式非法，按异常信息中的具体配置键修正 |
+| 启动报「开放接口声明不合法」 | 控制器不满足开放端点四条规范，按异常列出的动作逐项修正 |
+| 启动报「可靠投递适配器声明不合法」 | 适配器名称不符合 `1–64` 位字符规则，或存在重名适配器 |
+| `49004` | 写入数据中的业务范围值超出当前应用绑定的范围 |
+| `49030`（`target_unknown`） | 出站客户端引用的 `TargetName` 未在 `Outbound:Targets` 中配置 |
+| `49031`–`49034` | `EnsureSucceeded` 转换的出站异常：未发出（`49031`）、对方拒绝（`49032`）、结果未知（`49033`）、已受理未完成（`49034`） |
+| `49041` / `49042` / `49043` | 入队错误：未在事务内调用（`49041`）、同一 `DeliveryKey` 传入了不同内容（`49042`）、适配器未注册（`49043`） |
+| `49045` / `49046` | 人工操作错误：当前任务状态不允许该操作（`49045`）、乐观锁版本号已变更（`49046`，刷新页面后重试） |
+| 回调确认返回 `NotFound` | 任务不属于端点声明的 `Adapters`、业务单据不在调用应用数据范围内，或任务尚未发出过 |
+| `dns_failed`、`connection_failed`、`tls_failed`、`connect_timeout` | 请求未到达对方，属于暂时性故障，可安全重发 |
+| `timeout`、`transport_error`、`response_ended` | 结果未知，对方可能已处理，未确认去重能力前不要盲目重发 |

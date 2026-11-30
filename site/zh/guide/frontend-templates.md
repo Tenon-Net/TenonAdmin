@@ -1,49 +1,67 @@
 # 选择前端模板
 
-Vue 和 React 两套模板连接同一个 TenonAdmin 后端。选择团队熟悉的一套即可：`web/` 使用 Vue 3 和 Naive UI，`web-react/` 使用 React 19 和 Ant Design。每套都可以独立安装、开发和部署。
+TenonAdmin 提供 Vue 和 React 两套前端管理端模板，它们连接同一个后端接口，使用相同的权限和数据约定。你只需要根据团队熟悉的技术栈任选一套，完全不必同时安装或部署两套前端。
 
-## 一样的后端，两种前端
+## 两套模板对比
 
-两套模板各自运行 `npm run gen:api`，从后端的 `/openapi/v1.json` 生成 API 类型。它们使用相同的后端权限与错误契约，但组件、状态管理和页面实现各自维护。开发端口分别为 `5175` 和 `5174`，需要比较时可以同时运行。
+两套模板都通过 `npm run gen:api` 从后端的 `/openapi/v1.json` 自动生成接口类型，但页面组件、状态管理和代码组织各自独立、互不引用。本地开发时默认端口不同，如果你想直观对比效果，也可以同时启动。
 
-| | Vue 模板 | React 模板 |
+| 对比项 | Vue 模板 | React 模板 |
 |---|---|---|
-| 目录 | `web/` | `web-react/` |
-| 技术栈 | Vue 3 + Naive UI | React 19 + Ant Design |
+| 源码目录 | `web/` | `web-react/` |
+| 核心技术栈 | Vue 3 + Naive UI | React 19 + Ant Design |
 | 状态管理 | Pinia | Zustand |
 | 表格封装 | ProTable | DataTable |
-| dev 端口 | `5175` | `5174` |
+| 本地开发端口 | `5175` | `5174` |
 
-选好模板后，跟着 [Vue 分步教程](/zh/frontend/getting-started)或 [React 分步教程](/zh/frontend-react/getting-started)，先创建静态页面，再接菜单、接口和权限。完成练习后，再按需要查阅路由、请求层、国际化和主题等参考章节。
+下面是两套模板连接同一个后端后的「用户管理」页面效果。左侧为功能菜单，中间为筛选区与数据列表，上方为新增、导入和导出操作，权限控制逻辑完全一致（点击图片可查看大图）：
 
-登录后的用户管理页面如下。左侧选择功能，中间筛选和查看记录，表格上方新增、导入或导出。两套模板的布局和组件风格不同，业务权限来自同一个后端。点击图片可放大。
+[![Vue + Naive UI 用户管理页面](/screenshots/vue-admin.png)](/screenshots/vue-admin.png)
 
-[![Vue · Naive UI](/screenshots/vue-admin.png)](/screenshots/vue-admin.png)
-
-[![React · Ant Design](/screenshots/react-admin.png)](/screenshots/react-admin.png)
+[![React + Ant Design 用户管理页面](/screenshots/react-admin.png)](/screenshots/react-admin.png)
 
 ## 怎么选
 
-选择时主要看团队经验和现有组件。已有 Vue 项目可沿用 Vue 模板；使用 React 和 Ant Design 的团队可选择 React 模板。接入前，检查所需页面和组件在选定版本中的实现。
+选择前端模板主要看团队现有的技术栈和组件积累：
 
-没有明显偏好时，可以先运行 Vue 示例，再通过在线演示或本地 React 模板比较组件用法。选择前端不会改变后端的权限模型。
+- 熟悉 Vue 3 或已有 Naive UI 经验的团队，选择 `web/`。
+- 熟悉 React 19 或习惯 Ant Design 组件生态的团队，选择 `web-react/`。
 
-两套模板互不引用。只需要安装所选目录的依赖，也只构建和部署该模板；无需维护另一套前端。开发页面时，应使用对应模板的组件和约定。
+如果团队没有明显偏好，可以先用[快速开始](/zh/guide/getting-started)把其中一套跑起来，再通过在线预览或本地启动另一套对比体验。前端选择不会影响后端的接口设计、角色权限和数据隔离机制。
 
-## degit 一份，归你自己
+由于两套模板完全独立，选定后只需安装所选目录的依赖、构建和部署该模板即可，另一个目录可以忽略或删除。
 
-想在仓库里直接跑一遍看看，去[快速开始](/zh/guide/getting-started)，那里两套的启动命令都在。想把某一套当成自己项目的起点，用 degit 拉一份不带 `.git` 历史的快照，选哪套拉哪套：
+## 把模板拿到自己项目的两种方式
+
+如果你想在仓库里直接体验运行效果，参考[快速开始](/zh/guide/getting-started)。准备基于模板启动自己的业务项目时，有两种常见获取方式：
+
+### 方式一：用 degit 拉一份独立快照
+
+适合希望完全独立维护前端代码、不需要保留上游 Git 提交历史的项目。按所选模板执行其中一条命令：
 
 ::: code-group
 
-```bash [Vue (web/)]
+```bash [Vue（web/）]
 npx degit Tenon-Net/TenonAdmin/web my-web
 ```
 
-```bash [React (web-react/)]
+```bash [React（web-react/）]
 npx degit Tenon-Net/TenonAdmin/web-react my-web
 ```
 
 :::
 
-快照适合独立维护前端的项目，但不保留上游 Git 历史，后续修复需要手动迁移。如果希望通过 Git 合并更新，选择[同步 Fork 与上游](/zh/guide/sync-fork)的方式。无论采用哪种方式，都要检查前端与后端版本是否配套。
+拉下来的目录就是一个干净的新项目，可直接 `git init` 纳入你自己的代码仓库。缺点是不带上游历史记录，后续需要跟进官方修复或新页面时，需对照变更手动迁移。
+
+### 方式二：Fork 仓库并定期同步上游
+
+适合希望持续跟进 TenonAdmin 前端新功能和安全修复的团队。通过 Fork 保留完整 Git 历史后，可以定期合并上游分支的更新，具体操作流程和冲突规避建议见[同步上游更新（Fork）](/zh/guide/sync-fork)。
+
+无论选择哪种方式，升级时都要确保前端模板与后端 `TenonAdmin` NuGet 包的版本配套。
+
+## 下一步
+
+选好模板后，可以按自己的分工进入对应指南：
+
+- **只做前端页面**：先看 [Vue 单页快速上手](/zh/frontend/getting-started)或 [React 单页快速上手](/zh/frontend-react/getting-started)，熟悉目录结构、请求层、路由和权限。
+- **全栈开发业务模块**：先跟着[开发后端模块](/zh/guide/business-module)写出后端接口，再接着看[开发 Vue 页面](/zh/guide/frontend-page)或[开发 React 页面](/zh/guide/frontend-page-react)。

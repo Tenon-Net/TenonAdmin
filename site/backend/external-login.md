@@ -1,133 +1,192 @@
 # External Login (SSO)
 
-The first time someone scans in through WeCom, they get rejected with `OAuthAccountNotBound`. That's the default policy, not a misconfiguration. The kernel's standing position is that accounts are provisioned by an admin, never self-registered — and external identity follows the same rule. To let SSO provision accounts on its own, the switch has to be turned on explicitly, per provider.
+TenonAdmin includes built-in standard OIDC single sign-on plus four official provider packages: `TenonAdmin.Auth.WeCom` (WeCom), `TenonAdmin.Auth.DingTalk` (DingTalk), `TenonAdmin.Auth.GitHub` (GitHub), and `TenonAdmin.Auth.WeChat` (WeChat Open Platform). For security, external accounts do not automatically create local users on first login—an administrator creates the local account first and the user binds it. If your enterprise identity provider already governs employee onboarding and offboarding, you can enable auto-provisioning per provider in system configuration.
 
-<a id='three-providers-two-packaging-models'></a>
+## Supported Providers & Registration
 
-## Five providers, two packaging models
+The five external login providers are delivered as one built-in implementation plus four optional vendor packages:
 
-| Provider | Where it lives | How it connects |
-| --- | --- | --- |
-| `oidc` | Built into the kernel (AspNetCore layer) | Standard OIDC — works with Keycloak, Entra, Authing, Auth0, and anything else that speaks the protocol |
-| `wecom` | Optional package `TenonAdmin.Auth.WeCom` | WeCom desktop QR / web authorization |
-| `dingtalk` | Optional package `TenonAdmin.Auth.DingTalk` | DingTalk desktop QR / web authorization |
-| `github` | Optional package `TenonAdmin.Auth.GitHub` | GitHub OAuth App |
-| `wechat` | Optional package `TenonAdmin.Auth.WeChat` | WeChat Open Platform website login |
+| Provider `Code` | Package | Config Section | Use Case |
+| --- | --- | --- | --- |
+| Custom (default `oidc`) | Built-in (`TenonAdmin.AspNetCore`) | `TenonAdmin:ExternalAuth:Oidc` | Standard OIDC: Keycloak, Microsoft Entra, Authing, Auth0, etc. |
+| `wecom` | `TenonAdmin.Auth.WeCom` | `TenonAdmin:ExternalAuth:WeCom` | WeCom desktop QR code and web OAuth login |
+| `dingtalk` | `TenonAdmin.Auth.DingTalk` | `TenonAdmin:ExternalAuth:DingTalk` | DingTalk desktop QR code and web OAuth login |
+| `github` | `TenonAdmin.Auth.GitHub` | `TenonAdmin:ExternalAuth:GitHub` | GitHub OAuth App login |
+| `wechat` | `TenonAdmin.Auth.WeChat` | `TenonAdmin:ExternalAuth:WeChat` | WeChat Open Platform web app QR code login |
 
-Built-in OIDC reuses the `Microsoft.IdentityModel.*` stack already brought in by JwtBearer for discovery, JWKS, and `id_token` verification. All four vendor packages depend only on `Core` plus Microsoft.\* and call vendor APIs through `HttpClient`, without bringing vendor SDKs into the kernel.
+Built-in OIDC reuses ASP.NET Core's `Microsoft.IdentityModel.*` stack for discovery document fetching, JWKS retrieval, and `id_token` signature validation. All four vendor packages depend only on `TenonAdmin.Core` and `Microsoft.*`, talking to provider APIs over standard `HttpClient` without extra vendor SDKs.
 
-Install and register only the vendor packages you need. Register selected extensions before `AddTenonAdmin()`; they coexist with built-in OIDC, keyed by `Code`. The registration entry points are:
+Install only the vendor packages you actually need and call their registration methods in `Program.cs` **before** `AddTenonAdmin()`. Each package coexists with built-in OIDC by its `Code`. If the corresponding app identifier (`CorpId`, `AppKey`, `ClientId`, or `AppId`) is left empty in config, registration skips cleanly so no broken buttons appear on the login page:
 
 ```csharp
+var builder = WebApplication.CreateBuilder(args);
+
+// Register only the installed external login packages (must come before AddTenonAdmin)
 builder.Services.AddTenonAdminWeComAuth(builder.Configuration);
 builder.Services.AddTenonAdminDingTalkAuth(builder.Configuration);
 builder.Services.AddTenonAdminGitHubAuth(builder.Configuration);
 builder.Services.AddTenonAdminWeChatAuth(builder.Configuration);
+
 builder.Services.AddTenonAdmin(builder.Configuration);
+
+var app = builder.Build();
+app.MapTenonAdmin();
+app.Run();
 ```
 
-## Decide the provisioning policy before launch
+## Configuration: Separating Credentials from Runtime Policies
 
-An internal system will usually start with automatic provisioning disabled. An administrator creates the local account, assigns roles and an organization, and the user then binds an external identity. Under this policy, `40016` on the first scan is expected and prevents an unknown identity from gaining access automatically.
+To keep client secrets out of application database tables, external login splits configuration into deployment-time connection credentials and runtime operational policies.
 
-Enable JIT provisioning only when the identity provider already governs joiners, leavers, and organization membership. Set both the default roles and default organization first, then complete a first login with an identity that has never signed in and verify the resulting permissions. `provisioning` decides whether to create an account; it cannot decide which business permissions are safe for your application.
+### 1. Connection Credentials (`appsettings.json`)
 
-## Configuration lives in two places
-
-Secrets and operational settings are deliberately kept apart.
-
-**Connection details and secrets go in `appsettings`**, the same pattern as Database, Jwt, and Email — secrets never land in the database:
+The callback base URL, frontend result path, and provider client credentials come from `appsettings.json` or environment variables. Secrets stay strictly server-side and are never exposed to the browser:
 
 ```jsonc
 {
   "TenonAdmin": {
     "ExternalAuth": {
-      "Oidc": [ { "Code": "keycloak", "Authority": "...", "ClientId": "...", "ClientSecret": "..." } ]
+      "CallbackBaseUrl": "https://admin.example.com",
+      "FrontendResultPath": "/oauth/callback",
+      "Oidc": [
+        {
+          "Code": "keycloak",
+          "DisplayName": "Corporate SSO",
+          "Icon": "ph:shield-check-duotone",
+          "Authority": "https://sso.example.com/realms/corp",
+          "ClientId": "tenon-admin",
+          "ClientSecret": "your-oidc-client-secret",
+          "Scopes": "openid profile email",
+          "UsePkce": true
+        }
+      ],
+      "WeCom": {
+        "Code": "wecom",
+        "DisplayName": "WeCom",
+        "Icon": "ph:qr-code-duotone",
+        "CorpId": "wwxxxxxxxxxxxxxxxx",
+        "AgentId": "1000002",
+        "CorpSecret": "your-wecom-corp-secret"
+      },
+      "DingTalk": {
+        "Code": "dingtalk",
+        "DisplayName": "DingTalk",
+        "Icon": "ph:qr-code-duotone",
+        "AppKey": "dingxxxxxxxxxxxxxxxx",
+        "AppSecret": "your-dingtalk-app-secret"
+      },
+      "GitHub": {
+        "DisplayName": "GitHub",
+        "Icon": "mdi:github",
+        "ClientId": "Ov23liXXXXXXXXXXXXXX",
+        "ClientSecret": "your-github-client-secret"
+      },
+      "WeChat": {
+        "DisplayName": "WeChat",
+        "Icon": "ic:baseline-wechat",
+        "AppId": "wxxxxxxxxxxxxxxxxx",
+        "AppSecret": "your-wechat-app-secret"
+      }
     }
   }
 }
 ```
 
-`GET /api/v1/auth/external/providers` only returns the non-secret fields (code, display name, icon) — just enough for the frontend to light up a button.
+Configuration notes:
 
-**Operational settings go through `sys_config`**, changeable at runtime from the config page, keyed by provider code:
+- **`CallbackBaseUrl`**: Public base URL of the backend used to assemble the `redirect_uri` sent to identity providers. If omitted, it is inferred from the incoming request; always set it explicitly behind a reverse proxy so an internal host address does not cause redirect URI mismatches.
+- **`FrontendResultPath`**: Frontend route redirected to after callback processing; defaults to `/oauth/callback`.
+- **HTTPS requirement in Production**: Built-in OIDC allows `http://` discovery endpoints only in Development and enforces `https://` in Production.
+- **Fixed codes for `GitHub` and `WeChat`**: `GitHub` always uses `github` and `WeChat` always uses `wechat`; `Oidc`, `WeCom`, and `DingTalk` allow customizing `Code`.
 
-| Config key | Default | Controls |
+### 2. Runtime Policies (`sys_config`)
+
+Whether a provider is visible on the login screen, whether first-time login auto-provisions accounts, and which default roles/organization new users receive live in `sys_config` and take effect immediately when edited in the admin UI. Keys are scoped by provider `code`:
+
+| Config Key | Default | Description |
 | --- | --- | --- |
-| `sys.externalauth.{code}.enabled` | Enabled | Whether this provider is turned on |
-| `sys.externalauth.{code}.provisioning` | Deny | Whether an unbound identity's first login provisions a new account |
-| `sys.externalauth.{code}.defaultRoleIds` | Empty | Roles granted on auto-provisioning |
-| `sys.externalauth.{code}.defaultOrgId` | Empty | Org assigned on auto-provisioning |
+| `sys.externalauth.{code}.enabled` | Enabled | Controls whether the provider appears on the login page and accepts auth requests |
+| `sys.externalauth.{code}.provisioning` | Deny | Whether to auto-create a local account when no binding exists on first login |
+| `sys.externalauth.{code}.defaultRoleIds` | Empty | Default role ID list assigned to auto-provisioned accounts |
+| `sys.externalauth.{code}.defaultOrgId` | Empty | Default organization ID assigned to auto-provisioned accounts |
 
-Leave every key unset and the default behavior is **enabled + deny provisioning**. Touch only `appsettings` and you already have a working, binding-first SSO setup.
+When no `sys_config` keys are set, the default behavior is "provider enabled + auto-provisioning denied." All keys are read centrally by `ISysUserExternalService`.
 
-Reading these keys is consolidated in `ISysUserExternalService` — both the controller and `AuthService` call through it rather than each reading config keys on their own.
+## Provisioning & Account Binding Policies
 
-::: tip No provider-admin page, on purpose
-The backend doesn't create a provider table or an admin page for it. Vendor secrets are deployment infrastructure at heart — storing them in the database would mean encryption at rest, masking, and a whole CRUD surface for a marginal gain that doesn't justify the added attack surface or the work. If a standalone provider-admin page is ever genuinely needed, the frontend can layer one on without any backend changes.
-:::
+The `sys_user_external` table maps external identities to local users via a unique index on `(Provider, Subject)`. When an external user signs in for the first time without an existing binding, behavior follows the provider's `provisioning` setting:
 
-## What happens to an unbound identity
+- **Deny auto-provisioning (default, recommended)**: Returns `OAuthAccountNotBound` (`40016`). An administrator creates the local user with roles and organization first, and the user binds their external identity from their profile page. This prevents unknown external accounts from entering the admin panel unexpectedly.
+- **Allow auto-provisioning (JIT)**: Automatically creates a local user with a random placeholder password (without forcing a password change) and assigns the roles and organization from `defaultRoleIds` and `defaultOrgId`. **Enable this only when your identity provider already manages employee onboarding, offboarding, and org governance.** Always configure default roles and organization beforehand and test the resulting permissions with a fresh test account.
 
-The `sys_user_external` table is unique on `(Provider, Subject)` — it records which external identity maps to which local user. When a first external login finds no binding, the `provisioning` switch decides what happens next:
+The method that resolves an external identity to a local user is `virtual`. If you need custom matching logic—such as automatically linking to an existing local account by corporate email—subclass the service and override that step instead of editing kernel source code.
 
-- **Deny** (default): throws `OAuthAccountNotBound` (40016). The user needs a local account first, then binds the external identity from their personal profile page.
-- **Auto-provision (JIT)**: creates a local account with a random placeholder password and no forced password change, assigning the role and org from the two config keys above.
+## Complete Login Flow & Endpoint Reference
 
-This resolution step is `virtual`. A policy like "auto-link by email to an existing account" just means overriding it — no kernel changes needed.
+All external login endpoints are mounted under `/api/v1/auth/external`:
 
-## Endpoints
+| Endpoint | Auth Requirement | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/auth/external/providers` | Anonymous | Lists currently enabled providers (`code`, display name, and icon only—no secrets) for login buttons |
+| `GET /api/v1/auth/external/providers/all` | Role permission | Admin view of all registered providers and their enabled status |
+| `GET /api/v1/auth/external/{provider}/authorize` | Anonymous | Generates one-time `state` and validation parameters, then 302-redirects to the provider's consent screen |
+| `GET /api/v1/auth/external/{provider}/callback` | Anonymous | Handles the provider callback, validates identity, issues a one-time ticket, and 302-redirects to the frontend result page |
+| `POST /api/v1/auth/external/exchange` | Anonymous | Exchanges the one-time `ticket` from the frontend result page for standard auth tokens |
+| `GET /api/v1/auth/external/bindings` | Active session | Lists external accounts bound to the currently signed-in user |
+| `POST /api/v1/auth/external/{provider}/bind` | Active session | Starts binding an external account for the currently signed-in user |
 
-All mounted under `api/v1/auth/external`:
+### Redirect & Ticket Exchange Example
 
-| Endpoint | Purpose |
-| --- | --- |
-| `GET providers` | List available providers, for the frontend to render login buttons |
-| `GET {provider}/authorize` | Get the redirect URL, carrying a one-time state |
-| `GET {provider}/callback` | Where the vendor calls back |
-| `POST exchange` | Exchange a one-time ticket for a token |
-| `GET bindings` | The current user's bound external identities |
-| `POST {provider}/bind` | Bind an external identity |
+Both `authorize` and `callback` are full-page browser redirects—**do not call them with `fetch` or Axios**. The complete flow runs as follows:
 
-Both `state` and the one-time ticket reuse the same pattern as SMS verification codes: stored in the cache, consumed via an atomic `GetAndRemoveAsync`, valid exactly once.
+1. Clicking an external login button navigates the browser directly to `/api/v1/auth/external/{provider}/authorize`.
+2. The backend generates a one-time `state`, saves it to cache, sets a login-CSRF binding cookie, and responds with a 302 redirect to the identity provider's authorization page.
+3. After the user approves access, the provider redirects back to `/api/v1/auth/external/{provider}/callback`. The backend atomically reads and deletes `state` via `cache.GetAndRemoveAsync`, verifies the browser binding cookie, exchanges the external identity, resolves the local `SysUser`, and calls `AuthService.CreateTokenAsync` to create the session (inheriting concurrent session limits, forced sign-out, Cookie mode, and refresh token rotation automatically).
+4. Instead of placing access tokens directly in the redirect URL, the callback generates a one-time `ticket` in cache and 302-redirects to the frontend result page (default `/oauth/callback`):
 
-Once external login resolves a `SysUser`, it hands off to `AuthService.CreateTokenAsync` — the same tail end used by password login and SMS login: session creation, token issuance, all of it shared. So session concurrency policy, force-logout, and refresh-token rotation apply to it identically.
-
-## Callback and token-exchange example
-
-`authorize` and `callback` are both full-page browser redirects, not JSON endpoints a frontend can `fetch`. `authorize` sends a 302 to the IdP's authorization page; once the IdP has authenticated the user, it redirects back to `callback`, which 302s again to the frontend's result page (`FrontendResultPath`, `/oauth/callback` by default) with whatever the next step needs, in the query string:
-
-```
-Success: GET /oauth/callback?ticket=<one-time ticket>
-Failure: GET /oauth/callback?error=40015
+```text
+On success: GET /oauth/callback?ticket=<one-time-ticket>
+On failure: GET /oauth/callback?error=40015
 ```
 
-The frontend reads `ticket` off that result page and exchanges it for a token — this is the step that's actually a `fetch`-able endpoint:
+5. The frontend result page reads `ticket` from the URL and exchanges it via JSON for real tokens:
 
 ```bash
 curl -X POST http://localhost:5100/api/v1/auth/external/exchange \
   -H "Content-Type: application/json" \
-  -d '{"ticket":"<ticket from the callback redirect>"}'
+  -d '{"ticket":"<one-time-ticket-from-callback>"}'
 ```
 
-The response envelope has the same shape as [password login](/guide/getting-started):
+The response matches standard password login:
 
 ```json
-{ "code": 0, "data": { "accessToken": "eyJ...", "expiresAt": "...", "refreshToken": "...", "mustChangePassword": false } }
+{
+  "code": 0,
+  "data": {
+    "accessToken": "eyJ...",
+    "expiresAt": "...",
+    "refreshToken": "...",
+    "mustChangePassword": false
+  }
+}
 ```
 
-The ticket is single-use — `exchange` consumes it via an atomic `GetAndRemoveAsync`, and a second exchange attempt gets `OAuthStateInvalid` (40014).
+`ticket` is also consumed atomically via `GetAndRemoveAsync` and works only once; resubmitting it returns `OAuthStateInvalid` (`40014`).
 
-Diagnose integration one redirect at a time. If `authorize` does not return a 302, check whether the provider is enabled. If the IdP never reaches `callback`, check the registered callback URI. If the browser reaches the frontend but token exchange fails, check whether the ticket was already consumed and whether replicas share the same cache. Do not call the first two browser-redirect endpoints with `fetch`.
+### Integration Troubleshooting
 
-## Error codes
+- **Hitting `authorize` does not trigger a 302 redirect**: Verify the provider package is registered in `Program.cs`, credentials in `appsettings.json` are complete, and `sys.externalauth.{code}.enabled` is enabled.
+- **The provider never calls `callback`**: Verify `TenonAdmin:ExternalAuth:CallbackBaseUrl` matches the callback URL registered in the provider's developer console exactly.
+- **Browser reaches the frontend result page, but `exchange` fails**: Make sure the frontend is not submitting the exchange request more than once; in multi-replica deployments, verify Redis caching is enabled so `state` and `ticket` are shared across nodes.
 
-| Code | Name | When |
+## Common Error Codes
+
+| Code | Enum Name | Common Cause |
 | --- | --- | --- |
-| 40013 | `OAuthProviderDisabled` | This provider has been switched off at runtime |
-| 40014 | `OAuthStateInvalid` | The state doesn't match, or has already been consumed |
-| 40015 | `OAuthExchangeFailed` | The token exchange with the vendor failed |
-| 40016 | `OAuthAccountNotBound` | No binding exists, and this provider doesn't allow auto-provisioning |
-| 40017 | `OAuthAlreadyBound` | This external identity is already bound to a different account |
+| `40013` | `OAuthProviderDisabled` | The external login provider is disabled in system configuration |
+| `40014` | `OAuthStateInvalid` | `state` or `ticket` is missing, expired, already consumed, or the browser binding cookie did not match |
+| `40015` | `OAuthExchangeFailed` | User canceled authorization, or fetching user info from the provider failed |
+| `40016` | `OAuthAccountNotBound` | External identity is not bound to any local account and auto-provisioning is disabled |
+| `40017` | `OAuthAlreadyBound` | External identity is already bound to a different local account |
 
-Per the [frontend contract](/frontend/api-contract) convention, each of these codes needs a matching `msgKey` string configured in both language packs. Miss one, and the backend's consistency test turns red.
+When adding or adjusting error messages, update the frontend/backend error code localization map following [API Contract & Error Codes](/frontend/api-contract).

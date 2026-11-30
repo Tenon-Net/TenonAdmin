@@ -1,20 +1,44 @@
-# 运维端点
+# 健康检查与运维监控
 
-系统跑起来之后，管理员总要回答三个问题：这台机器还好吗、刚才那个 500 是什么、缓存是不是该清了。内核给这三个问题各配了一个小端点。它们的共同点是**只读诊断或定向动作，不是业务功能**。所以都能整体经 `Api.DisabledModules` 关掉，不影响其余模块。
+服务上线后，容器编排平台需要判断实例是否存活与就绪，管理员也需要快速查看运行资源、排查 500 异常以及手动清理缓存。TenonAdmin 内置了匿名健康检查探针，以及受角色权限保护的服务器监控、异常日志与缓存清理端点。
 
-## 出现问题先看哪里
+## 排障入口速查
 
-| 现象 | 先用什么 | 接下来怎么判断 |
+| 场景 | 使用端点或功能 | 排查方式 |
 | --- | --- | --- |
-| 页面普遍变慢、怀疑资源不足 | 服务器监控 | 看一次 CPU、内存和磁盘快照；需要趋势时转到外部监控系统 |
-| 请求返回 500 | 异常日志 | 用 `TraceId` 串起同一次请求的应用日志 |
-| 直接改库后页面仍显示旧值 | 缓存管理 | 清对应类型；现象仍在就回到数据库和应用日志排查 |
+| 容器或负载均衡探测服务状态 | `/health`、`/health/ready` | 存活探针看进程响应，就绪探针看数据库与缓存连通性 |
+| 页面普遍变慢、怀疑资源不足 | 服务器监控 | 查看一次 CPU、内存、磁盘快照；长期趋势交给外部监控系统 |
+| 接口返回 500 | 异常日志 | 复制记录中的 `TraceId`，在应用日志中检索同一次请求全过程 |
+| 手工改库后页面仍显示旧数据 | 缓存清理 | 清理对应类型的缓存；若仍无变化再继续核查数据库与应用日志 |
 
-这些端点不会替代告警、指标采集或日志平台。它们解决的是管理员已经发现异常后，怎样快速取得第一份诊断证据。
+内置运维端点用于快速获取第一手诊断信息，不替代 Prometheus、Grafana、ELK 等专业监控与日志平台。
 
-## 服务器监控
+## 健康检查探针
 
-`GET /api/v1/sys/monitor/server` 返回一次进程与主机的运行快照：CPU 占用、内存、磁盘、运行时信息。全部读自 BCL（`Process`/`GC`/`DriveInfo`/`RuntimeInformation`），零依赖，也不落库。这是一个**快照**，不是一条时间序列，历史趋势不在内核范围内。
+`MapTenonAdmin()` 会自动映射两个匿名健康检查端点，无需登录令牌，可直接配置给 Kubernetes、Docker Compose 或反向代理使用：
+
+| 端点 | 用途 | 检查项 | 异常状态码 |
+| --- | --- | --- | --- |
+| `GET /health` | 存活探针（Liveness） | 仅确认进程能正常响应 HTTP，不检查外部依赖 | 进程无响应或非 200 |
+| `GET /health/ready` | 就绪探针（Readiness） | 执行带 `ready` 标签的依赖检查，包括 `db` 与 `cache` | 任一依赖失败返回 `503` |
+
+就绪探针包含两项实际依赖检查：
+
+- **`db`（`DatabaseHealthCheck`）**：向主库执行轻量查询 `select 1`，数据库连接异常或超时即返回 `Unhealthy`。
+- **`cache`（`CacheHealthCheck`）**：向当前 `ICacheProvider` 写入并回读探针键 `health:ready:probe`（过期时间 5 秒），验证缓存读写链路畅通；接入 Redis 时可直接检测 Redis 可用性。
+
+快速命令行检查示例：
+
+```bash
+curl -i http://localhost:5100/health
+curl -i http://localhost:5100/health/ready
+```
+
+正常情况下两个端点均返回 `200 OK` 与 `Healthy`。部署环境中的探针配置示例见[容器部署](/zh/guide/deployment/docker)与[传统部署](/zh/guide/deployment/traditional)。
+
+## 服务器运行监控
+
+`GET /api/v1/sys/monitor/server`（控制器 `MonitorController`，模块名 `Monitor`，需要 `[RolePermission]` 授权）返回当前进程与主机的实时运行快照，包含 CPU 使用率、内存占用、磁盘空间与 .NET 运行时信息。所有数据均直接读取系统运行状态，不落库，也不保存历史时间序列。
 
 ```csharp
 public class MonitorService(TimeProvider time, ILogger<MonitorService> logger) : IMonitorService
@@ -23,60 +47,87 @@ public class MonitorService(TimeProvider time, ILogger<MonitorService> logger) :
 
     public virtual async Task<ServerInfoOutput> GetServerInfoAsync(CancellationToken cancellationToken = default)
     {
-        // ...MachineName / OsDescription / ProcessorCount 直接读
-        ProcessCpuPercent = await SampleCpuPercentAsync(proc, cancellationToken),
-        // ...
+        // 读取主机、内存、磁盘信息，并进行一次进程 CPU 采样
+        // ProcessCpuPercent = await SampleCpuPercentAsync(proc, cancellationToken)
     }
 }
 ```
 
-CPU 占用不是系统 API 直接给的数字，是**采样算出来的**。先取一次 `Process.TotalProcessorTime`，等 500 毫秒，再取一次。用两次的差值除以经过的墙钟时间和核数，换算成 0–100 的百分比。那 500 毫秒的窗口就是 `CpuSampleWindow`。窗口越长，数字越平滑，但每次请求也拖得越久。500 毫秒是页面点一下刷新能接受的折中。
+CPU 使用率并非操作系统直接提供的静态值，而是通过采样计算得出：在 `CpuSampleWindow`（默认 500 毫秒）前后各读取一次 `Process.TotalProcessorTime`，用两次的差值除以两次采样间隔时间与 CPU 核心数，换算为 0 到 100 的百分比。
 
-前端页面只有一个手动刷新按钮，**不做轮询**，页面在 `views/system/monitor`。原因就在上面那次采样。轮询等于让后端持续每 500 毫秒抽一次 CPU。用来监控 CPU 占用的手段，自己先占了一份 CPU，得不偿失。真要连续监控，接一套外部可观测栈（Prometheus/Grafana 之类）才是对的工具。这个端点只负责「管理员点一下，看一眼当前状态」。
-
-数字异常时，这个端点不会替你报警，它没有阈值判断。看到 CPU 或内存偏高，下一步是去 `docker compose logs app`（或部署环境对应的日志出口）里找是哪个请求在拖，这个端点只负责给你第一眼判断值不值得往下查。
+因此前端监控页（Vue 与 React 模板均位于 `views/system/monitor`）只提供手动刷新按钮，不开启自动轮询，避免持续采样反而额外消耗 CPU。若发现 CPU 或内存异常偏高，请结合部署环境的应用日志定位具体慢请求或高负载接口；如需连续指标曲线与阈值告警，建议接入外部监控系统。
 
 ## 异常日志
 
-`sys_exception_log` 是第三种日志表，和操作日志、登录日志共用同一个控制器 `SysLogController`（`GET /exception/page` + `DELETE /exception`）。但它的写入方式不一样。前两种由业务代码主动记，这一种由全局异常过滤器 `ExceptionLogFilter` 自动接住**未捕获异常**再写。
+异常日志存储在 `sys_exception_log` 表中，与操作日志、登录日志共用控制器 `SysLogController`（模块名 `Log`），提供两个端点：
+
+- `GET /api/v1/sys/log/exception/page`：按时间倒序分页查询异常日志。
+- `DELETE /api/v1/sys/log/exception`：清空异常日志（物理删除且不可恢复，清空动作本身会记入操作日志）。
+
+与业务代码主动记录的操作日志不同，异常日志由全局过滤器 `ExceptionLogFilter` 自动捕获未处理异常并写入：
 
 ```csharp
 internal sealed class ExceptionLogFilter(ILogService logService) : IAsyncExceptionFilter
 {
     public async Task OnExceptionAsync(ExceptionContext context)
     {
-        if (context.Exception is AdminException) return;   // 业务异常不进异常表
+        if (context.Exception is AdminException) return; // 业务异常不写入异常日志表
 
-        await logService.RecordExceptionAsync(new ExceptionLogEntry { /* 方法/路径/追踪号/类型/消息/堆栈 */ });
-        // 刻意不设 ExceptionHandled —— 异常继续冒泡走框架 500,响应与堆栈行为不变
+        await logService.RecordExceptionAsync(new ExceptionLogEntry { /* 方法、路径、TraceId、异常类型、消息与堆栈 */ });
+        // 不设置 ExceptionHandled，异常继续沿框架标准流程返回 500
     }
 }
 ```
 
-两个刻意的边界，读代码时容易忽略：
+使用异常日志时需注意以下约定：
 
-- **`AdminException` 被显式跳过**。业务异常是可预期的分支，信封里已经带了 `ErrorCode`，不是程序缺陷。让它混进异常表，只会把真正的崩溃淹没在噪音里。
-- **过滤器不吞异常**。它不设置 `ExceptionHandled`，请求该 500 还是 500，堆栈该往上抛还是往上抛。这一层只是「旁路留一条痕迹」，不改变原有的异常处理流程。写日志本身也是尽力而为。`RecordExceptionAsync` 会把自己内部的异常吞掉。处理一次崩溃的路上，落日志再失败，也不能反过来把原始异常盖掉。
+- **跳过可预期的业务异常**：主动抛出的 `AdminException` 属于正常业务分支（响应中已有明确 `ErrorCode`），不会写入异常日志表，避免冲淡真正的程序崩溃记录。
+- **不改变原始异常处理流程**：过滤器不设置 `ExceptionHandled`，请求仍按标准行为返回 500。落库过程本身采用容错处理，即便写库失败也不会覆盖原始异常。
+- **长度截断与敏感信息保护**：异常消息最多保存 2000 字符，堆栈最多保存 8000 字符，且**绝不记录请求体与响应体**，避免明文密码、令牌等敏感信息落库。
+- **关联应用日志排查**：每条异常记录都带有 `TraceId`（对应 `HttpContext.TraceIdentifier`），用该编号在应用日志中检索，即可串联出异常发生前后的完整请求上下文。
 
-落库的字段做了长度截断，消息 2000 字符，堆栈 8000 字符。而且**只记异常本身，绝不记请求/响应体**。响应体里可能有明文口令或令牌，这条线内核在别处也反复守，登录日志同理。清空操作是硬删，不可恢复。动作本身还会被记进操作日志。谁在什么时候清了异常表，这件事也留痕。
+## 缓存清理
 
-排查一条异常记录时，先看它的追踪号（`TraceId`，即 `HttpContext.TraceIdentifier`）。这个号和同一请求的应用日志共用一份，拿它去日志里搜，能把「这次崩溃发生前后端到底做了什么」串成一条完整链路，而不是只盯着这一条记录里的堆栈猜。
+`CacheController`（路由前缀 `/api/v1/sys/cache`，模块名 `Cache`）提供四个定向清理端点，全部需要 `[RolePermission]` 授权并自动记录 `[OperationLog]`：
 
-## 缓存管理
+| 端点 | 作用 | 返回值 |
+| --- | --- | --- |
+| `POST /api/v1/sys/cache/flush-auth` | 清理全部用户的权限与数据范围缓存 | 清理的用户数 |
+| `POST /api/v1/sys/cache/flush-dict` | 清理全部字典项缓存 | 清理的字典类型数 |
+| `POST /api/v1/sys/cache/flush-config` | 清理全部系统配置缓存 | 清理的配置项数 |
+| `POST /api/v1/sys/cache/rebuild-portal` | 刷新菜单缓存版本号，令所有用户的门户菜单与模块缓存立即失效 | 递增后的最新版本号 |
 
-`CacheController` 的四个端点都是「清」，不是「看」：清全部用户的权限/数据范围缓存、清字典缓存、清配置缓存、把门户菜单代际加一（旧缓存不再被读到，靠 TTL 自然回收）。没有键浏览端点，也没有取值端点。这是设计上刻意留白，不是漏做：
-
-- 默认的 `MemoryCacheProvider` 包着 `IMemoryCache`，它本来就没有受支持的键枚举方式。所以键浏览在零配置部署上永远是空的。
-- 缓存的键和值都碰不得。键里嵌着手机号、IP 这类 PII，值里可能是明文验证码或一次性令牌。列出键已经算泄露，读值等于给管理员开了一个绕过正常流程看 OTP 的后门。
+刷新菜单缓存版本号的实现方式如下：
 
 ```csharp
 public virtual Task<long> RebuildPortalAsync(CancellationToken cancellationToken = default) =>
-    // 自增代际,旧 portal:* 键不再被读到、由 TTL 回收,和 RbacService 授权变更时的机制一致
+    // 递增菜单缓存版本号，旧版本键不再被读取，等待过期时间自然回收
     cache.IncrementAsync(CacheKeys.PortalGeneration, cancellationToken: cancellationToken);
 ```
 
-正常的授权、字典和配置写操作会自动失效缓存，这四个动作主要处理直接改库等旁路场景。前端按钮要求二次确认，并显示清理条数。清理对应类型后页面仍未更新，问题通常不在缓存，应继续检查数据库和应用日志。
+通过管理界面或内置服务修改授权、字典与配置时，内核会自动失效对应缓存；以上清理端点主要用于手工修改数据库或排障后的强制刷新。如果清理缓存后页面仍显示旧数据，问题通常不在缓存，请回到数据库与应用日志继续排查。
 
-::: tip 内核里没有字段级变更日志（DiffLog）
-内核记录请求级操作日志和行级审计字段，但不保存字段修改前后的完整快照。需要字段级审计的项目可接入 SqlSugar 的 `Aop.OnDiffLogEvent`，并自行确定哪些实体、字段和保留周期应进入日志。
+缓存管理模块只提供清理功能，不提供查看缓存键列表或读取缓存值的接口，主要基于两点原因：
+
+- 默认的内存缓存（`IMemoryCache`）本身不支持安全枚举所有键。
+- 缓存键中可能包含手机号、IP 等敏感信息，缓存值中可能存有明文验证码或一次性令牌，开放查看接口会带来安全风险（详见[安全防护](/zh/backend/security-hardening)）。
+
+## 按需关闭运维模块
+
+服务器监控、缓存清理与日志管理都是独立的业务辅助模块，如果不希望在线上暴露其中某些端点，可以通过 `TenonAdmin:Api:DisabledModules` 整体关闭：
+
+```json
+{
+  "TenonAdmin": {
+    "Api": {
+      "DisabledModules": ["Monitor", "Cache"]
+    }
+  }
+}
+```
+
+健康检查探针 `/health` 与 `/health/ready` 独立映射，不受 `DisabledModules` 影响。
+
+::: tip 内核不内置字段级变更日志（DiffLog）
+内核提供请求级操作日志与行级审计字段，不自动保存每个字段修改前后的完整快照。如需字段级变更审计，可接入 SqlSugar 的 `Aop.OnDiffLogEvent`，并按业务合规要求自行决定审计的实体范围、字段和保留周期。
 :::

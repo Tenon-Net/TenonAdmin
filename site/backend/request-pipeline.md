@@ -1,72 +1,76 @@
 # Request Pipeline
 
-An admin kicks someone out of the Online Users list. That user's JWT hasn't expired, and their very next request comes back 401 anyway. The token has no idea it was revoked — the authorization gate re-checks the session on every request. The whole pipeline divides its labor this way: business code stays unaware, and the behavior is settled once by the kernel, at a fixed spot.
+Add the parameterless `[RolePermission]` attribute to a business controller action, and TenonAdmin derives its permission code automatically from the route template (for example, `GET:/api/v1/ping`). You never hardcode permission strings—checking the route in the role menu UI is enough to grant access. Every HTTP request travels through authentication, session validation, role authorization, data-scope context resolution, controller execution, and unified response wrapping before JSON is returned.
 
-## Overview
+## Request Pipeline Overview
 
 ```text
-HTTP request
+HTTP Request
   │
-  ├─①  Authentication   Microsoft JWT Bearer
-  │          Claims are not remapped (sub / sid / sadm / unique_name)
-  │          Framework 401 challenge → unified envelope (40006)
+  ├─ ① JWT Authentication  Validates token signature & expiry; preserves raw claims (sub / sid / sadm / org / unique_name)
+  │                        Returns HTTP 401 with unified error envelope (40006) if unauthenticated or expired
   │
-  ├─②  [RolePermission]   Authorization filter
-  │          Unauthenticated → 401; super admin sadm → pass through
-  │          Validates session sid is still active (force-logout takes effect immediately)
-  │          Permission code = {METHOD}:/{route template}, matched against the user's permission code set
+  ├─ ② Session & RBAC      [RolePermission] / [ActiveSession] authorization filter
+  │                        Verifies server-side session sid is active (forced sign-out takes effect immediately)
+  │                        Super-admin (sadm = true) bypasses permission checks
+  │                        Regular users are matched against role permission codes ("VERB:/route-template")
   │
-  ├─③  Data scope   Resolves the effective org set, writes it into IDataScopeContext
+  ├─ ③ Data Scope Context  Resolves the user's effective organization scope during authorization into IDataScopeContext
+  │                        Subsequent DB reads and writes filter automatically by organization scope
   │
-  └─④  Result envelope   Bare return dto → Result<T>
-             AdminException / ErrorCode → envelope (numeric code, never localized text)
+  ├─ ④ Controller & Logic  Runs controller action and domain services, querying DB or throwing business exceptions
+  │
+  └─ ⑤ Response & Errors   ResultEnvelopeFilter wraps 2xx business objects into Result<T>
+                           AdminExceptionFilter turns expected business exceptions into numeric error-code responses
 ```
 
-## Diagnose by response symptom
+## Quick Troubleshooting by Symptom
 
-| Symptom | Gate to inspect first |
+When debugging an endpoint issue, follow the pipeline stages in order:
+
+| Symptom | Check First |
 | --- | --- |
-| Anonymous or expired request returns 401 | ① JWT signature, lifetime, and claims |
-| Login works but the endpoint reports no permission | ② Permission code derived from the route template, role cache, and session state |
-| The endpoint runs but organization-specific rows are wrong | ③ The entity's `IOrgScoped` marker, `CreateOrgId`, and data-scope context |
-| Runtime JSON contains `data`, but generated types do not | ④ Whether the controller explicitly declares `Result<T>` |
+| Unauthenticated or expired token returns HTTP 401 | ① JWT signing key, token lifetime, and claims |
+| Signed in normally, but endpoint returns HTTP 403 Forbidden | ② Permission code derived from the route template, role menu assignments, and permission cache |
+| Controller runs, but returned records have the wrong scope | ③ Whether the entity implements `IOrgScoped`, its `CreateOrgId` value, and data-scope configuration |
+| Runtime JSON has an outer `data` wrapper, but generated frontend types do not | ⑤ Whether the controller action explicitly declares `Result<T>` as its return type |
 
-Following the gates in order keeps an authorization failure from being mistaken for a data problem. The first three gates run before the controller action; if the business method never executes, do not start with SQL or the response DTO.
+The first three stages run before your controller action executes. If a breakpoint inside your controller is never hit, check the token, session, and permission configuration before looking at SQL or DTOs.
 
-## ① Authentication: Microsoft JWT Bearer
+## ① Authentication: JWT Bearer
 
-The kernel uses `Microsoft.AspNetCore.Authentication.JwtBearer` directly, without building its own auth stack. Wired up in `TenonAdminSetup.cs`:
+The backend uses ASP.NET Core's built-in `Microsoft.AspNetCore.Authentication.JwtBearer` middleware, configured in `TenonAdminSetup.cs`:
 
 ```csharp
 services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<SymmetricSecurityKey>((o, signingKey) =>
     {
-        o.MapInboundClaims = false;   // keep original claim names, no legacy remapping
+        o.MapInboundClaims = false; // Keep raw claim names without legacy XML namespace mapping
         o.TokenValidationParameters = new TokenValidationParameters
         {
             ValidIssuer = options.Jwt.Issuer,
             IssuerSigningKey = signingKey,
-            ValidateAudience = false,          // single monolithic backend, audience not used
-            ValidateLifetime = true,           // validate exp / nbf
+            ValidateAudience = false,
+            ValidateLifetime = true,
             ClockSkew = TimeSpan.FromSeconds(30),
             NameClaimType = JwtRegisteredClaimNames.UniqueName,
         };
-        o.Events = new JwtBearerEvents { OnChallenge = /* see below */ };
+        o.Events = new JwtBearerEvents { OnChallenge = /* return unified Result<T> envelope */ };
     });
 ```
 
-**Claims are not remapped.** `MapInboundClaims = false` turns off .NET's default legacy behavior of rewriting `sub` into a long XML-namespace URI, so claim names in the token are preserved as-is. The kernel's custom claim names are centralized in `TokenClaimNames` (`Core/Security/ITokenProvider.cs`):
+**Preserving raw claim names**: By default, .NET remaps standard JWT claims such as `sub` to long XML namespace URIs. Setting `MapInboundClaims = false` preserves the original claim names, defined centrally in `TokenClaimNames` (`Core/Security/ITokenProvider.cs`):
 
 | Claim | Constant | Meaning |
 | --- | --- | --- |
-| `sub` | `JwtRegisteredClaimNames.Sub` | User primary key |
-| `sid` | `TokenClaimNames.SESSION_ID` | Session identifier (force-logout anchor) |
-| `sadm` | `TokenClaimNames.SUPER_ADMIN` | Super-admin flag (value `"true"` bypasses authorization directly) |
-| `org` | `TokenClaimNames.ORG_ID` | Owning org Id (data-scope anchor) |
-| `unique_name` | `JwtRegisteredClaimNames.UniqueName` | Login account, mapped to `User.Identity.Name` |
+| `sub` | `JwtRegisteredClaimNames.Sub` | User primary key ID |
+| `sid` | `TokenClaimNames.SESSION_ID` | Session ID used for online session tracking and forced sign-out |
+| `sadm` | `TokenClaimNames.SUPER_ADMIN` | Super-admin flag; `"true"` skips permission-code matching |
+| `org` | `TokenClaimNames.ORG_ID` | User's home organization ID |
+| `unique_name` | `JwtRegisteredClaimNames.UniqueName` | Login account name, mapped to `User.Identity.Name` |
 
-**Framework 401s are reshaped into the unified envelope.** By default, when a token is missing or expired, JwtBearer returns an empty 401 whose body isn't in the kernel's envelope format. `OnChallenge` intercepts it and rewrites it into the same `Result<T>` shape used by business responses:
+**Unified 401 response envelope**: When a token is missing or expired, `JwtBearer` normally sends an empty HTTP 401 body. TenonAdmin overrides `OnChallenge` to return the same `Result<T>` structure used by business endpoints (with `ErrorCode.TokenInvalid`, numeric code `40006`):
 
 ```csharp
 OnChallenge = async ctx =>
@@ -78,97 +82,98 @@ OnChallenge = async ctx =>
 };
 ```
 
-`ErrorCode.TokenInvalid` corresponds to numeric code **40006**. This way, whether the frontend hits "token expired" or "no permission," it receives an isomorphic envelope it can handle uniformly by code.
+As a result, the frontend receives the exact same JSON shape for unauthenticated, expired, and forbidden responses, so a single interceptor can handle all errors by numeric code.
 
-::: tip Deny by default
-Controller endpoints require authentication by default via `MapControllers().RequireAuthorization()`, respecting `[AllowAnonymous]`. Anonymous endpoints like login and captcha are explicitly opened up; everything else passes through authentication first.
+::: tip Authentication is required by default
+`MapTenonAdmin()` calls `MapControllers().RequireAuthorization()`, so every controller endpoint requires authentication unless explicitly marked with `[AllowAnonymous]` (such as login, CAPTCHA, and health checks).
 :::
 
-## ② `[RolePermission]`: the permission code IS the route
+## ② Session Validation & `[RolePermission]` Authorization
 
-Authorization is handled by `RolePermissionAttribute` (implementing `IAsyncAuthorizationFilter`). It **takes no parameters and no permission strings**. Magic strings like `"sys:user:add"` never appear in code. Authorization is granted by checking routes in the role-menu UI.
-
-The filter runs in a fixed order internally:
+Endpoint-level authorization is enforced by `RolePermissionAttribute`, which implements `IAsyncAuthorizationFilter`. It takes no string arguments and executes in the following order:
 
 ```csharp
-// 1. Must have passed JWT authentication
+// 1. Must already be authenticated via JWT
 if (user.Identity?.IsAuthenticated != true)
-    → 401 + 40006
+    // Return 401 with ErrorCode 40006
 
-// 2. Session-activity check: the session behind sid was revoked/expired → 401 (applies to super admins too)
+// 2. Verify the server-side session is still active (applies to super-admins too)
 var sessionId = user.FindFirstValue(TokenClaimNames.SESSION_ID);
 if (!await sessions.IsActiveAsync(sessionId))
-    → 401 + 40006
+    // Return 401 with ErrorCode 40006
 
-// 3. Super admin passes through directly + unrestricted data scope
+// 3. Super-admins bypass permission matching and receive unrestricted data scope
 if (user.HasClaim(TokenClaimNames.SUPER_ADMIN, "true"))
 {
     scopeContext.Current = DataScopeResult.Unrestricted;
     return;
 }
 
-// 4. Regular user: resolve data scope and write it into the context (see ③)
-// 5. Permission code match
+// 4. Regular users: resolve data scope into IDataScopeContext
+// 5. Match the permission code derived from the current route
 var code = PermissionCode.Build(method, routeTemplate);
-if (!codes.Contains(code)) → 403 + 41001
+if (!codes.Contains(code))
+    // Return 403 with ErrorCode 41001
 ```
 
-**Permission code = normalized route.** `PermissionCode.Build` is the single source of truth:
+**Permission codes come straight from normalized routes**: `PermissionCode.Build` is the single source of truth across the entire backend:
 
 ```csharp
 public static string Build(string httpMethod, string? routeTemplate) =>
     $"{httpMethod.ToUpperInvariant()}:/{(routeTemplate ?? "").TrimStart('/').ToLowerInvariant()}";
-// e.g.: GET:/api/v1/ping
+// Example: GET:/api/v1/ping or DELETE:/api/v1/sys/role/{id}
 ```
 
-Using the **route template** rather than the actual path means parameterized routes (`user/{id}`) get a stable permission code that doesn't vary with the parameter value. The same `Build` function is shared across three call sites — authorization matching, `MenuController.Routes`' route listing (which feeds the permission-code dropdown on the menu form), and the default operation name for operation logging — preventing "the code computed at authorization time" from silently drifting one character out of sync with "the code stored on the menu" due to case or slash differences.
+Because the code is built from the route template rather than the runtime URL, parameterized routes such as `role/{id}` always produce a stable code. The authorization filter, the route list in menu management (`MenuController.Routes`), and default operation log names all call the same helper so configuration and enforcement never drift.
 
-**Session-activity checks make force-logout take effect immediately.** Step 2 calls `ISessionService.IsActiveAsync(sid)` on every request. When an admin kicks a user from "Online Users," that session's cache entry is removed and the DB row is marked revoked — the kicked user's access token, even if not yet expired, gets a 401 on the very next request. Super admins aren't exempt either.
+**Immediate forced sign-out**: Every request checks `ISessionService.IsActiveAsync(sid)`. When an administrator kicks a user from Online Users, the session is marked revoked in the database and evicted from cache immediately—even if the user's access token has not expired yet, their very next request returns `401`.
 
-::: tip `[ActiveSession]`: endpoints for any logged-in user
-Endpoints like personal center or logout — usable by any logged-in user without a specific permission code — carry `ActiveSessionAttribute` instead. It performs only steps 1 and 2 above (authentication + session-activity check), skipping the permission-code match. Using `[Authorize]` alone without it means an unexpired token still works even after the session was force-revoked — so any endpoint that needs force-logout to take effect immediately must carry `[ActiveSession]`.
+::: tip Use `[ActiveSession]` for endpoints open to any signed-in user
+Profile, change-password, and logout endpoints do not belong in role menus, yet they must still honor forced sign-out. Decorate them with `[ActiveSession]` instead of `[RolePermission]`: it verifies authentication and session liveness while skipping permission-code matching. Using ASP.NET Core's plain `[Authorize]` would let a revoked access token keep hitting the endpoint until the JWT expires.
 :::
 
-## ③ Data scope: resolved and injected into `IDataScopeContext`
+## ③ Data Scope Context: `IDataScopeContext`
 
-During authorization (steps 3 and 4), the current user's **effective data scope** is resolved as a side effect and written into `IDataScopeContext`:
+Once authorization passes, the filter resolves the user's effective organization scope and writes it into the request-scoped `IDataScopeContext`:
 
 ```csharp
-// Super admin
+// Super-admin
 scopeContext.Current = DataScopeResult.Unrestricted;
 
-// Regular user (cache-backed)
+// Regular user (reads from cache first)
 var userId = long.Parse(user.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
 scopeContext.Current = await dataScopeProvider.ResolveAsync(userId, abort);
 ```
 
-This is written during authorization (before the action runs) because DB queries inside the action need it. Once written, subsequent queries against `DataEntity` within the same request are automatically filtered by org set through SqlSugar's global query filter — business code never writes a single filter condition. See [Multi-Org Data Scope](./data-scope.md) for the full mechanism.
+Resolving this before the controller runs ensures every subsequent database query applies the filter automatically. For any entity inheriting from `DataEntity` (or implementing `IOrgScoped`), SqlSugar's global query filter appends the organization predicate automatically—no manual filtering in business services. Update and delete operations also check the target record against the current scope before writing, preventing cross-organization tampering. See [Multi-Org Data Permissions](./data-scope.md) for the full design.
 
-## ④ Result envelope: even bare returns get wrapped
+## ④ Controller Execution & Unified Response Wrapping
 
-At the response stage, the kernel uniformly wraps output into the `Result<T>` envelope and converts business errors into it too.
+After the controller runs, global filters normalize both normal return values and business exceptions so the frontend always receives a consistent JSON envelope.
 
-**Success: bare `return dto` gets auto-wrapped.** `ResultEnvelopeFilter` (an `IAsyncResultFilter`) lets business controllers `return dto;` directly and still get a unified envelope, without hand-writing `Result.Ok(...)` everywhere:
+### Automatic Wrapping for Success Responses
+
+`ResultEnvelopeFilter` (implementing `IAsyncResultFilter`) acts as a safety net for controller results. If an action returns `return dto;` directly, the filter wraps it in `Result<T>`:
 
 ```csharp
 public static bool TryWrap(IActionResult result, out ObjectResult wrapped)
 {
     wrapped = null!;
-    if (result is not ObjectResult obj) return false;        // File/StatusCode etc. left untouched
-    if (obj.Value is IResultEnvelope) return false;          // already an envelope, pass through
-    if (obj.StatusCode is int sc && (sc < 200 || sc >= 300)) return false; // non-2xx not wrapped
+    if (result is not ObjectResult obj) return false;                     // Keep file downloads and status-only results as-is
+    if (obj.Value is IResultEnvelope) return false;                       // Already Result<T> — pass through
+    if (obj.StatusCode is int sc && (sc < 200 || sc >= 300)) return false; // Do not wrap non-2xx responses
     wrapped = new ObjectResult(Result<object?>.Ok(obj.Value)) { StatusCode = obj.StatusCode };
     return true;
 }
 ```
 
-Only **successful (2xx) bare `ObjectResult`s** get wrapped; File, StatusCode, and error results are left untouched. Built-in controllers still explicitly return `Result<T>` (to keep the OpenAPI contract accurate) — this filter is a no-op for them.
-
-::: warning Contract caveat
-The filter wraps the envelope at result-execution time, which is invisible to ApiExplorer. For an endpoint that bare-returns `dto`, its OpenAPI 200 schema documents `dto` (no envelope shell), while at runtime it's actually `Result<dto>`. If such an endpoint's frontend types are generated via `npm run gen:api`, **explicitly declare the return type as `Result<T>`** (matching the built-in controllers), or the frontend will mistake `data` for the top-level dto.
+::: warning Explicitly declare `Result<T>` when generating frontend TypeScript types
+`ResultEnvelopeFilter` runs during result execution, which ASP.NET Core's OpenAPI analyzer cannot see. If a controller action returns `Dto` instead of `Result<Dto>`, the generated OpenAPI schema omits the outer envelope and `npm run gen:api` produces types that do not match the runtime JSON. Declare `Result<T>` explicitly on public actions just like the built-in controllers do.
 :::
 
-**Failure: `AdminException` → envelope.** Expected business failures (wrong credentials, wrong captcha, no permission…) throw `AdminException`, converted by `AdminExceptionFilter` into an HTTP 200 with a business-code envelope:
+### Business Exceptions vs. Unhandled System Exceptions
+
+Expected business failures—wrong password, expired CAPTCHA, missing permissions—throw `AdminException`. `AdminExceptionFilter` catches it and returns a JSON response containing the numeric error code:
 
 ```csharp
 public void OnException(ExceptionContext context)
@@ -180,15 +185,18 @@ public void OnException(ExceptionContext context)
 }
 ```
 
-Business failures are logged at **Information** level (not an error, doesn't trigger alerting). Other exceptions are not intercepted here — they fall through to the framework's default 500 handling, preserving the full stack trace, because a genuine program defect should fail loudly.
+Two conventions apply to exception handling:
 
-**Errors are numeric codes, never localized text.** The envelope carries `{ code, msgKey, args, message }`, where `code` is the numeric value of the `ErrorCode` enum. i18n happens on the frontend, keyed by code — the backend never returns Chinese/English error copy.
+- **Business errors and bugs are handled separately**: Expected business failures are logged at `Information` level so they do not trigger false alerts. Unhandled system exceptions are not swallowed here; `ExceptionLogFilter` records the exception details out-of-band and lets ASP.NET Core return HTTP 500 with the full stack trace intact.
+- **Errors carry numeric codes and arguments only**: The unified envelope contains `{ code, msgKey, args, message }`, where `code` is the numeric `ErrorCode` value. The backend does not translate error messages—the frontend localizes them using `code` or `msgKey`.
 
-## Walking through one call
+## End-to-End Request Walkthrough
 
-Take "delete a role" as an example:
+Consider a regular user calling the "Delete Role" endpoint (`DELETE /api/v1/sys/role/{id}`):
 
-1. **Authentication** — validates the JWT signature and expiry, reads out `sub` / `sid` / `sadm`.
-2. **`[RolePermission]`** — session `sid` is still active; not a super admin; permission code `DELETE:/api/v1/sys/role/{id}` is present in the user's permission code set → pass through. The user's data scope is also written into `IDataScopeContext` at this point.
-3. **Data scope** — the repository's write-path guard first queries through the scope-filtered path to confirm the target row is within scope; attempting to modify/delete a row from another org returns 0 rows and is rejected.
-4. **Result envelope** — the controller's `return` result is wrapped into `Result<T>`; if an `AdminException` was thrown along the way, it's converted into a business-code envelope instead.
+1. **JWT authentication**: Validates the Bearer token signature and lifetime, extracting `sub`, `sid`, `sadm`, and `org` claims.
+2. **Session check**: Verifies whether the session for `sid` is still active; if the user was kicked offline, returns `401` (`40006`) immediately.
+3. **Role permission check**: Since the user is not a super-admin, computes `DELETE:/api/v1/sys/role/{id}` and checks the user's permission set; returns `403` (`41001`) on a miss.
+4. **Data scope injection**: Resolves the user's effective organization IDs into `IDataScopeContext`.
+5. **Controller & data access**: Runs role deletion; before deleting, the repository verifies that the target role falls within the user's data scope.
+6. **Response output**: Returns the unified `Result<T>` envelope on success, or converts an `AdminException` (for example, when deleting a protected role) into a unified error response with the corresponding numeric code.

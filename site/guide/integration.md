@@ -1,39 +1,38 @@
-# System Integration: From Credentials to Reliable Delivery
+# System Integration: Quick Start
 
-When an ERP, warehouse system, or partner platform needs to call your business API, you must answer four questions: who is calling, which endpoints it may call, which data it may access, and how failures can be traced. `TenonAdmin.Integration` brings these controls into one module and adds outbound call records and reliable delivery for calls in the other direction.
+When connecting your application to external ERPs, warehouse systems, or partner services, `TenonAdmin.Integration` provides two independent capability paths:
 
-This guide follows one complete path: create a partner application, issue a credential, grant only the required endpoints and data scopes, test with the separate OpenAPI document, and observe one delivery task through completion.
+- **Scenario 1 (External systems call you)**: Expose protected open APIs with centralized partner application identity, API key credentials, endpoint authorization, data-scope isolation, rate limiting, and call logs.
+- **Scenario 2 (You call external systems)**: Issue safe outbound HTTP calls from business code, or enqueue deliveries inside the same database transaction for reliable background dispatch (with automatic retries, status queries, and manual reconciliation).
 
-When you are implementing open endpoints, custom data scopes, outbound clients, or delivery adapters, use the [System Integration Technical Reference](./integration-reference.md) alongside this tutorial.
+Both paths are **completely independent—use only what you need** without configuring the other. Before getting started, distinguish four commonly confused concepts:
 
-## Choose the right capability first
+| Capability | Represents | Typical Use |
+|---|---|---|
+| Integration application | A machine identity for an external system (ERP, warehouse, partner service) | Calling open APIs with endpoint and business data-scope grants |
+| Portal application | A business entry inside the admin UI | Organizing frontend menus and navigation; does not issue API credentials |
+| External login (SSO) | A human user signing in to the admin UI | Unified employee authentication |
+| Approval workflow | An internal business approval document | Orchestrating approval nodes, assignees, and conditional branches |
 
-The following four concepts solve different problems. Separating them prevents machine credentials from being confused with user roles or admin navigation.
+Integration applications do not inherit admin user roles, and configuring a menu in a portal does not grant API permissions to an integration application.
 
-| Capability | Represents | Used for |
-| --- | --- | --- |
-| Integration application | A machine identity such as an ERP, warehouse, or partner service | Calling open APIs with endpoint and data-scope grants |
-| Portal application | A business entry in the admin UI | Organizing navigation, menus, and pages; it does not issue machine credentials |
-| SSO | A person signing in to the admin UI | Unifying user identity and the sign-in flow |
-| Workflow | A business approval | Orchestrating approval nodes, assignees, and routing conditions |
+When implementing open API controllers, custom data-scope policies, outbound clients, or reliable delivery adapters, see [System Integration: Developer Reference](./integration-reference.md).
 
-This guide uses an integration application. It does not inherit admin user roles, and seeing a menu in a portal does not grant the matching API.
-
-::: info Version availability
-Use a matching TenonAdmin release that contains the system integration module, and keep `TenonAdmin.Integration` on the same version as `TenonAdmin`. The meta-package does not pull in or enable this module automatically.
+::: info Package version
+`TenonAdmin.Integration` is an optional package and is not pulled in automatically by the `TenonAdmin` meta-package. Keep its version aligned with `TenonAdmin`.
 :::
 
-## Step 1: Install and enable the module
+## Installing and Enabling the Module
 
-For a new project, install the matching template release with `dotnet new install TenonAdmin.Templates`, then run `dotnet new tenon-app --integration -n PartnerAdmin`. The template references `TenonAdmin.Integration`, completes the two wiring steps below, and generates an `Integrations/` directory with open API, plain outbound call, and reliable delivery examples.
+For a new project, install the templates with `dotnet new install TenonAdmin.Templates`, then run `dotnet new tenon-app --integration -n PartnerAdmin` to generate a project with complete open API, plain outbound call, and reliable delivery examples (under `Integrations/`).
 
-Install the optional package in the consumer project:
+For an existing project, complete these two steps:
 
 ```bash
 dotnet add package TenonAdmin.Integration
 ```
 
-Then register its services and assembly:
+Register the services and enable the module in `Program.cs`:
 
 ```csharp
 using TenonAdmin.AspNetCore;
@@ -41,9 +40,13 @@ using TenonAdmin.Integration;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// 1. Register option validation, the open API auth scheme, and built-in services
 builder.Services.AddTenonAdminIntegration(builder.Configuration);
+
+// 2. Call UseIntegration() inside AddTenonAdmin options to enable table creation and route discovery
 builder.Services.AddTenonAdmin(builder.Configuration, options =>
 {
+    options.ApplicationAssemblies.Add(typeof(Program).Assembly);
     options.UseIntegration();
 });
 
@@ -52,92 +55,94 @@ app.MapTenonAdmin();
 app.Run();
 ```
 
-`AddTenonAdminIntegration()` registers options, the authentication scheme, and replaceable services. `UseIntegration()` belongs in the `AddTenonAdmin` options callback. It includes the module entities in table creation and mounts the admin and open controllers. If the second step is missing, the host refuses to start so jobs cannot run without their required tables and endpoints.
+If you call `AddTenonAdminIntegration()` without `options.UseIntegration()`, the application refuses to start so background delivery jobs never run against missing tables. To replace any built-in service in the module, register your implementation before `AddTenonAdminIntegration()`.
 
-To replace a built-in module service, register your implementation before `AddTenonAdminIntegration()`. The module follows TenonAdmin's `TryAdd*` convention, so a consumer registration made first wins.
-
-Installing the module provides integration infrastructure; it does not invent business open APIs or delivery tasks. The grant catalog is empty until the application defines business controllers as open endpoints. The delivery list remains empty until business code enqueues work through `IDeliveryOutbox`.
-
-To follow the remaining steps end to end, use [`IntegrationSample`](https://github.com/Tenon-Net/TenonAdmin/tree/main/backend/samples/IntegrationSample). It contains ticket open APIs, a custom data scope, an outbound client, and two delivery adapters, together with the locally controlled [`IntegrationMockPartner`](https://github.com/Tenon-Net/TenonAdmin/tree/main/backend/samples/IntegrationMockPartner). From the root of a matching source distribution that includes both samples, open three terminals:
+Installing the module provides the integration infrastructure only—it does not generate business open APIs or delivery tasks on its own. To walk through the full API testing and delivery flow locally, run the source samples [`IntegrationSample`](https://github.com/Tenon-Net/TenonAdmin/tree/main/backend/samples/IntegrationSample) and [`IntegrationMockPartner`](https://github.com/Tenon-Net/TenonAdmin/tree/main/backend/samples/IntegrationMockPartner) from the repository root in three terminals:
 
 ```bash
-# Terminal 1: local partner, fixed at http://127.0.0.1:5300
+# Terminal 1: Start the local mock partner (http://127.0.0.1:5300)
 dotnet run --no-launch-profile --project backend/samples/IntegrationMockPartner
 
-# Terminal 2: sample host, fixed at http://localhost:5100
+# Terminal 2: Start the sample backend (http://localhost:5100)
 ASPNETCORE_URLS=http://localhost:5100 \
 TenonAdmin__Integration__Outbound__Targets__partner__Secret=partner-secret \
   dotnet run --no-launch-profile --project backend/samples/IntegrationSample
 
-# Terminal 3: Vue admin UI at http://localhost:5175
+# Terminal 3: Start the Vue admin UI (http://localhost:5175)
 npm --prefix web install
 npm --prefix web run dev
 ```
 
-`partner-secret` is the fixed value used only by the local mock. After the sample host starts for the first time, sign in with the super-admin password printed to its console. The sample adds open endpoints to the grant catalog. A delivery task appears only after you create a ticket through the admin endpoint `POST /api/v1/sample/partner-ticket`. If your project already implements business endpoints and delivery enqueueing, skip the sample and continue below.
+`partner-secret` above is a fixed secret used only by the local demo. On first startup, sign in with the super-admin password printed to the console. Calling the sample endpoint `POST /api/v1/sample/partner-ticket` creates a test ticket and produces a delivery task in the admin UI. If you already have your own business endpoints, skip the local sample and jump straight to the scenario you need below.
 
-## Step 2: Create an integration application
+## Scenario 1: External Systems Calling Your Open API
 
-Sign in to the admin UI, open **第三方接入 → 接入应用**, and select “新增”. The screenshots use the Chinese UI. Create one application for one real caller instead of sharing an identity across several partners.
+Once your backend has open API controllers (see [System Integration: Developer Reference](./integration-reference.md)), complete these four steps in the admin UI to onboard a partner and verify access.
+
+### 1. Create an Integration Application
+
+Sign in to the admin UI, go to **Third-party Integration → Integration Apps**, and click **Add**. Create one application per independent partner rather than sharing credentials across multiple systems.
 
 Focus on four fields:
 
-1. **Application code:** choose a stable code that identifies the caller, such as `partner-warehouse`. Do not later reuse the same code for a different system.
-2. **Application name:** use a name operations staff will recognize, such as “East China Warehouse API”.
-3. **Owning organization:** select one when organization isolation applies. It anchors organization fields written by this application; it is separate from an admin user's data permissions.
-4. **Rate limit:** set a per-minute limit that matches the partner's expected capacity. `0` means unlimited and should be an explicit decision.
+1. **Application code**: A stable, recognizable identifier such as `partner-warehouse`; do not reuse it for another system after launch.
+2. **Application name**: A human-readable name for operations and business staff, such as "East China Warehouse API".
+3. **Owning organization**: Select when organization isolation applies; used as the default owning organization for rows written by this application.
+4. **Rate limit**: Maximum requests per minute allowed for this application; `0` means unlimited and should be set deliberately.
 
-[![Chinese integration application list showing application code, rate limit, active credentials, status, and the credential and more-action entries](/screenshots/integration-apps.png)](/screenshots/integration-apps.png)
+[![Integration application list showing application code, rate limit, active credentials, status, and actions](/screenshots/integration-apps.png)](/screenshots/integration-apps.png)
 
-In the screenshot, “凭据” manages API keys, while “更多” opens endpoint and data-scope actions. The “下载接口文档（JSON）” button above the table is used during API testing.
+In the table, click **Credentials** to manage API keys, click **More** to configure endpoint and data permissions, and click **Download OpenAPI Document (JSON)** above the table to export the integration spec.
 
-## Step 3: Issue and store a credential
+### 2. Issue and Safeguard Credentials
 
-Select “凭据” on the target application and issue a credential. A complete credential looks like `tna_<key-id>.<secret>` and is shown only in the successful issue or rotation response. The database and later lists retain or display only the identifiable part, so the plaintext cannot be recovered later.
+On the target application row, click **Credentials → Issue Credential**. The complete credential looks like `tna_<key-id>.<secret>` and is **displayed only once** on issue or rotation. The database and admin list retain only the identifiable `<key-id>`, so the plaintext cannot be retrieved later.
 
-Complete these actions before closing the dialog:
+Take three actions as soon as you receive the plaintext:
 
-1. Store the credential in the caller's secret manager or a protected environment variable.
-2. Record the owner, purpose, and expiry so the credential does not become an unowned long-lived secret.
-3. Confirm that the caller received it securely. Never put the real value in screenshots, tickets, chat, or source control.
+1. Store it in the caller's secret manager or protected environment variable—never in source control, chat logs, or ticket screenshots.
+2. Record the integration owner, purpose, and expiration date so long-lived keys do not go unowned.
+3. Use **Rotate** for periodic key rollover: the system issues a new credential while keeping the old one active during an overlap window so the caller can switch smoothly before you revoke the old key. If compromise is suspected, revoke immediately.
 
-Use rotation when changing keys. The system issues a new credential and can keep the old one valid for an overlap window. Revoke the old credential after the caller switches. If compromise is suspected, revoke it immediately instead of waiting for expiry.
+::: info Permission restrictions
+Issuing, rotating, or extending credentials widens or prolongs application access and is **restricted to super admins** (regular administrators receive `41003` even if they hold the button permission). Revoking a credential is a stop-loss action and can be delegated to regular administrators via button permissions.
+:::
 
-Issuing, rotating, or extending a credential widens or preserves application access, so only a super admin may perform these actions. A regular administrator receives `41003` even with the matching button permission. Revocation is a stop-loss action and can be delegated through button permissions.
+### 3. Grant Endpoints and Data Scopes
 
-## Step 4: Grant endpoints and data scopes
+A newly created application has no endpoint permissions. Open its **API & Data Permissions** and apply least privilege across two layers:
 
-A credential proves which application is calling; it does not grant business access by itself. Open the application's endpoint and data permissions and apply least privilege at two levels:
+1. **Endpoint grants**: Check only the open endpoints the caller actually needs. Permission codes use normalized routes such as `GET:/api/open/v1/orders`.
+2. **Data scopes**: Bind allowed values for every data scope declared by those endpoints. If an endpoint declares a scope that the application has not bound, requests are rejected rather than falling back to all data.
 
-1. **Endpoint grants:** select only the open endpoints the caller needs. Permissions use normalized routes such as `GET:/api/open/v1/orders`.
-2. **Data scopes:** bind the allowed values for every scope declared by those endpoints. A missing required scope is denied and never falls back to unrestricted access.
+| Data Scope | Typical Use | Admin Grant Method |
+|---|---|---|
+| `none` | Endpoint does not read or write scoped data | No business scope value needed |
+| `org` | Isolation by organization and descendant organizations | Select allowed organizations |
+| Custom scope | Isolation by partner code, warehouse, or tenant | Pick from options returned by the custom scope policy |
 
-| Scope | Suitable for | Grant |
-| --- | --- | --- |
-| `none` | Endpoints that do not touch scoped data | No business scope value |
-| `org` | Organization and descendant-organization isolation | Select the allowed organization |
-| Custom scope | Partner code, tenant, warehouse, or another business partition | Select values supplied by the business scope policy |
+Just like issuing credentials, granting endpoints, binding data scopes, enabling an application, or changing its owning organization widens or restores access and is **restricted to super admins**. Regular administrators with appropriate permissions can view settings or perform stop-loss actions such as disabling apps or revoking keys.
 
-Admin sign-in, portal menus, and user roles do not count as integration authorization. An integration application is evaluated only from its endpoint grants, data scopes, enabled state, and credential state.
+### 4. Download the Separate OpenAPI Document for Testing
 
-Granting endpoints, binding data scopes, enabling an application, or changing its owning organization widens or restores access and is restricted to super admins. Regular administrators with the corresponding read permission may inspect existing configuration but cannot widen application access through button permissions.
+Return to **Integration Apps** and click **Download OpenAPI Document (JSON)**. This document includes only open endpoints and can be imported directly into Postman, Apifox, or an SDK generator. Always export the document through this protected admin action in production—never make open endpoints anonymous for testing convenience.
 
-## Step 5: Test with the separate OpenAPI document
+Save the test credential in a local environment variable in your API client and pass it in the `X-Api-Key` header. Verify permission boundaries in this 4-step order:
 
-Return to the integration application list and select “下载接口文档（JSON）”. This document contains only open endpoints and can be imported into a common API client or used for client generation. In production, obtain it through this admin-protected action; do not make open endpoints anonymous to simplify testing.
+1. Call an authorized endpoint with its required scope bound and confirm normal business output.
+2. Call an ungranted endpoint and confirm HTTP `403` with error code `49002`.
+3. Temporarily remove a required data scope and retry; confirm HTTP `403` with error code `49003`.
+4. Revoke the test credential and retry; confirm HTTP `401` with error code `49001`.
 
-Store the credential in a local environment variable in the API client and send it through the `X-Api-Key` header. Examples and shared collections should contain only an obvious placeholder such as `tna_<key-id>.<secret>`. Test in this order so authorization errors are visible early:
+After verification, issue the production credential and deliver it to the target environment.
 
-1. Call an endpoint with a grant and a bound scope; confirm the normal business envelope.
-2. Call an ungranted endpoint; confirm HTTP 403 with business code `49002`.
-3. Remove a required scope and retry; confirm HTTP 403 with business code `49003`.
-4. Revoke the test credential; confirm subsequent requests return HTTP 401 with business code `49001`.
+## Scenario 2: Reliably Delivering Data to External Systems
 
-After validation, issue the production credential and keep it only in the target environment's secret store.
+When your system needs to push records to an external partner with the guarantee that "if the local save succeeds, the partner will receive it (with automatic retries and manual fallback)," configure and monitor delivery as follows.
 
-## Step 6: Configure reliable delivery
+### 1. Configure External Targets and Secrets
 
-When your application calls a third party, first define a named target under `TenonAdmin:Integration:Outbound:Targets`. The following configuration contains no secret and can be committed:
+Define named targets under `TenonAdmin:Integration:Outbound:Targets` in `appsettings.json` (without secrets, safe to commit):
 
 ```json
 {
@@ -160,61 +165,63 @@ When your application calls a third party, first define a named target under `Te
 }
 ```
 
-Supply the secret through the `TenonAdmin__Integration__Outbound__Targets__partner__Secret` environment variable, user secrets, or a secret-backed configuration provider. Do not commit a `Secret` value. Private addresses are blocked by default. If an internal target is required, allow only its explicit ranges in `TrustedCidrs`. Link-local and cloud metadata addresses remain blocked.
+Inject the target's secret through the environment variable `TenonAdmin__Integration__Outbound__Targets__partner__Secret`, `dotnet user-secrets`, or a secret manager—never commit it to configuration files in source control. For security, loopback and private addresses are blocked by default; to reach an internal system, add its explicit CIDR ranges to `TrustedCidrs` (link-local and cloud metadata addresses are always blocked).
 
-Reliable delivery also requires business code to implement an `IDeliveryAdapter` for the partner protocol, register it in DI, and enqueue through `IDeliveryOutbox` inside the business transaction. The adapter must truthfully declare whether the partner deduplicates by idempotency key and supports status queries; those capabilities determine whether an unknown result can be retried safely. The matching source distribution includes a complete example under `backend/samples/IntegrationSample`.
+### 2. Distinguish Delivery Keys from Business Keys
 
-Put business data only in the queued payload. Credentials are read at send time and must never enter the payload, delivery key, or business key. The framework preserves one delivery key across attempts, but exactly-once execution still depends on the partner actually deduplicating by that key.
+Implement `IDeliveryAdapter` and call `IDeliveryOutbox.EnqueueAsync` inside your local database transaction (see [System Integration: Developer Reference](./integration-reference.md) for complete code). Enqueueing requires two identifiers that are easy to mix up:
 
-## Step 7: Observe delivery tasks
+- **`DeliveryKey`**: Globally unique idempotency identifier for this outbound delivery task, such as `order-sync:10086`. Every automatic retry and manual resend reuses the same `DeliveryKey`, which the external system relies on to deduplicate execution.
+- **`BusinessKey`**: The local business document number or primary key, such as `10086`. Used to search the delivery task list by document ID and locate the local record during manual reconciliation.
 
-Open **第三方接入 → 发送任务**. Search by delivery key, adapter, business operation, or business key, then use the status tabs to decide what to do next.
+Put only pure business fields in `Payload`—never include secrets or auth tokens. The framework reads target credentials dynamically on each send attempt.
 
-[![Chinese delivery task list showing delivery key, adapter, business operation, business key, status, send count, and next processing time](/screenshots/delivery-tasks.png)](/screenshots/delivery-tasks.png)
+### 3. Monitor and Handle Delivery Tasks in the Admin UI
 
-The screenshot shows “成功”, “待核对”, “失败”, and “已受理待确认” together. They describe different conclusions:
+Go to **Third-party Integration → Delivery Tasks** to filter tasks by delivery key, adapter, business operation, or business key:
 
-| Status | Meaning |
-| --- | --- |
-| Pending / Processing | Waiting for a scan or already claimed by the dispatcher |
-| Accepted, awaiting confirmation | The partner accepted the request but has not reported a final result; this is not success |
-| Succeeded | The partner explicitly completed the operation |
-| Needs reconciliation | The result is unknown and cannot be retried safely under the current capabilities; an operator must verify it with the partner |
-| Retry exhausted / Failed | The automatic budget is used up, or the partner explicitly rejected or failed authentication; fix the cause first |
-| Cancelled | An administrator intentionally closed the task |
+[![Delivery task list showing delivery key, adapter, operation, business key, status, attempt count, and next processing time](/screenshots/delivery-tasks.png)](/screenshots/delivery-tasks.png)
 
-Select “详情” to inspect attempt history, call IDs, and the operations currently allowed. Manual retry, confirm succeeded, confirm not executed, and cancel are checked again by the server and preserve the original delivery key. Confirmation actions should include the evidence for later audit.
+Status meanings and recommended actions:
 
-## Step 8: Inspect call records
+| Status | Meaning and Next Step |
+|---|---|
+| Pending / Processing | Waiting for background scan or currently claimed by the dispatcher |
+| Accepted, awaiting confirmation | Partner accepted the request (e.g., HTTP 202) without reporting a final result; do not treat as succeeded |
+| Succeeded | Partner explicitly confirmed completion |
+| Needs reconciliation | Outcome is unknown (e.g., timeout or dropped connection) and current capabilities do not allow safe auto-resend; verify with the partner before acting |
+| Retry exhausted / Failed | Retry count or time limit reached, or partner rejected / failed authentication; fix the cause before retrying manually |
+| Cancelled | Intentionally closed by an administrator; no further automatic dispatch |
 
-The module records each direction separately:
+Click **Detail** to view the timeline of every attempt, call IDs, and the actions currently permitted. Manual retry, confirm succeeded, confirm not executed, and cancel are re-validated by the server and preserve the original delivery key; confirmation actions require a note for auditability.
 
-- **开放接口调用记录:** a third party called your system. Inspect the application, credential identifier, endpoint, HTTP status, business code, duration, source IP, and trace ID.
-- **第三方接口调用记录:** your system called a third party. Inspect the target, business operation, method, status, result classification, failure reason, duration, and call ID.
+## Inspecting Call Records and Common Issues
 
-For delivery issues, copy the call ID from the task detail and find the same request in the outbound record. For open API issues, use the response trace ID to correlate the inbound record with server logs.
+The module separates inbound and outbound call logs for independent tracking:
 
-Call records do not store authentication headers, request bodies, or response bodies, and error summaries must not include credentials or sensitive business data. If business troubleshooting needs more context, record an irreversible digest or a business-side reference instead of copying secrets or full payloads.
+- **Open API Call Logs**: External systems calling you. Records the application, credential ID, endpoint, HTTP status, error code, duration, source IP, and trace ID (`X-Trace-Id`).
+- **Third-party API Call Logs**: Your system calling external targets. Records the target name, business operation, HTTP method, status code, outcome category, failure reason, duration, and call ID.
 
-## Step 9: Verify the path and troubleshoot failures
+When troubleshooting a delivery failure, grab the call ID from the delivery task detail and look it up in **Third-party API Call Logs** to see the exact network result. For open API issues, correlate the response's `X-Trace-Id` header across **Open API Call Logs** and server logs. For security, neither log stores authentication headers, request bodies, or response bodies.
 
-A complete integration path should pass these checks:
+### Pre-Launch Checklist
 
-- The host starts and the “第三方接入” menu is visible.
-- The test application has one clearly justified set of endpoints and data scopes.
-- The credential is in a secret store, with no plaintext in source control, screenshots, or logs.
-- The separate OpenAPI document imports successfully, and success, denied, and revoked cases behave as expected.
-- A test business action creates a delivery task with visible attempt history.
-- The task and both call-record pages can be correlated by delivery key, call ID, or trace ID.
+- The application starts cleanly and the **Third-party Integration** menu is visible in the admin UI.
+- The test application has only the minimum required endpoints and data scopes granted.
+- Credentials and outbound target secrets live in environment variables or a secret manager, with no plaintext in source control or logs.
+- The separate OpenAPI document has been verified for authorized access, unauthorized rejection, and post-revocation failure.
+- Test business operations enqueue delivery tasks that correlate with call records via call IDs.
 
-| Symptom | Check first |
-| --- | --- |
-| Startup reports a missing `UseIntegration()` | Confirm that `options.UseIntegration()` is called inside the `AddTenonAdmin` options callback |
-| Open API returns 401 / `49001` | Check whether the credential is complete, expired, or revoked, and whether the application is disabled |
-| Open API returns 403 / `49002` | Check whether the normalized route is granted to the application |
-| Open API returns 403 / `49003` | Check whether the endpoint's declared data scope is bound |
-| Open API returns 429 | Check the application rate limit and source authentication-failure limit |
-| Outbound result is `target_blocked` | Check whether the resolved address is denied and whether an exact private range belongs in `TrustedCidrs` |
-| Outbound result is `credential_missing` | Check whether the secret-backed configuration source provides a value for the target |
-| Task remains “已受理待确认” | Check whether the partner supports status queries or has called an authorized callback endpoint |
-| Task enters “待核对” | Verify execution with the partner, then use an allowed detail action; do not bypass reconciliation by creating a new task |
+### Quick Troubleshooting
+
+| Symptom | Check First |
+|---|---|
+| Startup reports missing `UseIntegration()` | Verify `options.UseIntegration()` is called inside the `AddTenonAdmin` options callback |
+| Open API returns `401` / `49001` | Check whether `X-Api-Key` is complete, the credential is expired or revoked, or the app is disabled |
+| Open API returns `403` / `49002` | Check whether the normalized route is granted to the application |
+| Open API returns `403` / `49003` | Check whether the endpoint's declared data scope is bound on the application |
+| Open API returns `429` | Check the per-minute app rate limit (`49005`) or excessive auth failures from the source (`49006`) |
+| Outbound outcome is `target_blocked` | Resolved IP was blocked; add the exact internal CIDR range to `TrustedCidrs` |
+| Outbound outcome is `credential_missing` | Check that environment variables or your secret provider supply the target's `Secret` |
+| Stuck in "Accepted, awaiting confirmation" | Check whether the partner supports status queries or whether the callback endpoint is granted and being invoked |
+| Task enters "Needs reconciliation" | Verify actual execution with the partner, then select **Confirm Succeeded** or **Confirm Not Executed** in the detail view; do not create a duplicate task to bypass reconciliation |

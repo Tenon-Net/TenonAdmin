@@ -1,12 +1,25 @@
-# Replaceability Model
+# Replaceability Design
 
-Every service is interface-backed, long methods are split into `virtual` steps, and built-ins use `TryAdd`, so an application can replace one piece without forking. Choose the path by the size of the change: replace a whole interface with an early DI registration; change one step by overriding a `virtual` method; own a built-in route by disabling that module before mounting a controller; add entities and endpoints through `ApplicationAssemblies`. These paths can be combined without editing kernel source.
+TenonAdmin ships as NuGet packages so you can customize the kernel deeply without modifying its source code. Swapping the password hashing algorithm, plugging in a real SMS provider, adjusting a single step of the login flow, or taking over a built-in route with your own controller all happen inside your application project. For step-by-step instructions and full code examples, see [Replace Built-in Services](/guide/replace-service); the sections below explain how the kernel implements and protects these extension points.
 
-## Constraint one: `TryAdd` registration, first registrant wins
+## Four Extension Mechanisms at a Glance
 
-Built-in services are registered exclusively with `TryAdd*`, never `Add*`. `TryAdd`'s semantics are "if the container already has a registration for this interface, don't add another" — so if a consumer registers the same interface **before** `AddTenonAdmin()`, their implementation wins and the built-in one is skipped. That only holds for single-implementation interfaces, though. `ICaptchaProvider` and `ISeedData` go through `TryAddEnumerable` instead, deduplicated by implementation type — the semantics there are "join the set," not "replace." A consumer's pre-registered slider-captcha provider ends up sitting alongside the three built-in ones rather than displacing them; which one actually gets used is decided separately, by `TenonAdmin:Security:Captcha:Type`.
+Depending on the scope of your customization, the kernel offers four complementary mechanisms:
 
-`ServicesSetup` is full of this pattern:
+| Customization Goal | Underlying Mechanism | Typical Scenarios |
+| --- | --- | --- |
+| Replace an entire service interface | Pre-registration priority via `TryAdd*` | Custom password hasher, Redis cache, SMS/email sender, file storage |
+| Adjust one step inside a service flow | Template methods + `virtual` steps | Adding custom fields to login output, extra validation before/after login |
+| Replace or retire a built-in API route | Module disabling convention + `ApplicationAssemblies` | Disabling the built-in dictionary module and taking over its routes |
+| Add business entities, APIs, or plug-ins | `ApplicationAssemblies` + `TryAddEnumerable` | Adding a business module, custom CAPTCHA provider, or custom SSO provider |
+
+## Mechanism 1: Pre-Registration Priority with `TryAdd`
+
+Internally, the kernel registers every replaceable service with `TryAddSingleton`, `TryAddScoped`, or other `TryAdd*` methods instead of `Add*`.
+
+`TryAdd*` means "skip this registration if the DI container already has one for the same service interface." As a result, any implementation you register **before** calling `AddTenonAdmin()` wins, and the kernel skips its default implementation.
+
+Both the domain and data layers follow this contract:
 
 ```csharp
 // backend/src/TenonAdmin.Services/ServicesSetup.cs
@@ -15,109 +28,67 @@ services.TryAddScoped<IAuthService, AuthService>();
 services.TryAddScoped<IPermissionProvider, RbacPermissionProvider>();
 services.TryAddScoped<IDataScopeProvider, DataScopeProvider>();
 services.TryAddScoped<IUserService, UserService>();
-```
 
-Same pattern in the data layer:
-
-```csharp
 // backend/src/TenonAdmin.SqlSugar/SqlSugarSetup.cs
 services.TryAdd(ServiceDescriptor.Scoped(typeof(IRepository<>), typeof(SqlSugarRepository<>)));
 ```
 
-The default `IIdGenerator` also respects an earlier registration. When using the built-in Snowflake generator, the kernel confirms the `WorkerIdAssignment` lease before binding the generator with `SnowflakeIdGenerator.ForAssignment(...)`. Generation stops when the lease is lost or the assignment is disposed. The constructor that accepts only a worker ID is for standalone use where the caller manages that ID’s lifetime; it does not participate in the kernel’s lease protection.
+Optional packages such as `TenonAdmin.Caching.Redis` and `TenonAdmin.Excel` work the exact same way: registering their Redis cache or Excel implementations before `AddTenonAdmin()` causes the kernel to skip the default in-memory cache or placeholder implementations automatically.
 
-::: warning `TryAdd` depends on registration order
-A consumer must register **before** `AddTenonAdmin()` to win. Register after, and the built-in service has already claimed the slot — `TryAdd` silently skips the consumer's registration. No error is raised; the replacement just silently doesn't take effect.
+::: warning Registration order determines whether a replacement takes effect
+Register custom services **before** `AddTenonAdmin()`. If you register them afterward, the built-in service is already in the container, so a later `TryAdd*` does nothing and startup does not throw an error. After wiring a replacement, resolve the target interface once or exercise the code path to verify it is active.
 :::
 
-The optional `TenonAdmin.Caching.Redis` package is the canonical example: it `TryAdd`s the Redis implementation of `ICacheProvider` before `AddTenonAdmin()` runs, taking precedence over the kernel's default in-process `MemoryCacheProvider`.
+### Single-Implementation Replacement vs. Multi-Implementation Appending
 
-```csharp
-// backend/samples/MinimalHost/Program.cs
-builder.Services.AddTenonAdminRedisCache(builder.Configuration); // register first, wins the TryAdd
-builder.Services.AddTenonAdmin(builder.Configuration);
-```
+Not every interface is a one-to-one replacement. For extension points designed to hold multiple implementations side by side, the kernel uses `TryAddEnumerable` (deduplicated by implementation type) or collection injection, appending your implementation to the collection rather than overriding built-in ones:
 
-## Constraint two: template methods split into `virtual` steps
+- **CAPTCHA providers (`ICaptchaProvider`)**: Pre-registering a custom provider adds it alongside the built-in `char`, `path`, and `math` generators; `TenonAdmin:Security:Captcha:Type` selects which one runs.
+- **Seed data (`ISeedData`)**: Seeders in your business assemblies run in order alongside built-in seeders without replacing them.
+- **External login providers (`IExternalAuthProvider`)**: Vendor packages and custom login implementations register together and coexist by their unique `Code`.
 
-Long service methods are broken into a series of `virtual` steps (the template-method pattern). When a consumer wants to change behavior, they subclass the built-in service and override **just one step**, rather than copying the entire method.
+### Special Notes on `IIdGenerator`
 
-`AuthService.BuildLoginOutput` is one example: a subclass can change only login-output assembly while validation, lockout, token, and session steps continue through the base implementation. Authentication subclasses carry an additional security rule: their constructor must forward every capability dependency accepted by the current base class. External login, time, and TOTP dependencies are optional trailing parameters for source compatibility; omitting them still compiles but disables those steps. Use the current constructor and `ReplaceabilityTests.OverridingAuthService` as the source of truth instead of copying an old parameter list.
+`IIdGenerator` also supports pre-registration replacement (for example, switching to GUID v7 or a custom ID service). When you keep the default Snowflake implementation, startup first acquires a `WorkerIdAssignment` node lease and binds the generator via `SnowflakeIdGenerator.ForAssignment(...)`. If that lease expires or is released, the generator refuses to issue further IDs to prevent duplicate primary keys across replicas.
 
-## Constraint three: business assembly mounting
+## Mechanism 2: Template Methods Split into `virtual` Steps
 
-A consumer's entities and controllers are mounted into the kernel via `options.ApplicationAssemblies`, extending it without modifying the kernel: entities join CodeFirst table creation, and controllers get `AddApplicationPart`-ed into the same MVC pipeline. See [Layered Architecture](./architecture.md#how-a-consumers-entities-and-controllers-plug-in) for details.
+Core services with multi-step flows (such as authentication and user management) split long methods into focused `virtual` protected or public steps. When you only need to tweak part of the flow, inherit from the built-in service, override the step you care about, and pre-register your subclass instead of copying the entire class.
 
-Combined with module disabling, a consumer can even **take over** the routes of a built-in module: after disabling the built-in `Dict` module, their own `CustomDictController` can claim the `/api/v1/sys/dict/*` route. The disable step isn't optional — skip it and both controllers end up registered on the same route, which throws an `AmbiguousMatchException` on the first request that hits it. Nothing catches this at startup; it only surfaces the moment a request lands there.
+For example, subclassing `AuthService` and overriding only `BuildLoginOutput` lets you append custom fields to the login payload while keeping lockout checks, CAPTCHA validation, token issuance, and session management handled by the base class.
+
+::: tip Constructor parameters when inheriting built-in services
+When subclassing a built-in service, match its current constructor signature and forward all dependencies to `base(...)`. Some services append optional trailing parameters for backward compatibility across versions; omitting them in a subclass still compiles, but the corresponding optional capability (such as TOTP verification) will remain inactive.
+:::
+
+## Mechanism 3: Business Assembly Discovery & Module Disabling
+
+Registering your assemblies through `options.ApplicationAssemblies` includes their entities in CodeFirst table creation and attaches their controllers to the shared MVC pipeline via `AddApplicationPart` (see [Architecture & Project Structure](/backend/architecture#registering-your-business-assemblies)).
+
+When you need to take over a built-in module's routes completely, use `options.Api.DisabledModules`. Internally, `DisabledModuleConvention` removes built-in controllers decorated with the matching `[Module("...")]` attribute during MVC application-model construction, freeing those routes for your own controllers:
 
 ```csharp
 builder.Services.AddTenonAdmin(builder.Configuration, options =>
 {
     options.ApplicationAssemblies.Add(typeof(MyModule).Assembly);
-    options.Api.DisabledModules = ["Dict"];   // skip this line and it's a route conflict, not a takeover
+    options.Api.DisabledModules = ["Dict"]; // Disable built-in Dict module so a custom controller can own its routes
 });
 ```
 
-## The "six-piece set" locks these down as a contract
+If you declare the same route without disabling the built-in module first, startup succeeds, but incoming requests to that route throw `AmbiguousMatchException`.
 
-`backend/tests/TenonAdmin.Tests/ReplaceabilityTests.cs` verifies replaceability as a public contract. It currently covers nine paths, including service replacement, single-step overrides, external providers, module takeover, and consumer seed data:
+## Automated Contract Test Coverage
 
-| Test | What it locks down |
-| --- | --- |
-| `ReplaceService_ShouldUseUserImplementation` | Consumer `Replace`s `IPasswordHasher`; the container resolves the consumer's implementation |
-| `ReplaceSmsSender_ShouldUseUserImplementation` | Consumer `Replace`s `ISmsSender`; the container resolves the consumer's implementation |
-| `ReplaceEmailSender_ShouldUseUserImplementation` | Consumer `Replace`s `IEmailSender`; the container resolves the consumer's implementation |
-| `ReplaceRealtimePublisher_ShouldUseUserImplementation` | Consumer `Replace`s `IRealtimePublisher`; the container resolves the consumer's implementation |
-| `OverrideAuthStep_ShouldAffectLoginFlow` | Overriding one `virtual` step of `AuthService` changes the login flow's result |
-| `ExternalAuthProvider_ShouldBePluggable` | A consumer's pre-registered external-login provider shows up in the resolved provider set (additive, doesn't displace the built-in ones) |
-| `DisabledModule_ShouldRemoveBuiltInController` | A disabled module's built-in controller is removed (404); non-disabled ones remain |
-| `CustomController_ShouldOwnSameRouteAfterModuleDisabled` | After disabling a built-in module, a consumer controller takes over the same route |
-| `CustomSeedData_ShouldRunOnceAndBeIdempotent` | Consumer seed data inserts once on first startup and is idempotent on subsequent startups |
+To keep future kernel releases from breaking these extension points, `backend/tests/TenonAdmin.Tests/ReplaceabilityTests.cs` maintains **17 core replaceability contract tests** covering the most common consumer scenarios:
 
-::: tip Check these before touching the kernel
-These test cases are the executable version of a product promise. Before modifying `TryAdd` registrations, `virtual` splits, or the assembly-mounting path, confirm they're still green — if they go red, some replacement point has been silently broken.
-:::
+| Test Category | Cases | What Is Verified |
+| --- | --- | --- |
+| Core infrastructure & messaging swaps | 4 | Replacing `IPasswordHasher`, `ISmsSender`, `IEmailSender`, and `IRealtimePublisher` resolves to consumer implementations |
+| Core service & job pre-registration (`TryAdd`) | 3 | Pre-registered `IPasswordHasher`, `IAuthService`, `IFileService`, `IJobService`, `IJobHandlerResolver`, and `JobSchedulerService` win over built-ins, and consumer `IAdminJob` implementations are discovered and listed automatically |
+| Excel import/export interface swaps | 5 | Independent replacement of `IExcelReader`, `IExcelWriter`, `IExcelTemplateBuilder`, `IImportRunner`, and `IDictTextResolver` |
+| Template overrides & multi-provider appending | 2 | Overriding a single `virtual` step on `AuthService` takes effect; custom `IExternalAuthProvider` appends to the provider collection |
+| Module disabling, route takeover & idempotent seeding | 3 | Disabled modules return 404; custom controllers can take over disabled routes; business seeds insert on first boot and stay idempotent on restart |
 
-## Two things the kernel won't let you touch
+Host-level optional packages `TenonAdmin.Workflow` and `TenonAdmin.Integration` also maintain their own replaceability contract tests so their services follow the same `TryAdd*` priority guarantee.
 
-The takeaway from the sections above is "almost anything can be swapped," but the portal's module management has two server-side gates that even direct calls to the admin API can't get around. First, distinguish the two senses of "module": `Api.DisabledModules` from constraint three is a startup-time switch that strips out built-in controllers so you can take over their routes; what's meant here is the application record (`SysModule`) in the multi-app portal, added, edited, and removed through runtime CRUD. The gates are drawn on the latter.
-
-**The built-in system module can't be disabled.** It carries every built-in admin page (org, ops, logs, files), so disabling it cuts the whole portal off — and there's no UI path to bring it back, which amounts to locking yourself out. The frontend's disabled-state interception is only a hint, not a line of defense; the real gate is server-side, keyed on a fixed Id (so it doesn't fall over when the Code changes) and rejecting any attempt to set `Enabled=false`.
-
-**A module with menus can't be deleted.** Delete a module that still has menus hanging off it and those menus' top-level directory `ModuleId` goes dangling, making the entire subtree vanish from the portal. Before deletion, the kernel checks whether any menu belongs to the module and refuses if so, forcing you to first move or delete the attached top-level directories before deleting the module.
-
-```csharp
-// backend/src/TenonAdmin.Services/Module/ModuleService.cs
-// Disabling a built-in module: judged by fixed Id (42013 ModuleProtected, the same code shared with "not deletable")
-AdminException.ThrowIf(id == DefaultModuleSeed.BUILTIN_MODULE_ID && !input.Enabled, ErrorCode.ModuleProtected);
-
-// Deleting a module with menus: query menus through the Db escape hatch (42023 ModuleHasMenus)
-AdminException.ThrowIf(
-    await modules.Db.Queryable<SysMenu>().AnyAsync(m => m.ModuleId == id),
-    ErrorCode.ModuleHasMenus);
-```
-
-The menu check uses the existing repository's `modules.Db` instead of adding `IRepository<SysMenu>` to the primary constructor, which would break source compatibility for consumer subclasses. `ModuleProtectionTests` verifies both protections.
-
-## The full pattern for a consumer replacing a service
-
-Take replacing the password-hashing algorithm as an example:
-
-```csharp
-// 1. Implement the kernel interface
-public sealed class Argon2PasswordHasher : IPasswordHasher
-{
-    public string Hash(string password) => /* your algorithm */;
-    public bool Verify(string password, string hash) => /* your verification */;
-}
-
-// 2. Register before AddTenonAdmin() (order is what matters)
-builder.Services.AddSingleton<IPasswordHasher, Argon2PasswordHasher>();
-builder.Services.AddTenonAdmin(builder.Configuration);
-```
-
-The kernel registers `IPasswordHasher` with `TryAddSingleton`, so with your registration already in the container, the built-in `Pbkdf2PasswordHasher` never gets added. To swap the snowflake ID generator for a database auto-increment or GUID v7, implement `IIdGenerator` and register it up front the same way; to change just one step of a service rather than the whole thing, subclass it and override that one `virtual` step.
-
-After startup, resolve the target interface once and confirm that its runtime type is your implementation, then exercise one real business path. Reading the registration code alone is not enough: reversing the order still lets the application start while silently keeping the built-in implementation, and forgetting to disable a module only fails when a request finally hits the duplicate route.
-
-The step-by-step moves and pitfalls for all four paths — wholesale replacement, overriding a single step, disable-and-take-over, and consumer seed data — are collected in [Replacing Built-in Services](/guide/replace-service); this page only explains why these replacement points hold up.
+Ready to replace a service or override a step in your own project? Continue to [Replace Built-in Services](/guide/replace-service).

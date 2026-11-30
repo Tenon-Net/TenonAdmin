@@ -1,38 +1,43 @@
 # Choosing a Frontend Template
 
-Both Vue and React templates connect to the same TenonAdmin backend. Choose the stack your team knows: `web/` uses Vue 3 and Naive UI, while `web-react/` uses React 19 and Ant Design. Each can be installed, developed, and deployed independently.
+TenonAdmin includes two admin frontend templates—Vue and React—that talk to the same backend API and follow the same permission and data conventions. Pick whichever stack your team knows best; you never need to install or deploy both.
 
-## One Backend, Two Frontends
+## Comparing the two templates
 
-Each template runs its own `npm run gen:api` to generate API types from `/openapi/v1.json`. They use the same backend permissions and error contract, while components, state management, and page implementations are maintained separately. Development ports `5175` and `5174` allow side-by-side comparison.
+Both templates generate API types from the backend's `/openapi/v1.json` using `npm run gen:api`, while keeping their components, state management, and project layout completely independent with no shared imports. They also use different default local dev ports, so you can run both side by side if you want to compare them live.
 
-| | Vue template | React template |
+| Item | Vue template | React template |
 |---|---|---|
-| Directory | `web/` | `web-react/` |
-| Stack | Vue 3 + Naive UI | React 19 + Ant Design |
+| Source directory | `web/` | `web-react/` |
+| Core stack | Vue 3 + Naive UI | React 19 + Ant Design |
 | State management | Pinia | Zustand |
 | Table wrapper | ProTable | DataTable |
-| Dev port | `5175` | `5174` |
+| Local dev port | `5175` | `5174` |
 
-After choosing a template, follow the [Vue tutorial](/frontend/getting-started) or [React tutorial](/frontend-react/getting-started): create a static page, connect its menu, load API data, and grant permissions. Then consult the routing, request, localization, and theme references as needed.
+Below is the **User Management** page in both templates connected to the same backend—navigation menu on the left, filters and data table in the center, and create/import/export actions above, all driven by identical permission rules (click either image to enlarge):
 
-After signing in, user management looks like this. Choose a feature on the left, filter and inspect records in the center, and add, import, or export above the table. The templates use different components while sharing backend permissions. These screenshots show the Chinese interface; click to enlarge.
+[![Vue + Naive UI User Management page](/screenshots/vue-admin.png)](/screenshots/vue-admin.png)
 
-[![Vue · Naive UI](/screenshots/vue-admin.png)](/screenshots/vue-admin.png)
+[![React + Ant Design User Management page](/screenshots/react-admin.png)](/screenshots/react-admin.png)
 
-[![React · Ant Design](/screenshots/react-admin.png)](/screenshots/react-admin.png)
+## How to choose
 
-## Which One
+Base the choice on your team's existing stack and component familiarity:
 
-Base the choice on team experience and existing components. Vue teams can use the Vue template; teams using React and Ant Design can choose React. Check the pages and components you need in the selected release before adopting it.
+- Choose `web/` if your team works with Vue 3 or already uses Naive UI.
+- Choose `web-react/` if your team works with React 19 or prefers the Ant Design ecosystem.
 
-If you have no preference, run the Vue sample first, then compare component usage with the live demo or local React template. Choosing a frontend does not change the backend permission model.
+If you have no strong preference, start one with the [Quick Start](/guide/getting-started), then compare it against the live demo or spin up the other template locally. Your frontend choice has zero impact on backend API design, role permissions, or data isolation.
 
-The templates do not import each other. Install dependencies, build, and deploy only the one you choose. Use that template’s own components and conventions when adding pages.
+Because the two templates are self-contained, once you pick one you only need to install dependencies, build, and deploy that directory—you can ignore or delete the other.
 
-## degit One, Make It Yours
+## Two ways to bring a template into your project
 
-To run one straight from the repo first, head to [Quick Start](/guide/getting-started) — the start commands for both are there. To use one as the starting point for your own project, degit a snapshot with no `.git` history, whichever template you chose:
+To try either template directly inside the cloned repository, follow the [Quick Start](/guide/getting-started). When you are ready to start your own project from a template, there are two common workflows:
+
+### Option 1: Pull a standalone snapshot with degit
+
+Use this if you want to maintain the frontend independently without keeping upstream Git history. Run the command for your chosen template:
 
 ::: code-group
 
@@ -46,4 +51,17 @@ npx degit Tenon-Net/TenonAdmin/web-react my-web
 
 :::
 
-A snapshot suits projects that maintain their frontend independently, but it does not retain upstream Git history, so later fixes need manual migration. Use [Syncing Your Fork](/guide/sync-fork) to merge updates through Git instead. In either case, check frontend and backend version compatibility.
+The downloaded folder is a clean project you can immediately initialize with `git init` and commit to your own repository. The trade-off is that it carries no upstream Git history, so pulling future official fixes or new pages means porting changes manually.
+
+### Option 2: Fork the repository and sync upstream updates
+
+Use this if your team wants to track new TenonAdmin frontend features and security fixes over time. Forking preserves full Git history so you can periodically merge updates from upstream. See [Syncing Upstream Updates (Fork)](/guide/sync-fork) for the workflow and tips for avoiding merge conflicts.
+
+Whichever approach you choose, keep your frontend template version aligned with the backend `TenonAdmin` NuGet package version when upgrading.
+
+## Next steps
+
+Once you have picked a template, jump to the guide matching your role:
+
+- **Frontend-only development**: start with [Vue Single-Page Quick Start](/frontend/getting-started) or [React Single-Page Quick Start](/frontend-react/getting-started) to learn the folder structure, HTTP layer, routing, and permissions.
+- **Full-stack module development**: start with [Build a Backend Module](/guide/business-module) to create your API endpoints, then continue to [Build a Vue Page](/guide/frontend-page) or [Build a React Page](/guide/frontend-page-react).

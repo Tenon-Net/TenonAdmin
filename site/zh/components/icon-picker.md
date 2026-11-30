@@ -1,100 +1,205 @@
-# IconPicker
+# IconPicker 图标选择器
 
-> `tenon-naive-iconify-picker`：面向 Vue 3 + Naive UI 的离线优先图标选择器与渲染器，基于 [Iconify](https://iconify.design)。tenon 把它作为独立 npm 包发布，模板里只留三层薄封装来接它（当前版本 `^0.1.3`）。
+`IconPicker`（`tenon-naive-iconify-picker`）是面向 Vue 3 + Naive UI 的离线优先图标选择器与渲染器，基于 [Iconify](https://iconify.design)。它将多套 Iconify 图标库与本地 SVG 统一成单个字符串值，渲染已注册图标时直接读取应用打包资源，不依赖外网。
 
 <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0">
   <a href="https://www.npmjs.com/package/tenon-naive-iconify-picker"><img src="https://img.shields.io/npm/v/tenon-naive-iconify-picker?color=cb3837&logo=npm" alt="npm"></a>
   <a href="https://github.com/Tenon-Net/tenon-naive-iconify-picker"><img src="https://img.shields.io/github/stars/Tenon-Net/tenon-naive-iconify-picker?logo=github" alt="GitHub"></a>
 </div>
 
-菜单表的 `icon` 字段里只存一个字符串，侧栏、面包屑、按钮照着它把对应图标画出来。挑图标、存图标、渲染图标这三件事，tenon 都交给这个包。它渲染时只读打进应用的本地数据，从不向 Iconify 的在线 API 发请求。
+## 安装与适用环境
 
-图标在 tenon 应用里怎么统一注册、`AppIcon` 怎么在全站渲染，归 [外观与图标](/zh/frontend/appearance) 那页。这里不重复讲接入约定。
+TenonAdmin 的 `web/` 模板已预装该包并完成国际化与初始化封装，可直接使用。如果在其他 Vue 3 + Naive UI 项目中单独使用，执行以下命令安装：
 
-## 在菜单管理里选一个图标
-
-模板里只有三个文件碰这个包，都在 `web/src` 下：
-
-- `lib/icons.ts` 的 `setupIcons()` 在 `main.ts` 里调一次，把离线图标集和本地 SVG 全局注册好；
-- `components/IconPicker/index.vue` 是选择器，用在**系统管理 → 菜单管理**的菜单 `icon` 字段上；
-- `components/AppIcon.vue` 是渲染器，全站画图标都走它。
-
-菜单管理页把这两头串起来，代码在 `web/src/views/system/menu/index.vue`。表单里用选择器挑，表格列里用渲染器显示。
-
-```vue
-<!-- 表单:选一个图标存进 form.icon -->
-<IconPicker :model-value="form.icon ?? ''" @update:model-value="(v: string) => (form.icon = v)" />
-
-<!-- 表格列:把存下来的字符串画出来 -->
-<AppIcon :icon="row.icon" :size="18" />
+```bash
+npm i tenon-naive-iconify-picker
 ```
 
-`v-model` 在这里写成 `model-value`，它的值就是**一个字符串**，形如 `ph:house-duotone`，也就是 `前缀:图标名`。本地 SVG 则是 `local:图标名`。这个字符串原样进数据库的 `icon` 字段，读出来交给 `AppIcon` 就能渲染。整个契约只有这一条：一个字段存一个字符串，选择器和渲染器两头都认它。
+环境与依赖要求：
 
-`setupIcons()` 已经全局注册过一遍，所以 tenon 的选择器封装没有再传 `collections`，直接复用。它只做一件包本身不管的事：把 vue-i18n 的文案算成 `labels` 注进去，详见下文。
+- **Peer 依赖**：`vue ^3.3`、`naive-ui ^2.34`、`@iconify/vue ^4 || ^5`。
+- **样式**：组件样式由包内自动注入，无需手动引入 CSS 文件。
+- **挂载位置**：选择器必须放在 Naive UI 的 `<n-config-provider>` 内部，以便正确继承明暗主题与主色变量。
+- **运行环境**：组件依赖浏览器端 API，仅在客户端渲染。
 
-## 离线优先意味着什么
+## 取值格式与基本用法
 
-「离线优先」不是说组件能离线跑，而是说**你注册进来的图标集，渲染时只读打进包里的本地数据，永远不碰 `api.iconify.design`**。每一套图标在你的构建里都是一个独立的懒加载 chunk，也就是 `@iconify-json/<prefix>`。第一次点开它的 Tab、或第一次渲染这套里的图标时，才拉进来。
+选择器和渲染器共享同一套单字符串协议，数据库和表单字段只需保存一个字符串：
 
-离线集合会增加构建体积：每注册一套就多一个 chunk，Phosphor 约 946 KB gz、Lucide 约 85 KB gz。因此只注册业务实际使用的集合。这样即使部署环境不能联网，已注册图标的表现仍与联网环境一致。包还保留在线兜底，手动输入未注册的 Iconify 名称时可以临时加载；它适合排查或临时使用，不应成为生产菜单的依赖。
+| 来源 | 格式 | 示例 |
+| --- | --- | --- |
+| Iconify 图标集 | `前缀:图标名` | `lucide:home`、`ph:house-duotone`、`ep:setting`、`ant-design:home-outlined` |
+| 本地自定义 SVG | `local:文件名` | `local:star`（对应 `src/assets/svg/star.svg`） |
 
-## 注册更多图标集
+### 在 TenonAdmin 模板中使用
 
-`setupIconPicker` 是包的唯一配置入口，一次配好所有集。tenon 的 `setupIcons()` 就是它的一层封装，在 `web/src/lib/icons.ts`：
+模板在 `web/src/` 下提供了两层轻量封装：
+
+- `@/components/IconPicker/index.vue`：复用全局注册好的图标集，并自动接入 `vue-i18n` 文案。
+- `@/components/AppIcon.vue`：优先同步渲染常用图标子集，其余图标和本地 SVG 自动交由包的 `OfflineIcon` 渲染。
+
+在表单中挑选图标、在表格或页面中展示的写法如下（参考 `web/src/views/system/menu/index.vue`）：
+
+```vue
+<script setup lang="ts">
+import { ref } from 'vue'
+import IconPicker from '@/components/IconPicker/index.vue'
+import AppIcon from '@/components/AppIcon.vue'
+
+const icon = ref('lucide:layout-dashboard')
+</script>
+
+<template>
+  <!-- 表单中选择图标 -->
+  <IconPicker v-model="icon" />
+
+  <!-- 页面或表格列中渲染图标 -->
+  <AppIcon :icon="icon" :size="18" />
+</template>
+```
+
+### 在独立项目中使用
+
+独立项目直接从包导入 `IconPicker` 和 `OfflineIcon` 即可：
+
+```vue
+<script setup lang="ts">
+import { ref } from 'vue'
+import { IconPicker, OfflineIcon } from 'tenon-naive-iconify-picker'
+
+const icon = ref('lucide:home')
+</script>
+
+<template>
+  <IconPicker v-model="icon" />
+  <OfflineIcon :icon="icon" :size="18" />
+</template>
+```
+
+## 注册内置图标集
+
+如果完全不手动注册，组件包默认内置并启用 `lucide` 图标集，安装后即可使用。如需启用多套图标库或指定默认标签页，在应用启动入口（例如 `main.ts`）中一次性注册即可。
+
+### 独立项目注册示例
 
 ```ts
 import { setupIconPicker } from 'tenon-naive-iconify-picker'
 
 setupIconPicker({
   collections: [
-    { prefix: 'ph', name: 'Phosphor', loader: () => import('@iconify-json/ph/icons.json').then((m) => m.default) },
     { prefix: 'lucide', name: 'Lucide', loader: () => import('@iconify-json/lucide/icons.json').then((m) => m.default) },
-    // 每多一套:先 npm i @iconify-json/<prefix>,再加一行同 prefix 的 loader
+    { prefix: 'ph', name: 'Phosphor', loader: () => import('@iconify-json/ph/icons.json').then((m) => m.default) },
   ],
-  preloadPrefix: 'ph', // 首屏预热这一套,菜单一打开就有图标,不用等懒加载
+  preloadPrefix: 'lucide', // 启动时预加载默认集合，打开选择器无需等待
 })
 ```
 
-每个 collection 在选择器里是一个 Tab。`collections` 里的第一个就是默认打开的那个，tenon 里是 `ph`。要哪些集，到 [icon-sets.iconify.design](https://icon-sets.iconify.design) 挑，记下 `prefix`，装对应的 `@iconify-json/<prefix>`。存下来的值带前缀，比如 `ant-design:home-outlined`，所以不管当初在哪个 Tab 选的，`AppIcon` 都能对上号。
+### TenonAdmin 模板的注册方式
 
-如果你**根本不调** `setupIconPicker`，包自带一套 Lucide 作兜底，导入即用。它把 `@iconify-json/lucide` 列为运行时依赖。tenon 没走这条默认路，而是显式注册了 ph / lucide / ep / ant-design 四套。
+模板在 `web/src/lib/icons.ts` 的 `setupIcons()` 中通过 `registerCollections` 注册了四套图标库，排在第一位的 `lucide` 是选择器默认打开的标签页：
 
-## 塞进你自己的 SVG
+```ts
+import { lucideCollection, registerCollections, type IconCollection, type IconifyJSON } from 'tenon-naive-iconify-picker'
 
-设计给的图标不在任何 Iconify 集里，就注册成本地 SVG。Vite 下用 glob 把一个目录读成原始字符串，文件名去掉 `.svg` 就是图标名：
+const collections: IconCollection[] = [
+  lucideCollection,
+  { prefix: 'ph', name: 'Phosphor', loader: () => import('@iconify-json/ph/icons.json').then((m) => m.default as IconifyJSON) },
+  { prefix: 'ep', name: 'Element Plus', loader: () => import('@iconify-json/ep/icons.json').then((m) => m.default as IconifyJSON) },
+  { prefix: 'ant-design', name: 'Ant Design', loader: () => import('@iconify-json/ant-design/icons.json').then((m) => m.default as IconifyJSON) },
+]
+
+registerCollections(collections)
+```
+
+需要新增或删减图标集时，步骤如下：
+
+1. 在 [icon-sets.iconify.design](https://icon-sets.iconify.design) 查找目标图标库的前缀（`prefix`）。
+2. 执行 `npm i -D @iconify-json/<prefix>` 安装对应数据包（删减时卸载即可）。
+3. 在 `collections` 数组中增删对应的 `{ prefix, name, loader }` 配置项。
+
+每套图标集都会打包成独立的懒加载文件，只有用户打开对应标签页或首次渲染该集合中的图标时才加载。因为大型图标集体积较大（例如 Phosphor 约 946 KB gzip、Lucide 约 85 KB gzip），建议只注册项目实际需要的集合。
+
+## 接入本地 SVG 图标
+
+设计师提供的专属图标可以直接作为本地 SVG 注册。借助 Vite 的 `import.meta.glob` 批量读取原始 SVG 字符串并传给 `registerLocalIcons`：
 
 ```ts
 import { registerLocalIcons } from 'tenon-naive-iconify-picker'
 
 registerLocalIcons(
-  import.meta.glob('/src/assets/svg/*.svg', { query: '?raw', import: 'default', eager: true }),
+  import.meta.glob('/src/assets/svg/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>,
 )
-// src/assets/svg/star.svg  ->  存成 local:star
 ```
 
-tenon 把这一步并进了 `setupIcons()` 的 `localIcons` 选项，扫的就是 `web/src/assets/svg/*.svg`。往那个目录丢 SVG，重启 dev 就能在选择器的「本地」页看到它。
+- 文件名去掉 `.svg` 后缀即为图标名，例如 `src/assets/svg/star.svg` 会注册为 `local:star`。
+- TenonAdmin 模板默认在 `setupIcons()` 中自动扫描 `web/src/assets/svg/*.svg`。将新 SVG 放入该目录并重启开发服务器后，就能在选择器的「本地」标签页中看到并选用。
 
-## 文案与多语言
+## 离线与内网环境使用
 
-包里**不带任何 i18n 框架**。选择器上所有可见文字都来自一个 `labels` 对象，默认英文，你覆盖需要的键即可。tenon 的选择器封装就是把 vue-i18n 的文案算成 `labels` 传进去，代码在 `web/src/components/IconPicker/index.vue`。接 `computed` 之后，切语言时选择器文案跟着切：
+所有已注册的 Iconify 图标集和本地 SVG 都会随前端应用一起构建到静态资源中，运行时完全离线渲染，不会请求 `api.iconify.design` 等外部地址。
+
+TenonAdmin 模板在此基础上额外做了两项内网优化（源码见 `web/src/lib/icons.ts`）：
+
+1. **禁止未注册图标发外网请求**：启动时通过 `_api.setFetch(() => Promise.resolve(new Response('', { status: 404 })))` 拦截未命中的图标回退请求，防止内网环境长时间等待外网超时。
+2. **首屏常用图标子集预打包**：执行 `npm run dev` 或 `npm run build` 前会自动运行 `npm run gen:icons`，扫描源码和 `web/scripts/icon-manifest.json`，生成常用图标子集 `src/assets/icons.generated.json` 并在首屏同步注册，既保证菜单瞬间渲染，又避免首屏加载整套图标库。如果在后端菜单种子中新增了图标，同步补充到 `web/scripts/icon-manifest.json` 即可。
+
+::: warning 生产菜单不要依赖「在线」标签页
+选择器的「在线」标签页允许手动输入未打包的 Iconify 名称临时使用。这类图标没有打进本地包，在内网或离线环境下无法显示，正式菜单请始终从已注册图标集或「本地」标签页中选择。
+:::
+
+## 文案覆盖与国际化
+
+组件包本身不绑定任何国际化框架，默认显示英文文案。通过 `:labels` 传入自定义对象即可覆盖界面文字：
 
 ```vue
-<IconPicker v-model="icon" :labels="{ placeholder: '选择一个图标', title: '图标' }" />
+<IconPicker
+  v-model="icon"
+  :labels="{
+    placeholder: '请选择图标',
+    title: '选择图标',
+    search: '搜索图标名称',
+  }"
+/>
 ```
 
-可覆盖的键：`placeholder` / `title` / `search` / `local` / `online` / `onlinePlaceholder` / `use` / `offlineHint` / `loading` / `empty` / `more`。`more` 带 `{n}` 占位，渲染时替换成数量。
+支持覆盖的全部键名如下：
 
-## 在 tenon 之外用它
+- `placeholder`：输入框占位提示
+- `title`：弹窗标题
+- `search`：搜索框占位提示
+- `local`：「本地」标签页名称
+- `online`：「在线」标签页名称
+- `onlinePlaceholder`：在线输入框占位提示
+- `use`：使用按钮文案
+- `offlineHint`：离线状态提示文案
+- `loading`：图标集加载中文案
+- `empty`：无匹配结果提示
+- `more`：省略提示文案，需包含 `{n}` 占位符，组件渲染时会自动替换为剩余数量
 
-这是个独立包，也能装进别的 Vue 3 + Naive UI 项目。它不打包 Vue 和 Naive UI，以 peer 依赖提供：`vue ^3.3`、`naive-ui ^2.34`、`@iconify/vue ^4 || ^5`。样式由组件自动注入，不用单独 import CSS。它仅限浏览器，因为用到 `navigator.onLine` 和 `v-html`。而且选择器必须放在应用的 `<n-config-provider>` 内，主题变量才能解析。
+在 TenonAdmin 模板（`web/src/components/IconPicker/index.vue`）中，通过 `computed` 将 `vue-i18n` 文案映射到 `labels`，切换语言时即时生效；注意对带 `{n}` 占位符的 `more` 键原样透传 `'{n}'`，避免被 `vue-i18n` 提前消费：
 
-```bash
-npm i tenon-naive-iconify-picker
+```ts
+const labels = computed(() => ({
+  placeholder: props.placeholder || t('iconPicker.placeholder'),
+  title: t('iconPicker.title'),
+  search: t('iconPicker.search'),
+  local: t('iconPicker.local'),
+  online: t('iconPicker.online'),
+  onlinePlaceholder: t('iconPicker.onlinePlaceholder'),
+  use: t('iconPicker.use'),
+  offlineHint: t('iconPicker.offlineHint'),
+  loading: t('common.loading'),
+  empty: t('iconPicker.empty'),
+  more: t('iconPicker.more', { n: '{n}' }),
+}))
 ```
 
-## 接入完成后的检查
+## 验收检查与完整 API
 
-在菜单表单中选择一个内置图标并保存，侧栏与表格回显应使用同一个字符串值。再加入一个 `src/assets/svg/check.svg`，重启 dev 后应出现 `local:check`。最后在浏览器网络面板切到离线状态并刷新，已注册图标和本地 SVG 仍应显示；只有未注册的在线兜底图标可以失败。这样能同时验证存储契约、本地 SVG 注册和离线边界。
+接入完成后建议按以下三步验证：
 
-完整 props（`collections` / `localIcons` / `cap` / `clearable` 等）、`OfflineIcon` 的 API，以及 SSR / Nuxt 注意事项，见 [包 README](https://github.com/Tenon-Net/tenon-naive-iconify-picker/blob/main/README.zh-CN.md)。
+1. 在菜单表单中选择一个内置图标保存，确认侧栏、表格和表单回显使用同一个字符串值且渲染一致。
+2. 在 `src/assets/svg/` 下新增一个 `.svg` 文件并重启开发服务器，确认「本地」标签页中出现对应的 `local:<文件名>` 图标。
+3. 在浏览器开发者工具中开启离线模式（Offline）并刷新，确认已注册图标和本地 SVG 都能正常显示。
+
+关于图标在模板中的整体主题与布局接入，见[主题、图标与常用组件](/zh/frontend/appearance)；组件包完整的 Props（如 `collections`、`localIcons`、`cap`、`clearable`）与 `OfflineIcon` API 见 [tenon-naive-iconify-picker README](https://github.com/Tenon-Net/tenon-naive-iconify-picker/blob/main/README.zh-CN.md)。

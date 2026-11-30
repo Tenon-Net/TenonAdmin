@@ -1,4 +1,4 @@
-# 提交规范
+# Git 提交规范
 
 ::: tip 一句话版
 代码、注释、文档统一中文；**Git commit 信息一律用英文**，遵循 conventional-commit 格式：`type(scope): subject`。
@@ -10,10 +10,10 @@
 
 ## 格式
 
-```
+```text
 type(scope): subject
 
-[可选的正文,说明动机/影响,而不是复述 diff]
+[可选的正文，说明动机或影响，而不是复述 diff]
 ```
 
 - `type`：固定词表，见下方。
@@ -39,7 +39,7 @@ type(scope): subject
 
 ## 真实例子（取自本仓库历史）
 
-```
+```text
 fix(web,backend): gate every action button by button-level permission
 fix(web): hide permission-gated buttons for users without access
 feat: demo mode — block write operations for showcase deployments
@@ -56,7 +56,7 @@ docs: sync READMEs to zh-CN baseline, log 0.1.0 features
 
 - `scope` 可以是单个模块（`web`、`notice`、`menu`），也可以逗号并列多个（`web,backend`）。改动确实横跨两侧时就如实标注，不必强行归到一个。
 - 没有明确单一范围、或改动本身就是全局性的（比如整仓文档翻译、新增一个横切能力），省略 `scope`，直接 `type: subject`。
-- `subject` 允许用 `—`/`:`/括号做简短的补充说明，但整体仍是一句话，不要写成多句复合句。
+- `subject` 允许用破折号、冒号或括号做简短的补充说明，但整体仍是一句话，不要写成多句复合句。
 
 ## 正文（body）什么时候要写
 
@@ -73,5 +73,5 @@ docs: sync READMEs to zh-CN baseline, log 0.1.0 features
 - 提交信息写中文（哪怕代码注释是中文，commit 也要英文）。
 - `subject` 首字母大写或结尾加句号（遵循 conventional-commit 惯例，小写开头、无句号）。
 - 把多个不相关的改动塞进一个 commit，再用一个笼统的 `type` 概括（比如同时改了 `feat` 的功能和 `fix` 的缺陷）。应按语义拆成多个提交。
-- `type` 用仓库历史里没出现过的自造词（如 `update`、`change`）。语义已经被 `feat`/`fix`/`refactor` 等覆盖，新造词只会让历史不一致。
+- `type` 用仓库历史里没出现过的自造词（如 `update`、`change`）。语义已经被 `feat`、`fix`、`refactor` 等覆盖，新造词只会让历史不一致。
 :::

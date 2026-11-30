@@ -1,64 +1,49 @@
-# Frontend Permissions
+# Permission Control
 
-An action button stays hidden when the user lacks its permission, so the UI never starts a flow that must end in 403. Template buttons, row actions, and status switches all need to apply the same decision, even though they use different Vue APIs.
+Permission control in the Vue template hides or disables buttons based on the current user's API permissions, so users without access do not see actions they cannot run. Real security enforcement lives on the backend in the `[RolePermission]` filter—hiding elements in the UI never replaces server-side authorization.
 
-> Prerequisite: complete the [regular-role grant in the tutorial](/frontend/getting-started#_5-grant-access-to-a-regular-role).
+## Quick Start: Two Common Patterns
 
-## Gate the Refresh button first
+Every button permission check in the template uses the same underlying rule, with two ways to write it depending on where the control lives:
 
-Change the tutorial's Refresh button to:
+| Scenario | Recommended Approach | Behavior Without Permission |
+| --- | --- | --- |
+| Toolbar buttons and section triggers inside `<template>` | `v-auth` directive | Hides the element via `display: none` |
+| Table action column `render` functions and dropdown items | `authStore.hasPerm(code)` | Returns `null` to skip rendering, or filters out menu items |
+| Status switches (such as enable / disable) | `:disabled="!authStore.hasPerm(code)"` | Stays visible but disabled |
 
-```vue
-<n-button v-auth="'GET:/api/v1/sys/position/page'" :loading="loading" @click="load">
-  Refresh
-</n-button>
-```
+## The `v-auth` Directive in Templates
 
-The button appears for an account with the position query permission and disappears after that permission is removed and the account signs in again. A direct request must still receive 403. `v-auth` avoids a guaranteed failure in the UI, while the server rejects unauthorized access.
+`web/src/main.ts` registers the `v-auth` directive globally (implemented in `web/src/directives/auth.ts`), so you can use it directly in any component template.
 
-[![Check both the menu and endpoint permission in the role tree; the UI is Chinese](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
+### Single Code and Multi-Code Combinations
 
-## The big picture: two stores, split by what persists
-
-- **`user` store** (`src/stores/user.ts`) — holds tokens, session mode, and profile data. Body sessions persist access/refresh tokens and profile data. Cookie sessions persist only the `cookieSession` marker: access stays in memory, refresh stays in an HttpOnly cookie, and neither token enters Web Storage.
-- **`auth` store** (`src/stores/auth.ts`) — `modules`, `currentModuleId`, `defaultModuleId`, `menuTree`, `permissionCodes`, `permissionsLoaded`, `isSuperAdmin`, `routesReady`, plus the `homePath` and `hasPerm` getters. Declared `persist: { pick: ['currentModuleId'] }` — **only `currentModuleId` is persisted**.
-
-The two stores have different lifetimes. A body session survives reload through persisted tokens; a cookie session keeps only its marker and silently obtains a new access token from the HttpOnly refresh cookie. Permission codes, the menu tree, and `routesReady` reload on every boot because dynamic routes exist only in router memory. Persisting `routesReady: true` would skip reconstruction and send dynamic pages to 404. `currentModuleId` alone survives so the app can restore the previous module before `enterInitial()` fetches the remaining authorization state.
-
-## `v-auth`: the button-level directive in templates
-
-Registered globally in `main.ts`:
-
-```ts
-app.directive('auth', vAuth)
-```
-
-The toolbar buttons on a page are where it earns its keep. The real user-management page (`web/src/views/system/user/index.vue`) writes its toolbar like this:
+- **Single permission code**: pass one API permission code string; the element renders when matched.
+- **Array (default OR logic)**: the element renders if the user holds any code in the array.
+- **Array + `.and` modifier (AND logic)**: the element renders only when the user holds every code in the array.
 
 ```vue
-<template #toolbar>
+<template>
+  <!-- Single code: shown when the user can create users -->
   <n-button v-auth="'POST:/api/v1/sys/user'" type="primary" @click="openAdd">
     {{ t('common.add') }}
   </n-button>
-  <n-button
-    v-auth="'POST:/api/v1/sys/user/batch-delete'"
-    type="error"
-    :disabled="!hasSelection"
-    @click="batchDelete"
-  >
-    {{ t('common.batchDelete') }}
+
+  <!-- Multi-code OR: shown when the user can create OR edit users -->
+  <n-button v-auth="['POST:/api/v1/sys/user', 'PUT:/api/v1/sys/user/{id}']">
+    {{ t('common.manage') }}
+  </n-button>
+
+  <!-- Multi-code AND: shown only when the user can both list AND export users -->
+  <n-button v-auth.and="['GET:/api/v1/sys/user/page', 'GET:/api/v1/sys/user/export']">
+    {{ t('common.export') }}
   </n-button>
 </template>
 ```
 
-The directive value is the permission code for the endpoint behind that button. Besides a single string, it also accepts an array of codes (OR by default: show if any one matches) and an array with the `.and` modifier (AND: show only if all match):
+### Why Hide Instead of Removing from the DOM
 
-```vue
-<n-button v-auth="['a', 'b']">shown if a OR b matches</n-button>
-<n-button v-auth.and="['a', 'b']">shown only if a AND b match</n-button>
-```
-
-On mount, the directive creates a `watchEffect` that observes `authStore.hasPerm`. It reevaluates when permissions finish loading or change, and disposes the subscription on unmount:
+When `v-auth` mounts, it creates a `watchEffect` that reacts to `authStore.hasPerm()`:
 
 ```ts
 export const vAuth: Directive<HTMLElement, string | string[]> = {
@@ -79,81 +64,112 @@ export const vAuth: Directive<HTMLElement, string | string[]> = {
 }
 ```
 
-The directive uses `display: none` so the node can become visible when permission state changes. The node remains in the DOM, so it cannot be a security boundary. Real authorization always runs on the server in the `[RolePermission]` filter; the directive controls presentation only.
+When permission is missing, the directive sets `display: none` instead of removing the node from the DOM tree. If the user's permissions refresh or their role changes at runtime, previously hidden buttons reappear immediately. Because the element stays in the DOM and remains visible in browser DevTools, frontend checks control UI presentation only—unauthorized calls are always blocked on the server by `[RolePermission]`.
 
-## `hasPerm`: super admin passes / not-loaded hides / exact match
+## `authStore.hasPerm()` in Scripts and Render Functions
 
-The `v-auth` directive and the buttons in render functions go through the same getter, so the show/hide rule is collapsed into a single place:
+Template directives cannot be used inside `ProTable` column `render` functions or plain TypeScript logic. Call `useAuthStore().hasPerm(code)` directly instead.
 
-```ts
-hasPerm(state): (code: string) => boolean {
-  return (code) => (state.isSuperAdmin ? true : state.permissionsLoaded && state.permissionCodes.includes(code))
-},
-```
+### Inline Table Row Actions
 
-Three states:
-
-1. **Super admin (`isSuperAdmin`) → fail-open.** Everything is shown, echoing the `sadm`-claim bypass in the backend's `[RolePermission]`.
-2. **Permission codes not loaded yet (`permissionsLoaded === false`) → fail-closed.** Every gated button is hidden. The guard awaits `enterInitial`, so an ordinary login has no flicker window before the codes arrive. If `/personal/permissions` fails, initialization stops and the error page appears instead of the business portal. The getter still denies an unknown state, preventing unauthorized buttons from appearing briefly during initialization or after a store reset.
-3. **Loaded regular user → exact match against `permissionCodes`.** An empty set means no grants and cannot match a permission code. Super-admin status lives in the separate `isSuperAdmin` field and must never be inferred from whether the permission set is empty.
-
-## Spreading the gate across every action button
-
-`v-auth` is template syntax and works only inside `<template>`. Inline row actions such as edit, delete, copy, reset password, force logout, and restore are assembled with `h()` in a column `render` function, outside the directive's reach. Those render functions call `authStore.hasPerm(code)` directly: a match creates the button and a miss returns `null`. The API differs, but both paths use the same store decision.
-
-The user-management page's operations column is the canonical form:
+In the user management page (`web/src/views/system/user/index.vue`), the action column creates a button only when permitted and returns `null` otherwise:
 
 ```ts
-// web/src/views/system/user/index.vue — operations column
+const authStore = useAuthStore()
+
 render: (r) =>
-  h(NSpace, { size: 4 }, () => [
+  h(NSpace, { size: 4, wrap: false }, () => [
     authStore.hasPerm('PUT:/api/v1/sys/user/{id}')
-      ? h(NButton, { onClick: () => openEdit(r) }, () => t('common.edit'))
+      ? h(NButton, { size: 'small', quaternary: true, onClick: () => openEdit(r) }, () => t('common.edit'))
       : null,
-    authStore.hasPerm('PUT:/api/v1/sys/user/{id}/password')
-      ? h(NButton, { onClick: () => openReset(r) }, () => t('user.resetPassword'))
-      : null,
-    // No delete button on a super-admin row: no permission for it, and it guards against accidents; regular users toggle by the DELETE code
+    // Super-admin rows cannot be deleted; regular rows follow the delete permission
     r.isSuperAdmin || !authStore.hasPerm('DELETE:/api/v1/sys/user/{id}')
       ? null
-      : h(NPopconfirm, { onPositiveClick: () => remove(r) }, {
-          trigger: () => h(NButton, { type: 'error' }, () => t('common.delete')),
-          default: () => t('user.deleteConfirm', { name: r.name }),
-        }),
-  ]),
+      : h(
+          NPopconfirm,
+          { onPositiveClick: () => remove(r) },
+          {
+            trigger: () => h(NButton, { size: 'small', quaternary: true, type: 'error' }, () => t('common.delete')),
+            default: () => t('user.deleteConfirm', { name: r.name }),
+          },
+        ),
+  ])
 ```
 
-When there are too many actions for one row (the org page collapses four into "Edit + More ▾"), each option in the dropdown is filtered by code too, and if none survive the dropdown simply isn't rendered:
+### Filtering Dropdown Menu Items
+
+When multiple actions are grouped into a "More" dropdown (as in `web/src/views/system/org/index.vue`), filter each item by permission first. If nothing remains after filtering, skip rendering the dropdown altogether:
 
 ```ts
-// web/src/views/system/org/index.vue — operations column
 const dropdownOptions = [
   authStore.hasPerm('POST:/api/v1/sys/org/add') ? { key: 'addChild', label: t('org.addChild') } : null,
   authStore.hasPerm('POST:/api/v1/sys/org/{id}/copy') ? { key: 'copy', label: t('org.copy') } : null,
   authStore.hasPerm('DELETE:/api/v1/sys/org/{id}') ? { key: 'delete', label: t('common.delete') } : null,
-].filter((o) => o !== null)
-// ...
-dropdownOptions.length ? h(NDropdown, { options: dropdownOptions }) : null
+].filter((item) => item !== null)
+
+// Render the dropdown trigger only when at least one option is available
+dropdownOptions.length ? h(NDropdown, { options: dropdownOptions, onSelect }) : null
 ```
 
-Not every gate is a hide. A button like an enable/disable switch is better disabled than hidden — hide it and the user assumes the feature doesn't exist; disable it and you're telling them "there's a switch here, you just can't work it." So the status column's `StatusSwitch` wires the permission into `disabled`:
+### Prefer Disabling Status Switches
+
+Even without edit access, users usually still need to see whether a record is enabled or disabled. Bind the permission check to `disabled` so the state stays visible while preventing changes:
 
 ```ts
-// web/src/views/system/user/index.vue — status column
 h(StatusSwitch, {
   value: r.enabled,
-  // Super admin can't be disabled (prevents self-lockout — disable it and there's no way back from the UI, and the backend protects it too); no enable/disable permission is likewise greyed out
+  // Super admins cannot be disabled to avoid self-lockout; disable as well when lacking permission
   disabled: r.isSuperAdmin || !authStore.hasPerm('PUT:/api/v1/sys/user/{id}/enabled'),
   request: (next: boolean) => userApi.setEnabled(r.id, next),
 })
 ```
 
-## The permission-code convention
+### The Three Evaluation Rules of `hasPerm()`
 
-A permission code is the normalized route itself — `{METHOD}:/{route template}` (for example, `GET:/api/v1/ping`) — so there is no second vocabulary to synchronize. On portal entry, `useModule().enterInitial()` uses one `Promise.all` to fetch the module list, permission codes, and personal profile in parallel. Startup state is committed and `permissionsLoaded` becomes true only after all three succeed; any failure aborts initialization. A still-valid session enters the static error page and retries the original address, while an invalid session returns to login, so the portal never renders with a partially initialized permission state.
+Both `v-auth` and application scripts share the same getter (see `web/src/stores/auth.ts`):
 
-Since the permission code *is* the route, the frontend has no reason to invent its own permission vocabulary. This also draws the line between the two ends cleanly: the frontend only decides button show/hide and disable by code, while the backend computes and enforces that same code — how it normalizes a route into a permission code, and how `[RolePermission]` validates the session and the grant, is in the [Request Pipeline](/backend/request-pipeline); the design around swapping the authorization step (a different permission computation, a different session check) is in the [Replaceability Model](/backend/replaceability).
+```ts
+hasPerm(state): (code: string) => boolean {
+  return (code) => (state.isSuperAdmin ? true : state.permissionsLoaded && state.permissionCodes.includes(code))
+}
+```
 
-## Verify with two accounts
+Evaluation proceeds in this order:
 
-Use one role that has the target permission and one that does not. The first should see the action and complete it; the second should not see ordinary action buttons, while protected status switches should remain disabled. Then call the same backend endpoint directly and confirm that the unprivileged account still receives 403. The UI check finds missing gates, while the direct request proves that enforcement remains on the server.
+1. **Super admin (`isSuperAdmin === true`)**: immediately returns `true`, matching the backend super-admin claim (`sadm`) bypass.
+2. **Permissions not loaded (`permissionsLoaded === false`)**: always returns `false`. The router guard waits for permissions to finish loading before entering business pages; even during initialization or after a store reset, gated buttons stay hidden by default so unauthorized controls never flicker on screen.
+3. **Loaded regular user**: performs an exact match against `permissionCodes`. An empty array means no API permissions and is never treated as super admin.
+
+## Permission Code Format and State Storage
+
+### Permission Code Format
+
+TenonAdmin does not maintain a separate abstract permission vocabulary. Each permission code is the normalized backend route template itself in the form `{HTTP_METHOD}:/{route-template}`, for example:
+
+- `GET:/api/v1/sys/user/page`
+- `POST:/api/v1/sys/user`
+- `PUT:/api/v1/sys/user/{id}`
+- `DELETE:/api/v1/sys/user/{id}`
+
+Route parameter placeholders such as `{id}` must match the backend controller route template verbatim, or the check will not match. Permissions are assigned through the permission tree under role management:
+
+[![Check both menu and API permissions in the role permission tree](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
+
+### Separating Auth Session from Permission State
+
+The template splits authentication state and authorization state into two Pinia stores with different persistence policies:
+
+- **`user` store (`web/src/stores/user.ts`)**: holds tokens, session mode, and user profile. Body sessions persist tokens and profile data; Cookie sessions persist only the `cookieSession` flag, keeping the access token in memory and the refresh token in an HttpOnly cookie.
+- **`auth` store (`web/src/stores/auth.ts`)**: holds the module list (`modules`), active module (`currentModuleId`), menu tree (`menuTree`), permission code list (`permissionCodes`), load flag (`permissionsLoaded`), super-admin flag (`isSuperAdmin`), and dynamic-route readiness flag (`routesReady`).
+
+The `auth` store persists only `currentModuleId` so a page reload restores the last active module. On every boot, `useModule().enterInitial()` refetches permission codes and the menu tree and rebuilds dynamic routes. This prevents stale cached permissions after role changes and prevents 404 errors caused by skipping dynamic route registration after a reload. If any critical initialization call fails, a valid session redirects to an error page with a retry button rather than rendering a partially authorized page.
+
+For backend route normalization rules and the `[RolePermission]` filter, see [Request Pipeline](/backend/request-pipeline); to customize permission evaluation or session checks, see [Replaceability Model](/backend/replaceability).
+
+## Pre-Release Verification
+
+Before shipping a new page, test its permission gates with two accounts—one granted the target permission and one without it:
+
+1. The permitted account sees toolbar buttons and inline row actions and can submit changes cleanly.
+2. The unprivileged account does not see unauthorized buttons, protected status switches are disabled, and no empty "More" button appears when all dropdown items are filtered out.
+3. Calling the backend endpoint directly with the unprivileged account's credentials returns HTTP 403, confirming that enforcement happens on the server.

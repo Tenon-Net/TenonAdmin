@@ -1,37 +1,49 @@
 # Frontend Permissions
 
-A button the user has no right to never renders. React has no directive system, so Vue's `v-auth` becomes a component here, `<Can>`: it renders its children on a matching permission code and returns `null` otherwise, so the button never enters the virtual DOM. How this gate is built comes down to two things — where the authorization state lives, and how the decision is computed.
+TenonAdmin uses normalized backend routes—such as `POST:/api/v1/sys/user`—directly as permission codes, so the frontend and backend share one vocabulary without maintaining an extra mapping table. In `web-react/`, button- and section-level access control runs through the `<Can>` component and the `useHasPerm()` hook: authorized content renders normally, while unauthorized content returns `null` and never enters the DOM.
 
-> Prerequisite: complete the [regular-role grant in the tutorial](/frontend-react/getting-started#_5-grant-access-to-a-regular-role).
+::: warning Frontend permissions only control the UI
+`<Can>` and `useHasPerm()` only hide or disable controls that the current user cannot invoke. Authoritative access checks always run on the server via the `[RolePermission]` filter, and unauthorized requests receive HTTP 403 even if the UI is bypassed.
+:::
 
-## Gate the Refresh button first
+## Quick Usage: `<Can>` and `useHasPerm()`
 
-Import `Can` in the tutorial page and wrap its Refresh button:
+### 1. Wrapping Gated Buttons with `<Can>`
+
+The most common pattern is showing or hiding toolbar buttons by permission code (implementation in `web-react/src/components/Can.tsx`):
 
 ```tsx
-<Can code="GET:/api/v1/sys/position/page">
-  <Button loading={loading} onClick={() => void load()}>Refresh</Button>
+import { Button } from 'antd'
+import { Can } from '@/components/Can'
+
+// Single permission code
+<Can code="POST:/api/v1/sys/user">
+  <Button type="primary" onClick={openAdd}>Add</Button>
+</Can>
+
+// Multiple codes: renders if any code matches (OR by default)
+<Can code={['PUT:/api/v1/sys/user/{id}', 'DELETE:/api/v1/sys/user/{id}']}>
+  <Button>Manage</Button>
+</Can>
+
+// Pass `every` to require all codes to match (AND)
+<Can code={['GET:/api/v1/sys/user/page', 'POST:/api/v1/sys/user/export']} every>
+  <Button>Export Users</Button>
 </Can>
 ```
 
-The button renders with the position query permission and disappears after that permission is removed and the account signs in again. A direct request must still receive 403. `<Can>` shapes the interaction; the server remains the authorization boundary.
-
-[![Check both the menu and endpoint permission in the role tree; the UI is Chinese](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
-
-## The big picture: two stores, split by what persists
-
-- **`user` store** (`src/stores/user.ts`) — holds tokens, session mode, the CSRF flag, and profile data. Body sessions persist access/refresh tokens and profile data. Cookie sessions persist only mode, the CSRF flag, and profile data; access stays in memory and refresh stays in an HttpOnly cookie.
-- **`auth` store** (`src/stores/auth.ts`) — `modules`, `currentModuleId`, `defaultModuleId`, `menuTree`, `permissionCodes`, `permissionsLoaded`, `isSuperAdmin`, `routesReady`. The decision runs through the `hasPerm` pure function and the `useHasPerm` hook, not a Vue-style store getter. Its persist `partialize` keeps only `currentModuleId`.
-
-The stores have different lifetimes. A body session survives reload through persisted tokens; a cookie session uses its HttpOnly refresh cookie to obtain a new access token. Permission codes, the menu tree, and `routesReady` reload on every boot because dynamic routes exist only in memory. Persisting `routesReady: true` would skip reconstruction and send dynamic pages to 404. `currentModuleId` alone survives so the guard can restore the previous app before loading the remaining authorization state.
-
-## `<Can>`: no directive, gate with a component
-
-React has no directive system, so protected content is passed as `children` to `<Can>`:
+The implementation of `<Can>` is minimal:
 
 ```tsx
-// web-react/src/components/Can.tsx
-export function Can({ code, every = false, children }: { code: string | string[]; every?: boolean; children: ReactNode }) {
+export function Can({
+  code,
+  every = false,
+  children,
+}: {
+  code: string | string[]
+  every?: boolean
+  children: ReactNode
+}) {
   const has = useHasPerm()
   const codes = Array.isArray(code) ? code : [code]
   const ok = every ? codes.every(has) : codes.some(has)
@@ -39,26 +51,55 @@ export function Can({ code, every = false, children }: { code: string | string[]
 }
 ```
 
-A single string is the common form; it also takes an array of codes: OR by default (`some`, show if any matches), and AND with the `every` prop (show only if all match). The real user-management page (`web-react/src/views/system/user/index.tsx`) writes its toolbar like this:
+When the check fails, `<Can>` returns `null`, so React does not create DOM nodes for the gated elements.
+
+### 2. Handling Complex Conditions and Disabled States with `useHasPerm()`
+
+In table action columns, dropdown menus, or status switches, you often need to combine permission codes with row-level business state (for example, disallowing deletion or disabling of a super-admin row). Call `useHasPerm()` once at the top of the component to get the predicate function:
 
 ```tsx
-<Can code="POST:/api/v1/sys/user">
-  <Button type="primary" onClick={openAdd}>{t('common.add')}</Button>
-</Can>
-<Can code="POST:/api/v1/sys/user/batch-delete">
-  <Button danger disabled={!batch.hasSelection} onClick={batch.run}>{t('common.batchDelete')}</Button>
-</Can>
+import { Button, Dropdown, Space, type MenuProps } from 'antd'
+import { useHasPerm } from '@/stores/auth'
+import { StatusSwitch } from '@/components/StatusSwitch'
+
+const has = useHasPerm()
+
+// 1. Combine permission codes with business conditions (e.g., super-admin rows cannot be deleted)
+const canEdit = has('PUT:/api/v1/sys/user/{id}')
+const canDelete = !record.isSuperAdmin && has('DELETE:/api/v1/sys/user/{id}')
+
+// Action column rendering
+<Space size={4}>
+  {canEdit && <Button type="link" size="small" onClick={() => openEdit(record)}>Edit</Button>}
+  {canDelete && <Button type="link" size="small" danger onClick={() => handleDelete(record)}>Delete</Button>}
+</Space>
+
+// 2. Filter dropdown items by permission; hide the "More" button when empty
+const moreItems = ([
+  has('POST:/api/v1/sys/org/add') ? { key: 'addChild', label: 'Add Child' } : null,
+  has('DELETE:/api/v1/sys/org/{id}') ? { key: 'delete', label: 'Delete', danger: true } : null,
+] as MenuProps['items'])!.filter(Boolean)
+
+{moreItems.length > 0 && (
+  <Dropdown menu={{ items: moreItems, onClick: onMore }} trigger={['click']}>
+    <Button type="link" size="small">More</Button>
+  </Dropdown>
+)}
+
+// 3. Disable status switches instead of hiding them by wiring the check into `disabled`
+<StatusSwitch
+  value={record.enabled}
+  disabled={record.isSuperAdmin || !has('PUT:/api/v1/sys/user/{id}/enabled')}
+  request={(next) => userApi.setEnabled(record.id, next)}
+  onChange={reload}
+/>
 ```
 
-On a miss, `<Can>` returns `null`, so React never renders the subtree and the button never enters the DOM. Vue's `v-auth` retains the node and toggles `display`; React does not create it. Both reevaluate when authorization state changes.
+To check permissions outside a React component (such as in a plain utility function), call the pure function `hasPerm(useAuthStore.getState(), code)` directly.
 
-`<Can>` subscribes to permission fields through `useHasPerm()`, so a code change rerenders the gate. Vue reaches the same result through `watchEffect`, updating the visibility of its existing DOM node.
+## Permission Evaluation Rules: `hasPerm`
 
-Don't mistake `<Can>` for a security boundary. The real authorization decision always happens server-side; the backend's `[RolePermission]` filter is the authority. This component is UX only, keeping buttons the user can't use out of sight.
-
-## `hasPerm`: super admin passes / not-loaded hides / exact match
-
-`<Can>` and the buttons that check permissions imperatively in operation columns go through the same decision, so the show/hide rule collapses into one place:
+`<Can>`, `useHasPerm()`, and out-of-component checks all share the pure `hasPerm` function in `web-react/src/stores/auth.ts`:
 
 ```ts
 export function hasPerm(
@@ -69,86 +110,53 @@ export function hasPerm(
 }
 ```
 
-It's a pure function rather than a selector returning a closure, and zustand forces that. A zustand selector runs on every render, and its result is compared with the previous one via `Object.is`. A selector returning a freshly built function reads as "changed" every time, which loops into infinite re-rendering. So the decision lives in this pure function; reactive use inside components goes through `useHasPerm()`, and outside components you call `hasPerm(useAuthStore.getState(), code)` directly.
+The rule covers three states:
 
-`useHasPerm()` subscribes to three fine-grained fields (`isSuperAdmin`, `permissionsLoaded`, `permissionCodes`), not the whole store. Otherwise any unrelated field like `menuTree` or `routesReady` changing would re-render every permission-gated button on the page.
+1. **Super admin (`isSuperAdmin === true`)**: always allowed, matching the backend super-admin claim bypass.
+2. **Permissions not yet loaded (`permissionsLoaded === false`)**: always returns `false` for regular users (fail-closed, hiding gated buttons) so a failed permission request never exposes unauthorized controls.
+3. **Loaded regular user**: checks whether `permissionCodes` contains the exact `code`. When `permissionCodes` is empty, all gated buttons stay hidden; because super-admin status is tracked by the separate `isSuperAdmin` flag, an empty permission list is never mistaken for a super admin.
 
-Three states:
+### Why `hasPerm` and `useHasPerm()` Are Separate
 
-1. **Super admin (`isSuperAdmin`) → fail-open.** Everything is shown, echoing the `sadm`-claim bypass in the backend's `[RolePermission]`.
-2. **Permission codes not loaded yet (`permissionsLoaded === false`) → fail-closed.** Every gated button is hidden first. This isn't a corner case to wave off. The guard `await`s `enterInitial`, so a normal login never hits a flicker window with permissions missing. What fail-closed really guards against is `/personal/permissions` failing to fetch. When you don't actually know whether a user has a permission, wrongly saying "yes" is far worse than wrongly saying "no." Treating "not loaded" as "has permission" would flash every gated button into view and then vanish it, including the ones the user has no right to.
-3. **Loaded regular user → exact match against `permissionCodes`.** An empty `permissionCodes` matches no code, so gated buttons all stay hidden. Super admin and an empty permission set are carried by two independent fields (`isSuperAdmin` and `permissionCodes`), so an empty set can never be mistaken for super admin and accidentally unlock everything.
+Zustand compares selector return values with `Object.is` on every render. Returning a newly created closure from a selector triggers infinite re-renders. `auth.ts` therefore keeps the logic in the pure `hasPerm` function, while `useHasPerm()` subscribes only to `isSuperAdmin`, `permissionsLoaded`, and `permissionCodes` and wraps the lookup in `useCallback`. Changes to unrelated fields such as `menuTree` or `routesReady` will not cause permission-gated buttons across the page to re-render unnecessarily.
 
-## Spreading the gate across every action button
+## Where Permission Data Comes From and How It Persists
 
-Wrapping toolbar buttons in `<Can>` is enough, but a row's inline action buttons mostly don't go through `<Can>`; they call the predicate from `useHasPerm()` directly. The reason is that operation columns often stack a check on top of the permission code — a super-admin row gets no delete, no disable (self-lockout protection) — and folding that judgment together with the code into one predicate reads cleaner than nesting two conditions in JSX.
+Authentication and authorization state are split across two Zustand stores by lifetime:
 
-Grab the predicate once at the top of the component:
+| Store | Path | Responsibilities | Persistence |
+|---|---|---|---|
+| `user` store | `src/stores/user.ts` | Tokens, session mode (`body` / `cookie`), CSRF flag, and user profile info (including the login snapshot `isSuperAdmin`) | Body token mode persists tokens and user info; cookie session mode persists only session mode, CSRF flag, and user info—`accessToken` stays in memory and `refreshToken` is held in an HttpOnly cookie |
+| `auth` store | `src/stores/auth.ts` | App list, current app ID, default app ID, menu tree, `permissionCodes`, `permissionsLoaded`, `isSuperAdmin`, `routesReady` | Persists only `currentModuleId`; all other fields live in memory |
 
-```ts
-const has = useHasPerm()
-```
+Persisting only `currentModuleId` is deliberate: dynamic routes and permission codes must be re-fetched on every page reload so permission changes take effect promptly and `routesReady: true` is never restored from `localStorage` without rebuilding routes (which would cause 404s).
 
-The user page keeps these combined predicates in `userForm.ts`, leaving the operation column to consume a final boolean:
+### How Portal Initialization Loads Permission Data
 
-```ts
-// web-react/src/views/system/user/userForm.ts
-export const canEdit = (_r: { isSuperAdmin: boolean }, has: (c: string) => boolean) =>
-  has('PUT:/api/v1/sys/user/{id}')
+After sign-in or a hard refresh, the `Protected` guard invokes `enterInitial()` in `web-react/src/composables/useModule.ts`. It fires **3 requests** in parallel, then resolves the target app and sends a **4th request** for the menu tree:
 
-// Delete: never on a super-admin row (self-lockout protection), on top of the delete code.
-export const canDelete = (r: { isSuperAdmin: boolean }, has: (c: string) => boolean) =>
-  !r.isSuperAdmin && has('DELETE:/api/v1/sys/user/{id}')
-```
+1. **`personalApi.modules()`**: fetches available apps and the default app ID. If this fails, portal initialization aborts, clears session state, and redirects to the login page.
+2. **`personalApi.permissions()`**: fetches the permission code list. On success, writes `permissionCodes` and sets `permissionsLoaded` to `true`; on failure, degrades locally without blocking entry—`permissionsLoaded` stays `false`, keeping gated buttons hidden for regular users.
+3. **`personalApi.profile()`**: fetches the latest profile and `isSuperAdmin` flag. On failure, degrades locally and reuses the `userInfo.isSuperAdmin` snapshot from login (defaulting to `false` if no snapshot exists).
+4. **`personalApi.menu(moduleId)`**: once app selection resolves to the sole app, the last remembered app, or the default app, `enter(moduleId)` fetches its menu tree and sets `menuTree` and `routesReady: true`.
 
-The column's render only asks "can I," emitting the button on a hit:
+For complete portal selection and route-guard behavior, see [Multi-App Portal and Route Guards](/frontend-react/portal-guards).
 
-```tsx
-// web-react/src/views/system/user/index.tsx — operations column
-render: (_, r) => (
-  <Space size={4}>
-    {canEdit(r, has) && <Button type="link" size="small" onClick={() => openEdit(r)}>{t('common.edit')}</Button>}
-    {canReset(r, has) && <Button type="link" size="small" onClick={() => openReset(r)}>{t('user.resetPassword')}</Button>}
-    {canDelete(r, has) && <Button type="link" size="small" danger onClick={() => handleDelete(r)}>{t('common.delete')}</Button>}
-  </Space>
-),
-```
+## Permission Code Format and End-to-End Verification
 
-When there are too many actions for one row (the org page collapses everything but edit into "More ▾"), each dropdown option is filtered by code too, and if none survive the dropdown isn't rendered:
+Endpoint permission codes map one-to-one to backend route templates using `{HTTP_METHOD}:/{route_template}`, for example:
 
-```tsx
-// web-react/src/views/system/org/index.tsx — operations column
-const moreItems = ([
-  has('POST:/api/v1/sys/org/add') ? { key: 'addChild', label: t('org.addChild') } : null,
-  has('POST:/api/v1/sys/org/{id}/copy') ? { key: 'copy', label: t('org.copy') } : null,
-  has('DELETE:/api/v1/sys/org/{id}') ? { key: 'delete', label: t('common.delete'), danger: true } : null,
-] as MenuProps['items'])!.filter(Boolean)
-// ...
-{moreItems!.length > 0 && (
-  <Dropdown menu={{ items: moreItems, onClick: onMore }} trigger={['click']}>
-    <Button type="link" size="small">{t('common.more')}</Button>
-  </Dropdown>
-)}
-```
+- Paginated query: `GET:/api/v1/sys/user/page`
+- Create record: `POST:/api/v1/sys/user`
+- Update by ID: `PUT:/api/v1/sys/user/{id}`
+- Delete by ID: `DELETE:/api/v1/sys/user/{id}`
 
-Not every gate is a hide. A button like an enable/disable switch is better disabled than hidden: hide it and the user assumes the feature doesn't exist, disable it and you're telling them "there's a switch here, you just can't work it." So the status column's `StatusSwitch` wires the permission into `disabled`, with the same combined predicate behind it (no disable on a super-admin row, on top of the enable/disable code):
+[![Role permissions configuration UI](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
 
-```tsx
-// web-react/src/views/system/user/index.tsx — status column
-<StatusSwitch
-  value={r.enabled}
-  disabled={!canToggleEnabled(r, has)}
-  request={(next) => userApi.setEnabled(r.id, next)}
-  onChange={reload}
-/>
-```
+After implementing a new feature, verify it with two regular test roles—one granted the menu and endpoint permissions, and one without them:
 
-## The permission-code convention
+1. Sign in with the authorized account and confirm that the menu, toolbar buttons, and row actions appear and work.
+2. Sign in with the unauthorized account and confirm that regular gated buttons are hidden and protected status switches are disabled.
+3. Call the backend endpoint directly with the unauthorized account's token and confirm the server returns HTTP 403.
 
-A permission code is the normalized route itself — `{METHOD}:/{route template}` (for example, `GET:/api/v1/ping`) — with no separate vocabulary to synchronize. On portal entry, `enterInitial()` runs two requests in parallel. `GET /personal/permissions` fetches the code set and sets `permissionsLoaded` only on success; a failure leaves it false, so ordinary permission gates fail closed. `GET /personal/profile` supplies the super-admin flag. If that request fails, the store retains the user snapshot from login, or treats the account as ordinary when no snapshot exists.
-
-Since the permission code *is* the route, the frontend has no reason to invent its own permission vocabulary, and the division between the two ends is clean: the frontend only decides button show/hide and disable by code, while the backend computes and enforces that same code. How it normalizes a route into a permission code, and how `[RolePermission]` validates the session and the grant, is in the [Request Pipeline](/backend/request-pipeline). The design around swapping the authorization step — a different permission computation, a different session check — is in the [Replaceability Model](/backend/replaceability).
-
-## Verify with two accounts
-
-Use one role that has the target permission and one that does not. The first should see the action and complete it; the second should not see ordinary action buttons, while protected status switches should remain disabled. Then call the same backend endpoint directly and confirm that the unprivileged account still receives 403. The UI check covers `<Can>`, render predicates, and disabled states; the direct request proves that enforcement remains on the server.
+For backend permission discovery and `[RolePermission]` enforcement details, see [Request Pipeline](/backend/request-pipeline) and [Replaceability Model](/backend/replaceability).

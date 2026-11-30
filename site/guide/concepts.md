@@ -1,75 +1,100 @@
 # Core Concepts
 
-For customer management, order management, and similar applications, TenonAdmin supplies shared capabilities such as accounts, roles, menus, and permissions. Your project owns customer fields, order rules, and business pages. Understanding that boundary helps you decide whether a requirement belongs in business code or a framework extension.
+Mixing framework code with business code is the fastest way to make an admin system painful to upgrade later. In TenonAdmin, the framework owns shared infrastructure—accounts, roles, menus, and permissions—while your project owns business fields, rules, and pages. Getting clear on the five concepts below makes everything that follows much easier.
 
-## Why not just another admin template
+## What the framework handles vs. what you write
 
-The backend integrates into your ASP.NET Core project through NuGet. The documentation calls these shared backend capabilities the *kernel*. The *host* is the application that starts them. A *business assembly* is a compiled module containing your entities, services, or controllers.
+Many open-source admin projects expect you to clone the entire repository and edit its source code directly. TenonAdmin ships its backend capabilities as NuGet packages instead: you install them into your own ASP.NET Core project and write only your business code.
 
-The frontend is delivered as a source template. Choose Vue or React and add pages to it; you do not need both. Backend updates arrive through NuGet, while frontend updates require merging or migrating upstream changes.
+- **Provided by the framework**: user and organization management, role and menu permissions, data-scope filtering, JWT authentication and session management, dictionaries and system settings, operation logs, and scheduled jobs.
+- **Owned by your project**: business entities such as customers, orders, and products, along with their service logic, API controllers, and frontend pages.
 
-For customer management, the framework handles sign-in and permission checks while you implement the customer entity, endpoints, and list page. Register the assembly containing your entities and controllers in `ApplicationAssemblies` so the framework can discover them. Follow [Add a Business Module](/guide/business-module) for the steps.
+Upgrading the backend usually means bumping the NuGet package version. The frontend ships as two independent source templates—Vue and React. Pick one, add your business pages inside it, and ignore the other.
 
-## Users, roles, and data permissions
+You will see three terms come up throughout the documentation:
 
-Role permissions determine which operations a user can perform. Data permissions determine which records they can access. Configure both separately.
+- **Kernel**: the set of backend NuGet packages provided by TenonAdmin.
+- **Host**: your own ASP.NET Core startup project (the one containing `Program.cs`).
+- **Application assemblies**: the assemblies containing your own entities, services, and controllers. Once you register them in `ApplicationAssemblies`, the framework discovers your tables and controller routes automatically. See [Build a Backend Module](/guide/business-module).
 
-| Business question | Concept | Customer management example |
+## Role permissions and data permissions
+
+Admin systems have two distinct permission layers that must be understood and configured separately:
+
+- **Role permissions (what a user can do)**: controls whether a user can open a page, click a button, or call an endpoint.
+- **Data permissions (which rows a user can see)**: controls which database records are returned when calling the same query endpoint.
+
+Take a Customer Management screen as an example: both a sales rep and a sales manager can open the same customer list and create customers. However, the sales rep only sees customers they created, the sales manager sees everyone's customers in their department, and the finance director sees customers across the entire company. Same role permissions, different data permissions.
+
+| Business question | Concept | Customer Management example |
 |---|---|---|
-| Who is using the system? | User | A sales employee's account |
-| Which pages and operations are available? | Roles, menus, and endpoint permissions | View customers without permission to delete them |
-| Which records are accessible? | Role data scope | Self, own organization, organization and descendants, selected organizations, or all |
-| Where does a record belong? | Creator and creating organization | The framework fills these audit fields when a record is created |
+| Who is signing in? | User | Login account of a sales rep or manager |
+| Which pages and APIs can they access? | Roles, menus, and API permissions | Can view and create customers, but cannot delete them |
+| Which rows appear in the same list? | Role data scope | Self only, own org, own org and sub-orgs, selected orgs, or all |
+| Which department owns this record? | Creator org and creator user | Automatically populated from the current user's org and ID on insert |
 
-RBAC means role-based access control: grant permissions to roles, then assign roles to users. A sales manager and a sales employee can open the same customer list while having different data scopes.
+TenonAdmin uses Role-Based Access Control (RBAC): you assign menus, buttons, and data scopes to roles, then assign roles to users.
 
-Menus and buttons control visible entry points. Backend endpoints still check permissions independently; hiding a button is not authorization. Test with a regular user too, because the super administrator bypasses role permission checks.
+::: tip Hiding a button is not security
+Frontend menus and buttons only control what appears in the UI. Every protected backend endpoint verifies permissions independently, so anyone bypassing the UI with direct HTTP requests is still blocked. During development and testing, always test permissions with a regular user account—the super administrator bypasses role permission checks.
+:::
 
-## Request pipeline
+## What happens during a request
 
-Opening a customer list leads to these checks:
+When a user opens the customer list in the browser, the request moves through four stages on the backend:
 
-1. **Identify the user**: the frontend sends an access token obtained during sign-in. The backend validates the token and session; invalid authentication returns `401`.
-2. **Check the operation**: endpoints marked with `[RolePermission]` use normalized routes as permission codes, such as `GET:/api/v1/sample/doc`. Administrators grant the matching permission through role management.
-3. **Resolve the data scope**: the framework combines records allowed by the user's roles into `IDataScopeContext`. Queries that support data scopes filter records accordingly.
-4. **Return the result**: data and status normally use `Result<T>`. Numeric `ErrorCode` values identify business errors, and the frontend provides localized messages. Responses such as file downloads use their own format.
+1. **Authentication**: the frontend sends the `Bearer` token obtained at sign-in. The backend validates the token and session state, returning `401` immediately if the token has expired or the session has been revoked.
+2. **Role authorization**: controller actions marked with `[RolePermission]` automatically use their normalized route as the permission code, such as `GET:/api/v1/sample/doc`. If none of the user's roles has been granted that route, the backend returns `403`.
+3. **Data scope calculation**: the framework merges the data scopes of all roles assigned to the user and writes the result to `IDataScopeContext`. Subsequent queries against protected business tables automatically append the corresponding filter conditions.
+4. **Uniform response wrapping**: standard endpoints return a `Result<T>` envelope, and business errors return numeric `ErrorCode` values that the frontend translates into localized messages. Binary endpoints such as file downloads return the file stream directly.
 
-See [Request Pipeline](/backend/request-pipeline) for the detailed flow and extension points.
+For the full pipeline order and middleware extension points, see [Request Pipeline](/backend/request-pipeline).
 
-## Data layer conventions
+## Entity base classes, automatic auditing, and soft delete
 
-An entity is a C# type mapped to a database table. Tables without organization isolation normally inherit `BaseEntity`; tables that need data scopes inherit `DataEntity`. The framework accesses the database through `SqlSugarScope` and applies soft-delete and data-scope filters to supported queries.
+At the data layer, TenonAdmin accesses the database through `SqlSugarScope`. When creating a new business entity, choose its base class based on whether records need organization-level isolation:
 
-The framework fills fields such as `Id`, `CreateTime`, `CreateUserId`, `CreateOrgId`, `UpdateTime`, and `UpdateUserId` during creation and updates. Business code supplies fields such as customer names. Soft deletion marks records as deleted, and ordinary queries exclude them.
+- **Inherit `BaseEntity`**: for globally shared tables such as dictionaries, system settings, and product categories. Provides primary key `Id`, soft-delete flag, and creation/update audit fields.
+- **Inherit `DataEntity`**: for organization-scoped business tables such as customers, contracts, and expense claims. Extends `BaseEntity` with `CreateOrgId`, so queries automatically filter rows according to the current user's data scope.
 
-Query filtering does not secure every write operation. Use protected repository write paths and check record visibility before updating or deleting. Raw SQL and direct ORM writes need their own permission checks. See [Multi-Org Data Permissions](/backend/data-scope) for the boundaries.
+Your business code only needs to set domain fields like customer name or amount. The framework automatically populates and maintains these fields on insert and update:
 
-Record IDs use a snowflake generator. Instance `WorkerId` values must not conflict; see [Multi-Replica Deployment](/guide/deployment/docker) for automatic allocation and explicit configuration.
+- Primary key `Id` (generated with the Snowflake algorithm)
+- `CreateTime`, `CreateUserId`, `CreateOrgId`
+- `UpdateTime`, `UpdateUserId`
 
-## The replaceability model
+Soft delete is enabled by default: deleting a record sets its deletion flag, and normal queries automatically exclude soft-deleted rows.
 
-Choose an extension based on the behavior you need to change:
+::: warning Write operations also need protection against unauthorized access
+Global query filters apply only to `SELECT` queries. When updating or deleting a `DataEntity` through the framework repository (`IRepository<T>`), the framework verifies that the target record falls within the current user's data scope. If you bypass the repository and write raw SQL or call `Db.Updateable` / `Db.Deleteable` directly, you must verify data ownership yourself. See [Multi-Org Data Permissions](/backend/data-scope) and [Data Layer, Entities & Auditing](/backend/data-layer).
+:::
 
-| Requirement | Approach |
+Because primary keys use Snowflake IDs, multi-instance backend deployments must assign a distinct `WorkerId` to each instance to prevent ID collisions. See [Docker & Multi-Replica Scaling](/guide/deployment/docker) for setup details.
+
+## Replacing default behavior without modifying source code
+
+As your system grows, you may want to swap local file storage for object storage or write an extra third-party audit entry after sign-in. TenonAdmin supports customization without touching framework source code through three standard mechanisms:
+
+| Common need | Extension approach |
 |---|---|
-| Store files in object storage | Implement the storage interface and replace the default service |
-| Add processing after sign-in | Inherit the built-in service and override the relevant `virtual` method |
-| Add entities and endpoints | Register business services explicitly, and add the entity and controller assembly to `ApplicationAssemblies` |
+| Replace an entire implementation (e.g., store files in Alibaba Cloud OSS or MinIO) | Implement the corresponding service interface to replace the default |
+| Keep the main flow and adjust a single step (e.g., extra logging after sign-in) | Inherit the built-in service class and override its `virtual` method |
+| Add your own business tables and endpoints | Write them in your own project and register the assembly in `ApplicationAssemblies` |
 
-Built-in services use `TryAdd*`, which preserves an existing registration of the same interface. Register replacements before `AddTenonAdmin()`. `ReplaceabilityTests` protect interfaces, overridable methods, and assembly discovery, but upgrades still require checking extension compatibility. See [Replace Built-in Services](/guide/replace-service).
+The underlying mechanism is straightforward: every built-in service is registered with `TryAdd*`, meaning "register the default implementation only if no implementation for this interface is already in the container." Registering your own service in `Program.cs` before calling `AddTenonAdmin()` makes your implementation win automatically. See [Replace Built-in Services](/guide/replace-service) for patterns and examples.
 
-## Package layering
+## Package layering overview
 
-Most applications only need to install `TenonAdmin`. Use the following table when tracing dependencies or writing extensions:
+Most business projects only need to install the entry package `TenonAdmin` and never need to worry about internal sub-packages. When troubleshooting dependencies or building framework-level extensions, use the table below as a map:
 
-| Package | Responsibility |
+| NuGet package | Responsibility |
 |---|---|
-| `TenonAdmin.Core` | Interfaces, configuration, results, and error codes; no SqlSugar or ASP.NET dependency |
-| `TenonAdmin.SqlSugar` | Data access, entity base classes, automatic table creation, and seed data |
-| `TenonAdmin.Services` | Built-in entities, services, role permissions, and data scopes |
-| `TenonAdmin.AspNetCore` | Service registration, authentication, controllers, and request filters |
-| `TenonAdmin` | Entry package referencing host integration and bringing in its dependencies |
+| `TenonAdmin.Core` | Interfaces, options, common result types, and error codes; no dependency on SqlSugar or ASP.NET Core |
+| `TenonAdmin.SqlSugar` | Database access wrappers, entity base classes, CodeFirst table creation, and seed initialization |
+| `TenonAdmin.Services` | Built-in domain entities, business services, role permissions, and data-scope implementation |
+| `TenonAdmin.AspNetCore` | DI registration, authentication, built-in controllers, and request filters |
+| `TenonAdmin` | Entry meta-package referencing the host integration layer and bringing in all required dependencies |
 
-Dependencies follow `AspNetCore → Services → SqlSugar → Core`. See [Architecture & Package Dependencies](/backend/architecture).
+Dependencies always flow in one direction: `AspNetCore → Services → SqlSugar → Core`. See [Architecture & Project Structure](/backend/architecture) for full details.
 
-For ERP, warehouse, or partner connections, use the optional [System Integration](/guide/integration) package to assign separate credentials and API grants to each external application. These are managed separately from employee sign-in. Reliable delivery also provides delivery tasks, retries, and manual reconciliation.
+If your application also needs to integrate with an ERP, warehouse system, or external partner, you can install the optional [System Integration](/guide/integration) extension package to issue dedicated app credentials, assign API permissions, and reliably deliver messages with retries inside transactions.

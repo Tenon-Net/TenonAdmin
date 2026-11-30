@@ -1,59 +1,83 @@
 # 项目结构与启动
 
-第一次进入 `web/`，先把模板跑起来，再顺着入口文件定位目录。这样看到 `api/`、`router/`、`stores/` 时，每个名字都能对应到浏览器里已经发生的动作。
+Vue 前端模板位于仓库的 `web/` 目录，基于 Vue 3、Vite、Pinia、Vue Router 和 Naive UI 构建。掌握这里的目录分工、启动装配顺序以及开发代理配置后，就能快速定位页面、状态、请求层和全局样式所在位置。
 
-数据权限、可替换性这类设计取舍见[核心概念](/zh/guide/concepts)；API 调用、权限、状态、i18n 这类写页面的具体约定见[前端规范](/zh/standard/frontend)。
+如果想了解数据权限、服务可替换性等系统级设计，请查看 [核心概念](/zh/guide/concepts) 与 [后端架构](/zh/backend/architecture)；编写业务页面时的编码约定见 [前端规范](/zh/standard/frontend)；想直接动手跑通第一个页面，可以先看 [Vue 单页快速上手](/zh/frontend/getting-started) 或完整教程 [新增 Vue 业务页面](/zh/guide/frontend-page)。
 
-> 前置：还没有接通过页面时，先完成 [Vue 前端入门](/zh/frontend/getting-started)。
+## 启动与常用命令
 
-## 先运行，再定位入口
-
-从仓库根目录启动 Vue 模板：
+开发前先启动后端服务，再启动 Vue 开发服务器：
 
 ```bash
+dotnet run --project backend/samples/MinimalHost
+npm --prefix web install
 npm --prefix web run dev
 ```
 
-打开终端打印的地址并登录。浏览器里的侧栏来自 `layouts/`，当前页面来自 `views/`，网络请求经过 `api/`，刷新后恢复登录与菜单则依赖 `stores/` 和 `router/`。
+默认访问地址为 `http://localhost:5175`（如端口配置有调整，以终端输出为准）。登录后的界面与源码目录一一对应：外层顶栏与侧边栏位于 `layouts/`，中间业务视图位于 `views/`，接口调用经过 `api/`，刷新后的会话和菜单恢复则由 `stores/` 与 `router/` 协同完成。
 
 [![Vue 界面与源码目录的对应关系](/screenshots/vue-admin.png)](/screenshots/vue-admin.png)
 
-接着打开 `web/src/main.ts`。从上往下找到 Pinia、router、`v-auth`、ProTable 默认值、图标和 Markdown 的初始化，再看最后的 `app.mount('#app')`。这条顺序就是目录表的运行时版本：Pinia 必须先于 router 安装，否则守卫读取 store 时容器还不存在。
+以下是 `web/` 目录下常用的 npm 脚本（在仓库根目录执行时加上 `--prefix web`）：
+
+| 脚本 | 实际命令 | 说明 |
+| --- | --- | --- |
+| `npm run dev` | `vite` | 启动开发服务器，默认端口 `5175`，启动前自动执行 `gen:icons` |
+| `npm run build` | `vue-tsc --noEmit && vite build` | 类型检查并构建生产产物，构建前自动执行 `gen:icons` |
+| `npm run preview` | `vite preview` | 预览生产构建产物，默认端口 `5175`，内置同样的本地代理 |
+| `npm run lint` | `oxlint` | 执行静态代码检查 |
+| `npm run lint:fix` | `oxlint --fix` | 自动修复可修复的代码检查问题 |
+| `npm run typecheck` | `vue-tsc --noEmit` | 仅执行 TypeScript 与 Vue 模板类型检查 |
+| `npm run test` | `vitest run` | 运行单元测试 |
+| `npm run test:e2e` | `playwright test` | 运行端到端测试 |
+| `npm run gen:api` | `node scripts/gen-api.mjs` | 从运行中的后端拉取 `/openapi/v1.json`，生成 `src/api/schema.d.ts` |
+| `npm run gen:icons` | `node scripts/generate-icon-subset.mjs` | 重新生成本地离线图标子集 |
+
+::: warning 运行 `gen:api` 前需先启动后端
+`gen:api` 由 Node 进程直接向运行中的后端请求 `${TENON_API_TARGET}/openapi/v1.json`（默认 `http://localhost:5100`），因此后端必须先启动。生成的 `src/api/schema.d.ts` 会在每次生成时被完整覆盖，请勿手工编辑。
+:::
+
+仓库根目录还提供了 Windows 下的批处理脚本，方便一键启停本地开发环境：
+
+| 脚本 | 作用 |
+| --- | --- |
+| `dev.bat` | 在独立窗口中同时启动后端（`:5100`）、Vue 模板（`:5175`）和 React 模板（`:5174`） |
+| `stop.bat` | 停止监听在 `5100`、`5173`、`5174` 端口的进程；Vue 模板使用的 `5175` 端口若仍在运行，请在其终端窗口中手动停止 |
 
 ## 目录结构
 
-以下路径均相对于 `web/src/`。
+以下路径均相对于 `web/src/`：
 
 | 目录 | 职责 |
-|---|---|
-| `api/` | `client.ts`（类型化客户端及认证、刷新、再认证中间件）+ `index.ts`（按域分组的接口调用）+ 生成的 `schema.d.ts` |
-| `assets/` | 静态资源（SVG 等） |
-| `components/` | 可复用组件（ProTable、FormContainer、Dict* 系列等，详见 `web/COMPONENTS.md`） |
-| `composables/` | 与 UI 库无关的 `use*` 逻辑 |
-| `directives/` | 自定义指令：`auth.ts` 定义 `v-auth` |
-| `layouts/` | 布局壳：顶栏、侧栏、标签页、设置抽屉 |
-| `lib/` | 全局初始化工具：离线图标注册与 Markdown XSS 过滤接线 |
-| `locales/` | i18n 资源与 `i18n` 实例（`index.ts`） |
-| `router/` | 静态路由（`routes.ts`）+ 动态路由注入（`index.ts`） |
-| `stores/` | Pinia 状态（`app`、`user`、`tabs` 等） |
-| `styles/` | 设计令牌（`tokens.css`）与全局样式（`index.css`） |
-| `theme/` | Naive UI 主题覆写（`naive-theme.ts`、`accents.ts`、`mix.ts`） |
-| `types/` | 手写类型（`menu.ts`、`api.ts`） |
-| `utils/` | 工具函数（`error.ts`、`chunkUpload.ts`、`tree.ts`、`ua.ts`） |
-| `views/` | 页面，按模块组织 |
+| --- | --- |
+| `api/` | `client.ts`（类型化客户端与认证、刷新、二次认证中间件）、`index.ts`（按领域分组的 API 函数）以及自动生成的 `schema.d.ts` |
+| `assets/` | 静态资源文件（如本地 SVG 等） |
+| `components/` | 公共复用组件（如 ProTable 封装、表单容器、字典选择器等，详见 `web/COMPONENTS.md`） |
+| `composables/` | 可复用的组合式函数（如菜单路由构建、多应用切换、主题与站点配置等） |
+| `directives/` | 自定义指令，`auth.ts` 提供按权限码控制元素显隐的 `v-auth` 指令 |
+| `layouts/` | 全局布局外壳，包含顶栏、侧边栏、多标签栏和设置抽屉 |
+| `lib/` | 全局初始化辅助模块，负责离线图标注册、加载进度条桥接与 Markdown XSS 过滤 |
+| `locales/` | 中英文语言包与 `vue-i18n` 实例配置 |
+| `router/` | 静态路由表（`routes.ts`）、路由守卫与动态路由管理（`index.ts`）、详情页约定路由与初始化错误页 |
+| `stores/` | Pinia 状态仓库（`app`、`user`、`auth`、`tabs` 等） |
+| `styles/` | 设计变量（`tokens.css`）、动效样式（`motion.css`）和全局基础样式（`index.css`） |
+| `theme/` | Naive UI 主题配置、强调色预设和颜色混合工具 |
+| `types/` | 手写领域类型（如 `menu.ts`、`api.ts` 中的 `ApiId` 与 DTO 别名） |
+| `utils/` | 通用工具函数（如错误翻译 `error.ts`、大文件分片上传、树形数据转换、ID 解析等） |
+| `views/` | 业务页面组件，按功能模块划分子目录 |
 
-`src/` 之上还有两个文件：入口 `main.ts` 和根组件 `App.vue`。
+`web/src/` 顶层的 `main.ts` 和 `App.vue` 负责把以上各部分装配成完整应用。
 
-## 启动流程
+## 启动与装配顺序
 
-`main.ts` 按以下顺序把应用装配起来：
+`web/src/main.ts` 先引入三份样式表（`styles/tokens.css`、`styles/motion.css`、`styles/index.css`），再按固定顺序初始化插件并挂载根组件：
 
 ```ts
 const pinia = createPinia()
 pinia.use(piniaPluginPersistedstate)
 
 const app = createApp(App)
-app.use(pinia) // 必须在 router 之前:守卫用到 store
+app.use(pinia) // 必须在 router 之前注册：路由守卫会读取 store
 app.use(router)
 app.use(i18n)
 app.directive('auth', vAuth)
@@ -64,74 +88,67 @@ setupMarkdown()
 app.mount('#app')
 ```
 
-1. **Pinia**（装了 `pinia-plugin-persistedstate`），必须注册在 router 之前，因为路由守卫要读 store 状态。
-2. 然后是 **router**、**i18n**。
-3. 全局注册 **`v-auth` 指令**（`directives/auth.ts`），它按权限码控制元素显隐。
-4. **ProTable 默认配置**：给 `PRO_TABLE_DEFAULTS` 提供一份 `computed` 的 labels（搜索、重置、刷新、密度、列设置等），内部读 `i18n.global.t`。因为是 `computed` 且订阅了当前语言，切换语言时所有表格的文案会立即更新。各页面于是不用手动传 `:labels`。
-5. **`setupIcons()`** 注册离线图标集与本地 SVG，并预热 `ph` 图标集。这一步是非阻塞的：注册完成后 `<Icon>` 从本地数据渲染，不会命中外部 CDN。
-6. **`setupMarkdown()`** 在首次渲染前挂上通知 Markdown 的 XSS 过滤，并关闭不需要的联网扩展。
-7. **挂载**到 `#app`。
+每一步的作用与顺序要求如下：
 
-`main.ts` 顶部还引入了 `styles/tokens.css` 和 `styles/index.css` 两份样式表，它们在上述流程执行之前就已加载。
+1. **安装 Pinia 与持久化插件**：必须排在 `router` 之前，因为路由守卫在首次导航就会读取 `user` 和 `auth` store。
+2. **安装 Router 与 i18n**：启用路由导航和国际化能力。
+3. **注册全局指令 `v-auth`**：让所有业务页面可以直接通过权限码控制按钮显隐。
+4. **注入 ProTable 默认文案**：通过 `PRO_TABLE_DEFAULTS` 提供基于 `computed` 的多语言标签（搜索、重置、刷新、密度、列设置等）。切换语言时会自动重新计算，各列表页无需重复传入 `:labels`。
+5. **执行 `setupIcons()`**：同步注册常用离线图标与本地 SVG，其余图标集按需离线加载，不会在运行时请求外部 CDN。
+6. **执行 `setupMarkdown()`**：在首次渲染通知富文本之前接入 XSS 过滤，并禁用不必要的在线扩展加载。
+7. **挂载到 `#app`**：渲染根组件 `App.vue`。
 
-`App.vue` 是挂载目标，补上了 `main.ts` 没做的部分：
+根组件 `web/src/App.vue` 承接全局 UI 容器和运行期同步：
 
-- 用 `n-config-provider` 包裹全部内容。`:theme` 和 `:theme-overrides` 来自 `useTheme()` 组合式函数。`:locale` 和 `:date-locale` 按 app store 的 locale 算出来，取的是 naive-ui 的 `zhCN`/`enUS` 与 `dateZhCN`/`dateEnUS`。
-- 内部嵌套 `n-message-provider` > `n-dialog-provider` > `router-view`。
-- `onMounted` 时用 `useSite()` 的 `loadSite()` 拉一次站点品牌信息，这份信息是匿名的、全站共用的。`site.title` 有值就设 `document.title = site.title`。
-- 监听 app store 的 `locale`，把 `i18n.global.locale.value` 同步过去（`immediate: true`），这样应用任何地方切换语言都会立即反映到译文上。
+- 最外层是 `n-config-provider`，绑定 `useTheme()` 计算出的主题与覆写变量，并根据 `app.locale` 切换 Naive UI 的中文或英文语言包与日期语言包。
+- 内部依次嵌套 `n-loading-bar-provider`（内含 `<LoadingBarBridge />`，供路由守卫控制顶部进度条）、`n-message-provider` 和 `n-dialog-provider`。
+- 在对话框容器内渲染 `<router-view />` 和全局的 `<ReauthModal />`（敏感操作返回 403 + 业务码 `40024` 时由请求中间件唤起）。
+- 组件挂载时通过 `useSite().loadSite()` 拉取匿名站点品牌信息，若配置了 `site.title` 则同步更新 `document.title`。
+- 监听 `app.locale`（带 `immediate: true`），将其同步到 `i18n.global.locale.value`，保证全局语言切换即时生效。
 
-## Dev 代理
+## 开发代理与环境变量
 
-`vite.config.ts` 做了代理，让浏览器只跟 `:5175` 通信：
+`web/vite.config.ts` 配置了本地开发与预览服务器的代理转发：
 
 ```ts
 const apiTarget = process.env.TENON_API_TARGET ?? 'http://localhost:5100'
 
-server: {
-  port: 5175,
-  proxy: {
-    '/api': { target: apiTarget, changeOrigin: true },
-    '/openapi': { target: apiTarget, changeOrigin: true },
+export default defineConfig({
+  server: {
+    host: true,
+    port: 5175,
+    strictPort: true,
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+      '/openapi': { target: apiTarget, changeOrigin: true },
+      '/hub': { target: apiTarget, changeOrigin: true, ws: true },
+    },
   },
-},
+  preview: {
+    port: 5175,
+    strictPort: true,
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+      '/openapi': { target: apiTarget, changeOrigin: true },
+      '/hub': { target: apiTarget, changeOrigin: true, ws: true },
+    },
+  },
+})
 ```
 
-后端 dev 环境默认端口是 5100。要让 dev server 指向另一个后端实例，启动 Vite 前设置 `TENON_API_TARGET` 即可。后端 CORS 默认 deny-all。本地开发能同源访问，全靠这层代理。
+这里有四点需要注意：
 
-`vite.config.ts` 还会在构建期从 `package.json` 的 `version` 字段 `define` 出 `__APP_VERSION__`，展示在登录页页脚。这个值在打包时就固化了，不走后端配置。
+- **固定端口不漂移**：`server` 和 `preview` 都开启了 `strictPort: true`。如果 `5175` 已被占用会直接报错退出，避免静默切到其他端口导致和 React 模板（`:5174`）混淆。
+- **三条代理路径**：浏览器访问 `/api`（业务接口）、`/openapi`（接口文档）和 `/hub`（SignalR 实时通知 WebSocket，开启 `ws: true`）时均由 Vite 同源转发到后端，满足后端默认拒绝跨域的策略。
+- **切换后端目标地址**：通过 `TENON_API_TARGET` 可以同时改变 Vite 代理目标和 `npm run gen:api` 的拉取地址，默认值均为 `http://localhost:5100`。
+- **构建期版本号**：`vite.config.ts` 在构建时读取 `package.json` 的 `version` 字段并注入全局常量 `__APP_VERSION__`，展示在登录页页脚，打包后即固定，不依赖后端接口。
 
-::: tip 兄弟包本地联调
-如果你在同时开发 `tenon-naive-iconify-picker` 或 `tenon-naive-pro-table`，在 `npm run dev` 前设置 `NIP_LOCAL=1` 或 `NPT_LOCAL=1` 会把这些包别名指向兄弟仓库的源码，支持 HMR。除非你在直接改这两个包，否则用不上。
+::: tip 本地联调内部组件包
+如果你同时在本地修改 `tenon-naive-iconify-picker` 或 `tenon-naive-pro-table`，可在启动 `npm run dev` 前设置 `NIP_LOCAL=1` 或 `NPT_LOCAL=1`，Vite 会将对应包名映射到兄弟目录源码以支持热更新。常规业务开发无需设置。
 :::
 
-## 常用脚本
+## 启动正常的基本判断
 
-以下命令在 `web/` 目录下执行：
+确认本地环境正常运转可以检查三件事：登录后进入任意菜单页面，网络面板里的 `/api/...` 请求均发往当前前端同源地址并正常返回数据；切换主题或语言后刷新页面，用户偏好依然保留；通知推送所需的 `/hub` 连接不报跨域错误。
 
-| 脚本 | 命令 |
-|---|---|
-| `npm run dev` | `vite`：dev server，默认 `:5175`；若终端显示不同地址，以终端为准 |
-| `npm run build` | `vue-tsc --noEmit && vite build` |
-| `npm run preview` | `vite preview` |
-| `npm run lint` | `oxlint` |
-| `npm run lint:fix` | `oxlint --fix` |
-| `npm run typecheck` | `vue-tsc --noEmit` |
-| `npm run gen:api` | `openapi-typescript http://localhost:5100/openapi/v1.json -o src/api/schema.d.ts` |
-
-::: warning gen:api 需要后端正在运行
-`gen:api` 要从一个真实运行中的后端拉 `/openapi/v1.json`，所以要先启动后端（`dotnet run --project backend/samples/MinimalHost`，或直接跑 `dev.bat`）。生成的 `src/api/schema.d.ts` 禁止手改，因为下次跑 `gen:api` 就会被覆盖。
-:::
-
-仓库根目录还有两个批处理脚本，一次性管理整套服务：
-
-| 脚本 | 作用 |
-|---|---|
-| `dev.bat` | 启动后端（`:5100`）、Vue（`:5175`）和 React（`:5174`） |
-| `stop.bat` | 当前脚本仍处理 `5100`、`5173`、`5174`；若 Vue 的 `:5175` 仍在运行，请在启动它的终端结束进程 |
-
-## 第一次运行的完成标准
-
-启动成功不只看终端没有报错。默认地址是 `http://localhost:5175`，若 Vite 终端显示不同监听地址，以终端为准。登录后应能进入菜单页面，网络请求从同一前端源的 `/api/...` 发出并由代理转到后端；切换语言或主题后刷新，选择仍应保留。做到这些，入口装配、开发代理和持久化 store 才算同时工作。
-
-这套结构跑通之后，往下一页是[路由](/zh/frontend/routing)：后端菜单树怎么拼成路由表。再往后是[请求流程](/zh/frontend/request)，一次接口请求怎么走过类型化客户端。
+了解目录和启动流程后，可以继续阅读 [路由与动态菜单](/zh/frontend/routing) 和 [HTTP 请求层](/zh/frontend/request)。

@@ -1,133 +1,174 @@
 # Replace Built-in Services
 
-When default storage, sign-in behavior, or dictionary endpoints do not fit your business, register extensions in your own host project. Identify the scope of the change, then choose service replacement, a method override, or route takeover without copying the framework for a local requirement.
+When the default file storage, authentication check, cache provider, or built-in endpoint does not fit your requirements, register your own implementation directly in the host project instead of modifying framework source code. Decide how much behavior you need to change first, then pick the lightest extension point so you do not end up copying whole services for a small tweak.
 
-How big your change is decides which route you take:
+## Choosing an Extension Approach
 
-- **Replace an entire service implementation** (say, PBKDF2 → argon2, or the in-process cache → Redis) → register your own implementation ahead of `AddTenonAdmin()`.
-- **Change just one step in a flow** (log something extra after login, route credential checks through LDAP) → subclass the built-in service and override that one `virtual` method.
-- **Drop a whole built-in module and take it over yourself** (the dictionary module's API doesn't fit at all) → disable its controller and claim the same route with your own controller.
+| Requirement | Extension Approach | Typical Examples |
+| --- | --- | --- |
+| Replace an entire capability | Register your interface implementation before `AddTenonAdmin()` | Replace `IPasswordHasher`, `IFileStorage`, or `ICacheProvider` |
+| Change a single step in a built-in flow | Subclass the built-in service and override the `virtual` method | Customize credential validation, captcha selection, or upload validation |
+| Add a new plugin to an extensible collection | Append an implementation via `TryAddEnumerable` | Add an `IAdminJob` scheduled job or an `IExternalAuthProvider` external login |
+| Discard a built-in API module and own its routes | Disable the built-in controller via `Api:DisabledModules` and add your own controller on the same route | Take over the dictionary module `/api/v1/sys/dict` |
 
-Put registration code in your own `Program.cs` and extension classes in separate business-project files. Register initial data through seeds, as shown at the end.
+Put all service registrations in the host project's `Program.cs` and keep your custom classes in separate files within your application project. To see how the kernel keeps these extension points stable across upgrades, read [Replaceability Design](/backend/replaceability).
 
-Interfaces, overridable methods, and assembly discovery support these extensions. See [The Replaceability Model](/backend/replaceability) for the design constraints.
+## Registration Order: `TryAdd*` vs. `Add*`
 
-## Replace an entire service: register ahead of AddTenonAdmin
+Understanding registration order comes down to two rules:
 
-Every built-in service in the kernel is registered with `TryAdd*` — meaning "if the container already has this interface, don't add it." So all you do is register your own implementation *before* `AddTenonAdmin()`, and when the kernel's `TryAdd` sees the slot already taken, it steps aside automatically.
+1. **The kernel registers all default services with `TryAdd*`.** `TryAddSingleton` and `TryAddScoped` only register a service if no implementation is already present in the DI container. When you register your implementation **before** `AddTenonAdmin()`, the kernel detects the existing registration and skips its built-in default automatically.
+2. **Place custom registrations before `AddTenonAdmin()` whenever possible.** Doing so keeps both single-service replacements and collection additions predictable, without leaving unused default registrations in the container.
 
-The password-hashing interface illustrates registration. Algorithm bodies are placeholders and are not runnable. A real replacement must handle existing password hashes and verify that old accounts can still sign in.
+If your startup structure forces you to register something **after** `AddTenonAdmin()`, watch out for two differences:
+
+- Calling `TryAdd*` after `AddTenonAdmin()` will **silently do nothing**, because the built-in default is already registered.
+- Calling `Add*` after `AddTenonAdmin()` usually makes the last registration win, but leaves both registrations in the container. A cleaner approach is to call `services.Replace(...)` explicitly and match the original service's lifetime (for example, keep `Scoped` if the built-in service is `Scoped`).
 
 ```csharp
-// Consumer Program.cs
+// Recommended: register before AddTenonAdmin()
+builder.Services.AddSingleton<IPasswordHasher, Argon2PasswordHasher>();
+builder.Services.AddTenonAdmin(builder.Configuration);
+
+// If you must register after AddTenonAdmin(): override explicitly with Replace
+builder.Services.AddTenonAdmin(builder.Configuration);
+builder.Services.Replace(ServiceDescriptor.Singleton<IPasswordHasher, Argon2PasswordHasher>());
+```
+
+## Option 1: Replace an Entire Interface Implementation
+
+When you need to swap out an underlying technology completely, implement the interface and register it before `AddTenonAdmin()`. The example below replaces `IPasswordHasher` (the hash algorithm body is abbreviated; when switching hash algorithms in production, make sure existing password hashes remain verifiable):
+
+```csharp
 public sealed class Argon2PasswordHasher : IPasswordHasher
 {
-    public string Hash(string password) => /* your algorithm */;
-    public bool Verify(string password, string hashedPassword) => /* your verification */;
+    public string Hash(string password) => /* compute hash */;
+
+    public bool Verify(string password, string hashedPassword) => /* verify hash */;
 }
 
-// Register your own first — claim the interface
+// Program.cs
 builder.Services.AddSingleton<IPasswordHasher, Argon2PasswordHasher>();
-// Then call the kernel — TryAdd sees the existing registration and skips the built-in Pbkdf2PasswordHasher
 builder.Services.AddTenonAdmin(builder.Configuration);
 ```
 
-::: warning The wrong order fails silently
-A replacement registered with `TryAdd*` after `AddTenonAdmin()` is skipped because the default is already present. The example uses `AddSingleton`, whose behavior differs from `TryAddSingleton`; not all late registrations are silently ignored. Prefer registering replacements before the kernel. For an explicit replacement afterward, use `Replace(ServiceDescriptor...)` with the original service lifetime.
+Common full-interface replacement points:
+
+| Interface | Default Implementation | Common Use Cases |
+| --- | --- | --- |
+| `IPasswordHasher` | `Pbkdf2PasswordHasher` | Switch to Argon2 or BCrypt |
+| `ICacheProvider` | `MemoryCacheProvider` | Switch to Redis (the `TenonAdmin.Caching.Redis` package uses this exact mechanism) |
+| `IFileStorage` | `LocalFileStorage` | Store files in Alibaba Cloud OSS, AWS S3, MinIO, or other object storage |
+| `ISmsSender` | `LoggingSmsSender` | Integrate a production SMS provider for verification codes |
+| `IEmailSender` | `LoggingEmailSender` / `SmtpEmailSender` | Integrate a custom email gateway |
+| `IAuthService` | `AuthService` | Take full control over login and token issuance |
+| `IDataScopeProvider` | `DataScopeProvider` | Customize multi-organization data-scope rules |
+| `IIdGenerator` | `SnowflakeIdGenerator` | Customize ID generation while keeping `long` primary keys |
+
+For the complete list of replaceable interfaces, inspect `backend/src/TenonAdmin.Services/ServicesSetup.cs` and `backend/src/TenonAdmin.SqlSugar/SqlSugarSetup.cs`. Every interface registered with `TryAdd*` can be replaced the same way.
+
+## Option 2: Subclass a Built-in Service and Override a `virtual` Method
+
+Implementing an entire service from scratch often means rewriting working logic you do not want to touch. The kernel splits key service workflows into `protected virtual` steps so you can inherit from the built-in class, override only the step you need to change, and keep the rest of the base implementation.
+
+For example, subclassing `CaptchaService` lets you customize only how the captcha generator is selected while keeping issuance, caching, and one-time verification untouched:
+
+```csharp
+public sealed class CustomCaptchaService(
+    IEnumerable<ICaptchaProvider> providers,
+    ICacheProvider cache,
+    IConfigService config,
+    AdminSecurityOptions security)
+    : CaptchaService(providers, cache, config, security)
+{
+    protected override async Task<ICaptchaProvider> ResolveProviderAsync()
+    {
+        // Example: prefer the math captcha provider, falling back to base logic if unavailable
+        return providers.FirstOrDefault(p => p.Type == "math")
+            ?? await base.ResolveProviderAsync();
+    }
+}
+
+// Program.cs: register before AddTenonAdmin() with the same lifetime as the base service (Scoped)
+builder.Services.AddScoped<ICaptchaService, CustomCaptchaService>();
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
+
+Other frequently customized services also expose fine-grained `protected virtual` hooks:
+
+- `AuthService`: override `ValidateUserAsync` to integrate LDAP or enterprise directory auth; override `BuildLoginOutput` to add fields to the login response; override `CheckSmsSecondFactorAsync` to adjust when SMS second-factor verification triggers (see [Security Hardening & MFA](/backend/security-hardening)).
+- `FileService`: override `ValidateUploadAsync` to add custom file-type checks or antivirus scanning; override `PersistAsync` to customize how files are written and recorded.
+- `DashboardService`: override `RoleCountAsync`, `UserCountAsync`, or `TrendAsync` to change dashboard summary metrics.
+
+::: tip Handling Long Constructors
+For services with many dependencies such as `AuthService`, you do not need to copy constructor parameters by hand. After inheriting from the base class, use your IDE's generate-constructor shortcut to forward all parameters. Keep optional parameters forwarded as well so future upgrades or extensions do not accidentally bypass MFA, external login, or other security checks.
 :::
 
-Common replacement points:
+Before overriding a method, decide whether you are **extending** the base step or **replacing** it: call `base.Xxx()` and adjust the result if you are extending, or return your own result directly if you are replacing. After upgrading TenonAdmin packages, check base method signatures and re-test critical paths such as login and authorization.
 
-| Interface | Default implementation | When to swap |
-|---|---|---|
-| `IPasswordHasher` | `Pbkdf2PasswordHasher` | For bcrypt / argon2 |
-| `ICacheProvider` | `MemoryCacheProvider` | For Redis (the `TenonAdmin.Caching.Redis` package is exactly this pattern) |
-| `IFileStorage` | `LocalFileStorage` | For OSS / S3 |
-| `IAuthService` | `AuthService` | To customize the whole login flow |
-| `IDataScopeProvider` | `DataScopeProvider` | To customize data-scope rules |
-| `IIdGenerator` | `SnowflakeIdGenerator` | Customize ID generation within the existing `long` key contract |
+## Option 3: Append to a Collection Interface
 
-Most replacement points are every `TryAdd` line in `backend/src/TenonAdmin.Services/ServicesSetup.cs`. The data layer and host layer each have their own batch too — `IIdGenerator`, for instance, is registered in `backend/src/TenonAdmin.SqlSugar/SqlSugarSetup.cs`. Every interface registered in any of these is a replacement point.
+Some extension points support multiple active implementations at once, and the framework collects and dispatches all of them at runtime. Register these with `TryAddEnumerable` so duplicate implementation types are ignored automatically. These registrations work either before or after `AddTenonAdmin()`.
 
-## Change just one step: subclass and override a virtual
+Common collection extension points:
 
-Replacing the whole service means re-injecting all of its dependencies, and most of the time you don't want to change that much. The kernel splits its long methods into a handful of small `protected virtual` steps (the template method); you subclass and override only the step you want to change, and the rest runs the base class as-is.
+- **Scheduled job handlers (`IAdminJob`, `Scoped`)**: once registered, the job becomes available for configuration and scheduling in the job management UI. See [Scheduled Jobs](/guide/scheduled-jobs).
+- **External login providers (`IExternalAuthProvider`, `Singleton`)**: integrate an internal SSO server or third-party OAuth2 provider. See [External Login (SSO)](/backend/external-login).
+- **Captcha generators (`ICaptchaProvider`, `Singleton`)**: add slider or custom image captcha types.
 
-`AuthService.LoginAsync` is the template (`backend/src/TenonAdmin.Services/Auth/AuthService.cs`): it just orchestrates a handful of `virtual` steps — failed-attempt lockout check → captcha → `ValidateUserAsync` credential check → disabled/locked policy → password expiry → `CheckSmsSecondFactorAsync` SMS second factor → token issuance → `OnLoginSucceededAsync` success hook → `BuildLoginOutput` output assembly. To wire in LDAP, override only `ValidateUserAsync`; to add a field to the login response, override only `BuildLoginOutput`; to make MFA mandatory even for phone-less users, override only `CheckSmsSecondFactorAsync` (the kernel default skips them — see [SMS verification](/backend/auth-security#sms-verification-second-factor-passwordless-sign-in)):
+Example of registering a business scheduled job:
 
 ```csharp
-// Change only the output-assembly step; the rest of the login logic (captcha/lockout/credential check/token issuance) runs the base class as-is
-public sealed class MyAuthService(
-    IRepository<SysUser> users, IPasswordHasher hasher, ITokenProvider tokens,
-    ISessionService sessions, ILogService logService, ILoginLockService loginLock,
-    ICaptchaService captcha, ISecurityPolicyProvider policy, ISmsOtpService smsOtp,
-    IEnumerable<IExternalAuthProvider>? externalProviders = null,
-    ISysUserExternalService? externalBindings = null, IRbacService? rbac = null,
-    TimeProvider? time = null, IMfaPolicyService? mfaPolicy = null,
-    IMfaChallengeService? mfaChallenge = null, AdminSecurityOptions? security = null)
-    : AuthService(users, hasher, tokens, sessions, logService, loginLock, captcha, policy, smsOtp,
-        externalProviders, externalBindings, rbac, time, mfaPolicy, mfaChallenge, security)
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+public sealed class OrderArchiveJob(IRepository<BizOrder> orders) : IAdminJob
 {
-    protected override LoginOutput BuildLoginOutput(SysUser user, TokenPair pair) =>
-        base.BuildLoginOutput(user, pair) with { Name = $"{user.Name}({user.Account})" };
+    public string Name => "Biz.OrderArchive";
+
+    public async Task ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
+    {
+        // Archive orders and pass cancellationToken to all async calls
+    }
 }
 
-// Register with Replace, order-independent
+// Program.cs
+builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IAdminJob, OrderArchiveJob>());
 builder.Services.AddTenonAdmin(builder.Configuration);
-builder.Services.Replace(ServiceDescriptor.Scoped<IAuthService, MyAuthService>());
 ```
 
-Find the relevant `protected virtual` method in the target service. This example calls the base method before changing the display name, preserving the other result fields. Its constructor also forwards optional dependencies, including external-login and MFA services, to avoid accidentally bypassing existing security behavior.
+## Option 4: Disable a Built-in Controller and Take Over Its Route
 
-Whether to call `base.Xxx()` depends on whether you are adding behavior or replacing the entire step. After upgrading, compare the base signature and verify sign-in, token refresh, and any enabled MFA flow.
+If a built-in module's HTTP API does not fit your application at all, disable its built-in controller and provide your own controller on the same route in your application assembly.
 
-## Drop a whole module: disable + take over the route
-
-If a built-in module's controller doesn't fit at all, you can lift it out wholesale and claim the same route with your own controller. Disabling goes through `Api.DisabledModules`:
+Set `Api.DisabledModules` in the `AddTenonAdmin` options (or in `appsettings.json` under `TenonAdmin:Api:DisabledModules`), and make sure your application assembly is added to `ApplicationAssemblies`:
 
 ```csharp
-builder.Services.AddTenonAdmin(builder.Configuration, o =>
+builder.Services.AddTenonAdmin(builder.Configuration, options =>
 {
-    o.ApplicationAssemblies.Add(typeof(Program).Assembly);   // mount your business assembly (see below)
-    o.Api.DisabledModules = ["Dict"];   // can also go through config TenonAdmin:Api:DisabledModules
+    options.ApplicationAssemblies.Add(typeof(Program).Assembly);
+    options.Api.DisabledModules = ["Dict"];
 });
 ```
 
-The disabled controller's routes are no longer registered, the original endpoints return 404, and your same-route controller can take over:
+Once disabled, the framework stops registering routes for the built-in dictionary controller (if you disable it without adding a replacement, requests to those routes return `404`). You can then register your own controller on the same route:
 
 ```csharp
 [ApiController]
-[Route("api/v1/sys/dict")]   // same route as the disabled built-in DictController
-public class CustomDictController : ControllerBase { /* your dictionary logic */ }
-```
-
-Only controllers marked with `[Module("Name")]` can be disabled this way, including `Dict`, `Upload`, `Notice`, `Log`, `Config`, `Dashboard`, and `Job`. Check the selected version’s controller annotations. `Upload` maps to file routes under `/api/v1/sys/file`; configure the module name, not the route. Core authentication, user, organization, role, menu, and portal controllers do not have this switch.
-
-Don't confuse `Api.DisabledModules` with the portal's "apps/modules" (the `SysModule` table): the former is a startup route switch, the latter is runtime data. The latter has its own guardrails — the built-in `system` app hosts all the admin pages, and disabling it through the management API is refused (error code 42013 — the portal would be cut off with no UI path to recover); an app that still has menus attached can't be deleted (42023, or those top-level directories' `ModuleId` would dangle and the whole subtree would vanish from the portal).
-
-## Seed your own entities: consumer seeds
-
-Your business tables can also carry initial data that's inserted automatically on first startup and idempotent on repeat startups. Implement the generic `ISeedData<TEntity>` (the non-generic `ISeedData` is just an empty marker for DI collection — don't implement it directly):
-
-```csharp
-public class ProductSeed : ISeedData<BizProduct>
+[Route("api/v1/sys/dict")]
+public class CustomDictController : ControllerBase
 {
-    public IEnumerable<BizProduct> HasData() =>
-    [
-        new() { Id = TenonSeedIds.ConsumerMin, Name = "Default product", Code = "default", Sort = 0, Enabled = true },
-    ];
+    // Implement dictionary endpoints for your business needs
 }
-
-// Register in your own Program.cs
-builder.Services.TryAddEnumerable(ServiceDescriptor.Transient<ISeedData, ProductSeed>());
 ```
 
-Allocate fixed business seed IDs from `TenonAdmin.Core.TenonSeedIds.ConsumerMin` (1000), below the runtime ID floor returned by `SnowflakeIdGenerator.CurrentFloor()`. Reserve `[1, 999]` for built-in seeds. The runtime cannot identify which project owns a seed, so developers must respect that reserved range.
+Only built-in controllers decorated with `[Module("<ModuleName>")]` can be disabled. Supported values are: `Dict`, `Upload`, `Notice`, `Log`, `Config`, `Dashboard`, `Job`, `Monitor`, `Cache`, `Security`, and `ExternalAuth`. Keep these constraints in mind:
 
-Startup validation rejects `Id = 0`, IDs at or above the runtime floor, and duplicate IDs for the same entity. Do not reuse historical seed IDs, which may conflict with existing records during upgrades.
+- Configure the **module name**, not the URL route. For example, disabling the file upload endpoints under `/api/v1/sys/file` requires `"Upload"`.
+- Core controllers—authentication, users, organizations, roles, menus, and portal—cannot be disabled.
+- `Api:DisabledModules` is a startup-time controller routing switch and is unrelated to the "Portal Module Management" menu grouping in the admin UI.
 
-::: warning Forgetting to register means it silently never runs
-The kernel doesn't scan assemblies for seeds (`options.ApplicationAssemblies` only handles entity table creation and controller mounting — it doesn't touch seeds). Seeds must be registered explicitly; miss this line and the seed doesn't run, with no error either.
-:::
+## Verifying Your Changes
 
-Verify replacements through normal application entry points: confirm the extension runs and that existing permissions and error handling still work. For route takeover, check OpenAPI for removal of the original controller and presence of your endpoints. Seeds should insert on first startup without duplicating rows after restart. `ReplaceabilityTests.cs` provides regression-test examples; see [Add a Business Module](/guide/business-module) for full integration.
+1. **Service replacement & overrides**: call the real HTTP endpoint to verify that your implementation runs, and confirm that permission checks, error codes, and logging still work as expected.
+2. **Controller takeover**: in Development, inspect `/openapi/v1.json` to confirm the disabled built-in endpoints are gone and your custom endpoints appear instead.
+3. **New business tables & seed data**: if you are building a complete business module with entities, CRUD endpoints, permissions, and seed data, see [Build a Backend Module](/guide/business-module).

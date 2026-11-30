@@ -1,135 +1,174 @@
 # 替换内置服务
 
-默认文件存储、登录流程或字典接口不符合业务需要时，可以在自己的宿主项目中注册扩展实现。先确定要改变的范围，再选择替换服务、覆写步骤或接管路由，避免为一个局部需求复制整套框架代码。
+当框架默认的文件存储、登录校验、缓存或内置接口不符合业务需求时，不需要修改框架源码，直接在宿主项目中注册自己的实现即可。先确定需要调整的范围，再选择最轻量的方式，避免为了局部改动复制整套业务代码。
 
-你要改的范围有多大，决定走哪条路：
+## 选哪种扩展方式
 
-- **整个服务的实现全换掉**（比如 PBKDF2 换成 argon2、进程内缓存换成 Redis）→ 抢在 `AddTenonAdmin()` 之前注册自己的实现。
-- **只改流程里的一步**（比如登录后多记一笔、账密校验改走 LDAP）→ 继承内置服务，覆写那一个 `virtual` 方法。
-- **整块内置模块都不要、想自己接管**（比如字典模块的接口完全不合用）→ 禁用它的控制器，用自己的控制器占同一条路由。
+| 需求场景 | 扩展方式 | 典型例子 |
+| --- | --- | --- |
+| 替换整个能力的实现 | 在 `AddTenonAdmin()` 之前注册接口实现 | 替换 `IPasswordHasher`、`IFileStorage`、`ICacheProvider` |
+| 只改内置流程里的某一步 | 继承内置服务，覆写对应的 `virtual` 方法 | 改写登录账密校验、调整验证码选型、追加上传校验 |
+| 给框架追加一类新插件 | 用 `TryAddEnumerable` 向集合接口追加实现 | 新增 `IAdminJob` 定时任务、`IExternalAuthProvider` 外部登录 |
+| 废弃整块内置接口并自己实现 | 配置 `Api:DisabledModules` 禁用内置控制器，再写同路由控制器 | 接管字典模块 `/api/v1/sys/dict` |
 
-示例中的注册代码放在自己的 `Program.cs`，扩展类放在业务项目的独立文件中。初始数据通过种子注册，方法见末尾。
+所有扩展注册都写在宿主项目的 `Program.cs` 中，扩展类放在业务项目的独立文件里即可。框架底层如何保证这些扩展点稳定可用，可参考[可替换性模型](/zh/backend/replaceability)。
 
-框架通过接口注册、可覆写方法和程序集发现支持这些扩展。需要了解设计约束时，参考[可替换性模型](/zh/backend/replaceability)。
+## 注册顺序规则：`TryAdd*` 与 `Add*`
 
-## 换掉整个服务：抢在 AddTenonAdmin 之前注册
+理解注册顺序只需要记住两条规则：
 
-内核所有内置服务都用 `TryAdd*` 注册，语义是「容器里已有同接口就不再添加」。所以你只要在 `AddTenonAdmin()` **之前**把自己的实现注册进去，内核那行 `TryAdd` 检测到坑已被占，就自动让位。
+1. **内核全部使用 `TryAdd*` 注册默认服务**。`TryAddSingleton`、`TryAddScoped` 的含义是「容器里还没有这个接口的注册时才添加」。只要你在 `AddTenonAdmin()` **之前**注册了自己的实现，内核检测到接口已被注册，就会自动跳过内置实现。
+2. **推荐统一写在 `AddTenonAdmin()` 之前**。写在前面时，无论单接口替换还是集合追加，行为都最直观，容器中也不会残留冗余的默认注册。
 
-下面用密码哈希接口说明注册方式。算法部分为占位示意，不能直接运行；实际替换还需要兼容已有密码哈希，并验证旧账号仍能登录。
+如果因为启动代码结构限制，必须写在 `AddTenonAdmin()` 之后，需要注意区别：
+
+- 写在后面再调 `TryAdd*` 会因为已有内置注册而**静默跳过**，导致替换不生效。
+- 写在后面直接调 `Add*` 虽然通常会让后注册的生效，但容器里会同时留着两份记录。更稳妥的做法是使用 `services.Replace(...)` 显式替换，并保持与原服务相同的生命周期（例如原服务是 `Scoped`，替换时也用 `Scoped`）。
 
 ```csharp
-// 消费方 Program.cs
+// 推荐做法：放在 AddTenonAdmin() 之前
+builder.Services.AddSingleton<IPasswordHasher, Argon2PasswordHasher>();
+builder.Services.AddTenonAdmin(builder.Configuration);
+
+// 如果必须放在 AddTenonAdmin() 之后：用 Replace 显式覆盖
+builder.Services.AddTenonAdmin(builder.Configuration);
+builder.Services.Replace(ServiceDescriptor.Singleton<IPasswordHasher, Argon2PasswordHasher>());
+```
+
+## 方式一：替换整个接口实现
+
+需要彻底更换底层技术选型时，直接实现对应接口并在 `AddTenonAdmin()` 之前注册。下面以替换密码哈希接口 `IPasswordHasher` 为例（算法主体为示意代码；线上切换哈希算法时需注意兼容旧用户的历史密文）：
+
+```csharp
 public sealed class Argon2PasswordHasher : IPasswordHasher
 {
-    public string Hash(string password) => /* 你的算法 */;
-    public bool Verify(string password, string hashedPassword) => /* 你的校验 */;
+    public string Hash(string password) => /* 计算哈希 */;
+
+    public bool Verify(string password, string hashedPassword) => /* 校验哈希 */;
 }
 
-// 先注册自己的 —— 抢占接口
+// Program.cs
 builder.Services.AddSingleton<IPasswordHasher, Argon2PasswordHasher>();
-// 再调内核 —— TryAdd 检测到已有注册,自动跳过内置的 Pbkdf2PasswordHasher
 builder.Services.AddTenonAdmin(builder.Configuration);
 ```
 
-::: warning 顺序反了会静默失效
-如果使用 `TryAdd*` 注册替换服务，放在 `AddTenonAdmin()` 后面会因已有默认注册而跳过。上例使用的 `AddSingleton` 与 `TryAddSingleton` 语义不同，不能一概说晚注册都失效。推荐统一在内核之前注册替换；已注册后需要显式替换时，使用 `Replace(ServiceDescriptor...)` 并匹配原服务生命周期。
+下面列出最常用的整接口替换点：
+
+| 接口 | 默认实现 | 常见替换用途 |
+| --- | --- | --- |
+| `IPasswordHasher` | `Pbkdf2PasswordHasher` | 改用 Argon2 或 BCrypt |
+| `ICacheProvider` | `MemoryCacheProvider` | 切换为 Redis（使用 `TenonAdmin.Caching.Redis` 包即为同一机制） |
+| `IFileStorage` | `LocalFileStorage` | 对接阿里云 OSS、AWS S3、MinIO 等对象存储 |
+| `ISmsSender` | `LoggingSmsSender` | 对接真实短信平台发送验证码 |
+| `IEmailSender` | `LoggingEmailSender` / `SmtpEmailSender` | 对接自定义邮件发送网关 |
+| `IAuthService` | `AuthService` | 整体接管登录与令牌签发流程 |
+| `IDataScopeProvider` | `DataScopeProvider` | 定制多组织数据范围计算规则 |
+| `IIdGenerator` | `SnowflakeIdGenerator` | 定制符合 `long` 主键约定的编号生成策略 |
+
+完整的内置接口列表可在 `backend/src/TenonAdmin.Services/ServicesSetup.cs` 和 `backend/src/TenonAdmin.SqlSugar/SqlSugarSetup.cs` 中查看，凡是通过 `TryAdd*` 注册的接口都可以按同样方式替换。
+
+## 方式二：继承内置服务，覆写单个 `virtual` 方法
+
+整体实现一个业务服务往往要重写大量现成逻辑。框架把关键服务的执行过程拆成了若干 `protected virtual` 步骤，继承内置实现后只覆写需要改的那一步，其余步骤继续沿用基类。
+
+下面以 `CaptchaService` 为例，只改写「选择验证码生成器」这一步，保留原有的签发、缓存与一次性校验逻辑：
+
+```csharp
+public sealed class CustomCaptchaService(
+    IEnumerable<ICaptchaProvider> providers,
+    ICacheProvider cache,
+    IConfigService config,
+    AdminSecurityOptions security)
+    : CaptchaService(providers, cache, config, security)
+{
+    protected override async Task<ICaptchaProvider> ResolveProviderAsync()
+    {
+        // 示例：始终优先使用算术验证码，找不到再回退基类默认逻辑
+        return providers.FirstOrDefault(p => p.Type == "math")
+            ?? await base.ResolveProviderAsync();
+    }
+}
+
+// Program.cs：在 AddTenonAdmin() 之前注册，生命周期与基类保持一致（Scoped）
+builder.Services.AddScoped<ICaptchaService, CustomCaptchaService>();
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
+
+除验证码外，多个高频服务也都提供了细粒度的 `protected virtual` 扩展步骤：
+
+- `AuthService`：覆写 `ValidateUserAsync` 可接入 LDAP 或企业统一认证；覆写 `BuildLoginOutput` 可扩展登录返回字段；覆写 `CheckSmsSecondFactorAsync` 可调整二次验证触发条件（短信二次验证机制见[安全防护](/zh/backend/security-hardening)）。
+- `FileService`：覆写 `ValidateUploadAsync` 可增加自定义文件类型或病毒扫描校验；覆写 `PersistAsync` 可调整文件落盘与记账方式。
+- `DashboardService`：覆写 `RoleCountAsync`、`UserCountAsync` 或 `TrendAsync` 可替换首页统计卡片口径。
+
+::: tip 构造函数较长时的写法
+像 `AuthService` 这类依赖较多的服务，不需要手抄构造函数参数。在 IDE 中继承基类后，直接用快捷键生成透传构造函数即可。建议保留基类的所有可选参数转发，避免升级或扩展时意外跳过 MFA、外部登录等已有安全逻辑。
 :::
 
-常见的替换点：
+覆写方法时，需要明确这一步是「在基类基础上追加」还是「完全取代」：前者调用 `base.Xxx()` 后再加工结果，后者直接返回自己的实现。每次升级 TenonAdmin 包版本后，请对照基类方法签名并回归测试登录、鉴权等关键链路。
 
-| 接口 | 默认实现 | 什么时候换 |
-|---|---|---|
-| `IPasswordHasher` | `Pbkdf2PasswordHasher` | 换 bcrypt / argon2 |
-| `ICacheProvider` | `MemoryCacheProvider` | 换 Redis（装 `TenonAdmin.Caching.Redis` 包即是这套写法） |
-| `IFileStorage` | `LocalFileStorage` | 换 OSS / S3 |
-| `IAuthService` | `AuthService` | 定制整套登录流程 |
-| `IDataScopeProvider` | `DataScopeProvider` | 定制数据范围规则 |
-| `IIdGenerator` | `SnowflakeIdGenerator` | 定制符合现有 `long` 主键契约的发号策略 |
+## 方式三：向集合接口追加新实现
 
-大部分替换点就是 `backend/src/TenonAdmin.Services/ServicesSetup.cs` 里每一行 `TryAdd`。数据层与宿主层还各有一批，比如 `IIdGenerator` 注册在 `backend/src/TenonAdmin.SqlSugar/SqlSugarSetup.cs`。那里注册的每个接口都是可替换点。
+部分扩展点允许同时存在多个实现，框架会在运行时把所有注册项收集起来统一调度。这类扩展使用 `TryAddEnumerable` 注册，按实现类型自动去重，写在 `AddTenonAdmin()` 之前或之后都可以。
 
-## 只改一步：子类覆写 virtual
+常见集合扩展点包括：
 
-整体替换要重新注入服务的全部依赖，大多数时候你并不想改那么多。内核把长方法拆成了若干 `protected virtual` 小步骤（模板方法），你继承后只覆写要改的那一步，其余原样走基类。
+- **定时任务处理器 `IAdminJob`**（生命周期 `Scoped`）：新增业务定时任务后，即可在任务管理界面配置并调度，详见[定时任务](/zh/guide/scheduled-jobs)。
+- **外部登录提供方 `IExternalAuthProvider`**（生命周期 `Singleton`）：接入企业自建 SSO 或第三方 OAuth2 平台，详见[外部登录](/zh/backend/external-login)。
+- **验证码生成器 `ICaptchaProvider`**（生命周期 `Singleton`）：新增滑块或自定义图形验证码类型。
 
-`AuthService.LoginAsync`（`backend/src/TenonAdmin.Services/Auth/AuthService.cs`）就是范本，通篇只编排一串 `virtual` 步骤：失败锁定检查 → 验证码 → `ValidateUserAsync` 账密校验 → 停用/锁定策略 → 密码过期 → `CheckSmsSecondFactorAsync` 短信二次验证 → 签发令牌 → `OnLoginSucceededAsync` 成功后置 → `BuildLoginOutput` 组装出参。
-
-想对接 LDAP，只覆写 `ValidateUserAsync`。想给登录返回值加字段，只覆写 `BuildLoginOutput`。想让没绑手机号的用户也强制走二次验证，只覆写 `CheckSmsSecondFactorAsync`。内核默认对这种用户直通，原因见[短信验证](/zh/backend/auth-security#短信验证-二次验证与免密登录)：
+以注册一个业务定时任务为例：
 
 ```csharp
-// 只改出参组装这一步,其余登录逻辑(验证码/锁定/密码校验/签发令牌)全走基类原样
-public sealed class MyAuthService(
-    IRepository<SysUser> users, IPasswordHasher hasher, ITokenProvider tokens,
-    ISessionService sessions, ILogService logService, ILoginLockService loginLock,
-    ICaptchaService captcha, ISecurityPolicyProvider policy, ISmsOtpService smsOtp,
-    IEnumerable<IExternalAuthProvider>? externalProviders = null,
-    ISysUserExternalService? externalBindings = null, IRbacService? rbac = null,
-    TimeProvider? time = null, IMfaPolicyService? mfaPolicy = null,
-    IMfaChallengeService? mfaChallenge = null, AdminSecurityOptions? security = null)
-    : AuthService(users, hasher, tokens, sessions, logService, loginLock, captcha, policy, smsOtp,
-        externalProviders, externalBindings, rbac, time, mfaPolicy, mfaChallenge, security)
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+public sealed class OrderArchiveJob(IRepository<BizOrder> orders) : IAdminJob
 {
-    protected override LoginOutput BuildLoginOutput(SysUser user, TokenPair pair) =>
-        base.BuildLoginOutput(user, pair) with { Name = $"{user.Name}({user.Account})" };
+    public string Name => "Biz.OrderArchive";
+
+    public async Task ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
+    {
+        // 执行归档逻辑，并将 cancellationToken 透传给异步调用
+    }
 }
 
-// 注册用 Replace,不受顺序影响
+// Program.cs
+builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IAdminJob, OrderArchiveJob>());
 builder.Services.AddTenonAdmin(builder.Configuration);
-builder.Services.Replace(ServiceDescriptor.Scoped<IAuthService, MyAuthService>());
 ```
 
-在目标服务中查找 `protected virtual` 方法，选择与需求对应的一步。上例先调用基类方法，再调整显示名称，保留其余结果字段。构造函数也转发基类的可选依赖，包括外部登录和 MFA 服务，避免扩展时意外跳过既有安全处理。
+## 方式四：禁用内置控制器并接管路由
 
-是否调用 `base.Xxx()` 取决于这一步是追加行为还是整体替换。升级后对照基类签名，并验证登录、刷新令牌和已启用的 MFA 流程。
+如果某个内置模块的接口设计完全不符合业务需要，可以关闭它的内置控制器，再在自己的程序集中提供同路由的新控制器。
 
-## 整块模块不要：禁用 + 接管路由
-
-如果内置模块的控制器完全不合用，可以把它整块摘掉，再用自己的控制器占同一条路由。禁用走 `Api.DisabledModules`：
+在 `AddTenonAdmin` 选项中配置 `Api.DisabledModules`（也可以写在 `appsettings.json` 的 `TenonAdmin:Api:DisabledModules` 中），并确保业务程序集已加入 `ApplicationAssemblies`：
 
 ```csharp
-builder.Services.AddTenonAdmin(builder.Configuration, o =>
+builder.Services.AddTenonAdmin(builder.Configuration, options =>
 {
-    o.ApplicationAssemblies.Add(typeof(Program).Assembly);   // 挂载你的业务程序集(见下)
-    o.Api.DisabledModules = ["Dict"];   // 也可走配置 TenonAdmin:Api:DisabledModules
+    options.ApplicationAssemblies.Add(typeof(Program).Assembly);
+    options.Api.DisabledModules = ["Dict"];
 });
 ```
 
-被禁的控制器，路由不再注册，原接口会返回 404。这时你的同路由控制器就能接管：
+禁用后，框架不再注册原字典控制器的路由（单独禁用而不接管时，访问原接口会返回 404）。此时你可以用相同路由接管：
 
 ```csharp
 [ApiController]
-[Route("api/v1/sys/dict")]   // 与被禁用的内置 DictController 同路由
-public class CustomDictController : ControllerBase { /* 你的字典逻辑 */ }
-```
-
-只有标记 `[Module("Name")]` 的控制器能通过此配置禁用，例如 `Dict`、`Upload`、`Notice`、`Log`、`Config`、`Dashboard`、`Job`。以当前版本的控制器标记为准。`Upload` 对应文件路由 `/api/v1/sys/file`，配置值使用模块名，不是路由。认证、用户、机构、角色、菜单和门户等基础控制器没有该关闭开关。
-
-别把 `Api.DisabledModules` 和门户里的「应用/模块」搞混，后者对应的是 `SysModule` 那张表。前者是启动时的路由开关，后者是运行时数据，也有自己的护栏。内置的 `system` 应用承载着全部管理页，想通过管理接口停用它会被拒，错误码 42013。原因很直接：门户会因此失联，且没有 UI 恢复入口。还挂着菜单的应用也不许删，错误码 42023。删了的话，那些顶级目录的 `ModuleId` 会悬空，整棵子树从门户消失。
-
-## 给自己的实体播种：消费方种子
-
-你的业务表也能带首次启动自动插入、重复启动幂等的初始数据，实现泛型版 `ISeedData<TEntity>` 就行。注意别直接实现非泛型 `ISeedData`，它只是 DI 收集用的空标记：
-
-```csharp
-public class ProductSeed : ISeedData<BizProduct>
+[Route("api/v1/sys/dict")]
+public class CustomDictController : ControllerBase
 {
-    public IEnumerable<BizProduct> HasData() =>
-    [
-        new() { Id = TenonSeedIds.ConsumerMin, Name = "默认产品", Code = "default", Sort = 0, Enabled = true },
-    ];
+    // 按业务需要重新实现字典接口
 }
-
-// 在你自己的 Program.cs 注册
-builder.Services.TryAddEnumerable(ServiceDescriptor.Transient<ISeedData, ProductSeed>());
 ```
 
-为业务种子分配固定 ID 时，从 `TenonAdmin.Core.TenonSeedIds.ConsumerMin`（1000）开始，并低于 `SnowflakeIdGenerator.CurrentFloor()` 返回的运行时发号下界。`[1, 999]` 留给内置种子；运行时无法区分种子来自哪个项目，这段保留范围仍需开发者遵守。
+只有标注了 `[Module("模块名")]` 的内置控制器支持关闭，当前可选值包括：`Dict`、`Upload`、`Notice`、`Log`、`Config`、`Dashboard`、`Job`、`Monitor`、`Cache`、`Security`、`ExternalAuth`。注意两点：
 
-启动检查会拒绝 `Id = 0`、超出运行时下界或同实体重复的编号。不要复用历史种子 ID，避免升级时与已有记录冲突。
+- 配置里填的是**模块名**而不是路由路径。例如关闭文件上传接口 `/api/v1/sys/file` 需要填 `"Upload"`。
+- 认证、用户、机构、角色、菜单和门户等核心控制器不支持禁用。
+- `Api:DisabledModules` 是应用启动时的路由开关，和系统界面「门户模块管理」里的菜单应用分组没有关系。
 
-::: warning 忘了注册是静默不执行
-内核不扫描程序集找种子。`options.ApplicationAssemblies` 只管实体建表和控制器挂载，不碰种子。种子必须显式注册，漏了这行，种子就不跑，也没有任何报错。
-:::
+## 替换后的验证步骤
 
-验证替换时，先通过正常入口调用服务，确认扩展逻辑确实执行，再检查原有权限和错误处理。接管路由时，在 OpenAPI 中确认原控制器已移除、自己的端点已出现；种子则应在首次启动插入，重启后不重复。`ReplaceabilityTests.cs` 提供回归测试参考，完整业务接入见[添加业务模块](/zh/guide/business-module)。
+1. **服务替换与覆写**：从真实业务入口调用一次接口，确认新逻辑已执行，同时检查权限校验、错误码和日志记录是否保持正常。
+2. **控制器接管**：在开发环境打开 `/openapi/v1.json`，确认原控制器端点已消失、自定义控制器端点已生效。
+3. **新增业务表与初始种子**：如果是扩展完整的业务模块（包含实体建表、CRUD、权限和业务种子数据），请参考[添加业务模块](/zh/guide/business-module)。

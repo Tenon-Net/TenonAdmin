@@ -1,90 +1,70 @@
-# Agent Skills 与 AI 辅助开发
+# AI 辅助开发（Agent Skills）
 
-AI 助手只有读到仓库契约、领域词汇和对应开发流程，产出的模块才会和现有代码接得上。开始前先判断任务属于内核维护还是消费方业务开发，再把对应入口交给助手：
+TenonAdmin 在仓库内自带一套面向 AI 编程助手的技能说明（Agent Skills），把建实体、写后端 CRUD、建 Vue 或 React 页面、接导入导出和替换服务等高频流程整理成标准指南。无论你使用 Codex、Claude Code 还是其他 AI 工具，都可以让助手直接读取这些技能，生成符合项目约定的代码，减少返工。
 
-- **参与 TenonAdmin 本体开发**：docs/agents/ 下的一组文档。
-- **在 TenonAdmin 之上开发业务模块**：`skills/` 下的一组开发规范文档，教 agent 按项目既定模式建实体、建 CRUD、替换服务。
+## 内置业务开发 Skills
 
-## Vue 开发规范
+业务开发流程统一维护在仓库的 `skills/` 目录（完整索引见 [`skills/README.md`](https://github.com/Tenon-Net/TenonAdmin/blob/main/skills/README.md)），常用技能如下：
 
-`web/` 已采用 [vuejs-ai/skills](https://github.com/vuejs-ai/skills) 作为 Vue 技术规范。仓库根目录的 [`AGENTS.md`](https://github.com/Tenon-Net/TenonAdmin/blob/main/AGENTS.md) 负责把 Vue 开发、调试、测试和审查任务路由到对应技能；实际执行规则以仓库内安装的 [`vue-best-practices`](https://github.com/Tenon-Net/TenonAdmin/blob/main/.agents/skills/vue-best-practices/SKILL.md) 及其引用文件为准。需要 Router、Pinia、测试或运行时调试时，再由 `AGENTS.md` 指向相应专项技能。这样只维护技能入口和上游内容，不在文档站复制一份容易过期的规则。
+| Skill 名称 | 用途 | 典型场景 |
+| --- | --- | --- |
+| `new-module` | 新增完整模块全流程编排 | 从零开发一个业务模块（实体 → 后端 → OpenAPI 同步 → 前端 → 菜单与权限） |
+| `create-entity` | 创建 SqlSugar 实体类 | 新建业务表、选择 `BaseEntity` / `DataEntity`、补索引与注释 |
+| `create-crud-backend` | 创建后端 CRUD 全套 | 生成模型、服务接口与实现、错误码、依赖注入注册、控制器与菜单种子 |
+| `create-crud-frontend` | 创建 Vue CRUD 页面（`web/`） | 生成类型、API 封装、国际化与 `ProTable` + `FormContainer` 页面 |
+| `create-crud-frontend-react` | 创建 React CRUD 页面（`web-react/`） | 生成类型、API 封装、国际化与 `DataTable` + `FormContainer` + `<Can>` 页面 |
+| `create-page-variant` | 创建非平铺页面变体 | 树表、主从分栏、侧栏筛选与约定式详情页 |
+| `wire-import-export` | 接入 Excel 导入导出 | 安装 `TenonAdmin.Excel`、编写导入导出 Profile、挂载接口与权限 |
+| `wire-integration` | 接入第三方系统集成 | 开放接口（应用凭据与数据范围）、出站调用、事务内可靠投递 |
+| `create-job` | 添加定时任务 | 实现 `IAdminJob`、注册处理器、配置 HTTP/SQL 任务与定时规则 |
+| `replace-service` | 替换或扩展内置服务 | 定制登录步骤、替换密码哈希、接管内置路由 |
 
-两套约定各管一层。Vue skills 约束 Composition API、响应式、组件边界、组合函数和测试等通用写法；TenonAdmin 的产品行为、OpenAPI 生成类型、权限与 i18n 契约、Naive UI 接入及 `web/DESIGN.md` 设计系统继续以仓库约定为准。`web-react/` 是独立模板，不套用这组 Vue 规范。
+如果要从零开发一个完整模块，直接调用 `new-module`，它会按顺序把建实体、建后端、生成接口类型和建前端串联起来；如果只想做其中一步，单独调用对应的专项技能即可。
 
-## Issue / PRD：走 GitHub Issues
+::: tip 区分「业务模块」与「系统模块」
+`new-module`、`create-entity`、`create-crud-backend` 以及两个前端 CRUD 技能都区分两种场景：**业务模块**（消费方在自己项目中二次开发，代码放业务程序集与 `ext/` 扩展目录）和**系统模块**（维护 TenonAdmin 内核本体）。调用前说明你处于哪种场景，生成的代码目录和命名才会完全对得上。
+:::
 
-仓库的 issue 和 PRD 都是 GitHub issue，统一用 `gh` CLI 操作，约定详见 [`docs/agents/issue-tracker.md`](https://github.com/Tenon-Net/TenonAdmin/blob/main/docs/agents/issue-tracker.md)：
+## Vue 专项规范 Skills
 
-```bash
-gh issue create --title "..." --body "..."          # 建 issue,多行 body 用 heredoc
-gh issue view <number> --comments                     # 读 issue(含评论)
-gh issue comment <number> --body "..."                 # 评论
-gh issue edit <number> --add-label "..."               # 打标签
-gh issue close <number> --comment "..."                # 关闭
+Vue 模板（`web/`）在 `.agents/skills/` 中引入了 [vuejs-ai/skills](https://github.com/vuejs-ai/skills) 作为通用技术规范，包含 `vue-best-practices` 以及 Vue Router、Pinia、组件测试、运行时调试、响应式 composable 等专项技能。
+
+两套规范分工明确：Vue 专项技能约束 Composition API、响应式与组件边界等通用写法；TenonAdmin 自身的接口契约、按钮权限、多语言、Naive UI 封装与设计系统仍以仓库规范为准。`web-react/` 是独立模板，不适用这组 Vue 技能。
+
+## 在不同 AI 工具中使用
+
+仓库根目录的 [`AGENTS.md`](https://github.com/Tenon-Net/TenonAdmin/blob/main/AGENTS.md) 是所有 AI 工具共享的规则入口（`CLAUDE.md` 直接导入该文件）。不同工具的触发方式如下：
+
+- **Codex**：自动扫描 `.agents/skills/` 中的技能。你可以在对话中显式输入 `$new-module`、`$create-entity`、`$create-crud-backend` 等命令调用，也可以直接用自然语言描述需求（如「帮我新建一个商品管理模块」），由 Codex 按描述自动匹配。
+- **Claude Code**：自动扫描 `.claude/skills/` 中的技能包装。输入 `/new-module`、`/create-entity`、`/replace-service` 等斜杠命令即可触发，同样支持通过自然语言自动匹配。
+- **其他 AI 工具（如 Cursor、Windsurf、GitHub Copilot）**：如果工具没有自动技能发现机制，直接在提示词里指明对应的技能文件路径即可，例如：
+
+```text
+请参考 skills/create-entity.md 和 skills/create-crud-backend.md，
+按业务模块模式帮我创建一个 BizProduct 实体及对应的后端 CRUD。
 ```
 
-`gh` 在 clone 出来的仓库里跑会自动从 `git remote -v` 识别仓库，不用额外指定 `--repo`。
+如果你正在参与 TenonAdmin 内核本体开发，可以让助手先阅读根目录的 `CONTEXT.md` 以及 `docs/adr/` 下与当前改动直接相关的架构决策记录，确保术语和设计与既有实现保持一致。
 
-::: details PR 目前不当作请求入口
-`issue-tracker.md` 里这条开关当前是「否」：外部 PR 不会走和 issue 一样的标签流程。如果哪天改成「是」，`gh pr` 系列命令才会启用，包括 `gh pr view`、`gh pr diff`、`gh pr comment`、`gh pr edit --add-label`。启用后也只挑外部 PR 参与分诊，就是 `authorAssociation` 为 `CONTRIBUTOR` / `FIRST_TIME_CONTRIBUTOR` / `NONE` 的那些。
-:::
+## AI 生成代码后的必做验证
 
-## Triage 标签
+Skill 能大幅减少样板工作量，但生成代码后仍须通过自动化检查与关键交接点核对，再提交代码：
 
-Issue 分诊用五个规范化标签，标签串就是角色名本身，取值和用法在 [`docs/agents/triage-labels.md`](https://github.com/Tenon-Net/TenonAdmin/blob/main/docs/agents/triage-labels.md) 定死：
+1. **后端构建与测试**：在仓库根目录运行 `dotnet build backend/TenonAdmin.slnx -c Release` 和对应测试类 `dotnet test backend/TenonAdmin.slnx --filter "FullyQualifiedName~<测试类名>"`。涉及依赖注入注册、程序集扫描或控制器挂载时，务必补跑 `ReplaceabilityTests`。
+2. **同步 OpenAPI 类型**：后端接口或 DTO 有改动时，启动后端后在受影响的前端目录运行 `npm run gen:api`，或从仓库根目录运行 `node scripts/check-contract-drift.mjs` 一次性核对两套前端的 `schema.d.ts`。
+3. **前端代码检查与构建**：在修改过的模板目录（`web/` 或 `web-react/`）运行：
 
-| 标签 | 含义 |
-|---|---|
-| `needs-triage` | 维护者还没评估过 |
-| `needs-info` | 等报告人补充信息 |
-| `ready-for-agent` | 需求、边界和验收标准清楚，可交给自动化代理执行 |
-| `ready-for-human` | 需要人工实现 |
-| `wontfix` | 不会处理 |
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
 
-自动化代理应优先选择 `ready-for-agent`，其余标签仍需要维护者判断或报告人补充信息。
+4. **人工核对四处容易断开的交接点**：
+   - 权限码在前后端路由、按钮指令（`v-auth` / `<Can>`）与菜单种子中是否完全一致。
+   - 新增 `ErrorCode` 的 `[MsgKey]` 是否与中英文语言包键名逐字对应。
+   - 业务种子数据的固定 ID 是否落在 `1000` 及以上的业务保留区间，且未与其他种子重复。
+   - 前端新增的业务 API、类型与国际化文件是否独立建在扩展位置，没有直接改动内置文件。
 
-## 领域文档：CONTEXT.md + docs/adr
-
-[`docs/agents/domain.md`](https://github.com/Tenon-Net/TenonAdmin/blob/main/docs/agents/domain.md) 要求 agent 动代码之前先看两样：
-
-- 仓库根目录的 `CONTEXT.md`。多上下文场景下换成 `CONTEXT-MAP.md`，它指向各上下文各自的 `CONTEXT.md`。
-- `docs/adr/` 下和当前改动区域相关的 ADR。
-
-::: tip 按改动范围读取，不必全量加载
-仓库根目录已经有 `CONTEXT.md`，`docs/adr/` 也记录了实时通知、外部登录、定时任务和可选安全等决策。先读 `CONTEXT.md`，再只选与当前改动直接相关的 ADR；没有关联 ADR 时继续工作，不需要为凑流程新建一份。
-:::
-
-如果你的产出里用到领域名词，比如 issue 标题、重构提案、测试名，就要和 `CONTEXT.md` 里的术语保持一致，别在文档已经明确定义的地方随意换用近义词。这些内容和已有 ADR 冲突时，要显式指出来，不能悄悄用新方案覆盖旧决策。
-
-## 业务开发 Skills(`skills/`)
-
-这组文档面向「在 TenonAdmin 上面接着写业务」的场景。内核维护者加系统模块，消费方在自己项目里二开，走的是同一套模式。索引在 [`skills/README.md`](https://github.com/Tenon-Net/TenonAdmin/blob/main/skills/README.md)：
-
-| Skill | 用途 | 适用场景 |
-|---|---|---|
-| `new-module` | 新增完整业务模块的全流程编排 | 从零做一个模块（实体 → 后端 → 前端 → 菜单/权限） |
-| `create-entity` | 创建 SqlSugar 实体类 | 新建表、新建实体 |
-| `create-crud-backend` | 创建后端 CRUD 全套 | Models + Interface + Service + ErrorCode + DI + Controller |
-| `create-crud-frontend` | 创建前端 CRUD 页面 | Types + API + Vue 页面（ProTable + FormContainer） |
-| `create-crud-frontend-react` | 创建 React CRUD 页面 | Types + API + React 页面（DataTable + FormContainer + `<Can>`） |
-| `replace-service` | 替换/扩展内置服务 | 定制登录流程、换密码哈希、覆写服务步骤 |
-| `wire-import-export` | 给自己的实体接导入导出 | 装 `TenonAdmin.Excel`、档案、六个端点、菜单取号 |
-| `wire-integration` | 给业务接第三方系统 | 装 `TenonAdmin.Integration`、开放接口、普通调用、事务内可靠投递 |
-| `create-job` | 给业务模块加定时任务 | `IAdminJob`、HTTP/SQL 任务、后台配置与验证 |
-| `create-page-variant` | 非标准页面模板 | 树表、主从分栏、侧栏筛选 |
-
-Claude Code 从 `.claude/skills/` 发现斜杠命令；Codex 从 `.agents/skills/` 发现 `$new-module`、`$create-entity` 等技能。两套入口都只引用 `skills/` 下的同一份流程。其它 AI 工具没有技能发现机制时，直接在对话中给出文件路径，例如「参考 `skills/create-entity.md`，帮我创建一个 BizProduct 实体」。完整命令清单以 [`skills/README.md`](https://github.com/Tenon-Net/TenonAdmin/blob/main/skills/README.md) 为准。
-
-新增一个完整 CRUD 模块，标准顺序是下面三步。`new-module` 会把它们串起来一次跑完，想分步来就单独调用：
-
-1. `/create-entity`：建实体
-2. `/create-crud-backend`：建后端（含菜单种子数据）
-3. 按模板选 `create-crud-frontend` 或 `create-crud-frontend-react`：建前端（含 i18n）
-
-上面这三步连同 `new-module`，都会区分两种模式：**系统模块**是内核维护者用的，**业务模块**是消费方二开用的。两种模式生成的代码位置和命名规则不一样，用之前先说清楚是哪种场景。`replace-service` 只面向消费方，`create-page-variant` 只按页面形态分变体，都没有这条分叉。
-
-## 参考
-
-- 根目录 [`AGENTS.md`](https://github.com/Tenon-Net/TenonAdmin/blob/main/AGENTS.md) 是仓库指令的唯一来源；`CLAUDE.md` 只负责导入它。
-- 想自己手动走一遍替换/扩展内置服务的流程（而不是让 agent 按 `replace-service` skill 生成），见 [替换内置服务](/zh/guide/replace-service)。
-- 想了解怎么跑测试、怎么提 PR，见 [贡献指南](./contributing)。
+如果想手动了解开发全过程，可以结合阅读[开发后端模块](/zh/guide/business-module)、[替换内置服务](/zh/guide/replace-service)以及[参与贡献与测试说明](/zh/community/contributing)。

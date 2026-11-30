@@ -1,66 +1,65 @@
-# Project Structure & Startup
+# Project Structure and Startup
 
-Run the template once before reading its folders. Each directory then maps to an action you have already seen in the browser: layout, page rendering, requests, session restoration, or route construction.
+`web-react/` is a standalone admin frontend built with React 19, TypeScript, Ant Design 6, Zustand, and React Router 7, using Vite as both dev server and bundler. Knowing what each directory owns, how startup runs, and how the dev proxy is wired helps you locate the right files quickly when building features.
 
-Which template to pick, and what each ships, is in [Frontend templates](/guide/frontend-templates); the per-page conventions are spread across [Request flow](/frontend-react/request), [Permissions](/frontend-react/permission), and [i18n](/frontend-react/i18n). This page covers only the foundation.
+## Quick Start
 
-> Prerequisite: if you have not connected a page yet, complete the [React frontend tutorial](/frontend-react/getting-started) first.
-
-## Run first, then locate the entry point
-
-Start the React template from the repository root:
+Confirm the backend is running at `http://localhost:5100` (for example, `dotnet run --project backend/samples/MinimalHost`), then start the frontend from the repository root:
 
 ```bash
+npm --prefix web-react install
 npm --prefix web-react run dev
 ```
 
-Open the printed URL and sign in. The sidebar comes from `layouts/`, the active page from `views/`, network calls pass through `api/`, and reload recovery depends on `stores/` and `router/`.
+The dev server listens on `http://localhost:5174` by default. After opening the browser and signing in, you can map the interface directly to source directories: the top bar, sidebar, and tabs live in `layouts/`, business pages in `views/`, API wrappers in `api/`, login state and UI preferences in `stores/`, and routing and guards in `router/`.
 
-[![React UI mapped to source directories; the interface is Chinese](/screenshots/react-admin.png)](/screenshots/react-admin.png)
+[![React admin interface](/screenshots/react-admin.png)](/screenshots/react-admin.png)
 
-Now open `web-react/src/main.tsx`. Locate the token CSS import, stores, icon and Markdown setup, and the final React root. The order matters: moving `@/styles/tokens.css` after `App` leaves the theme bridge reading empty CSS variables, so antd quietly falls back to default colors.
+## Directory Layout
 
-## Directory layout
-
-All paths below are relative to `web-react/src/`.
+All paths below are relative to `web-react/src/`:
 
 | Directory | Responsibility |
 |---|---|
-| `api/` | `client.ts` (typed client plus auth, refresh, and reauthentication middleware) + `index.ts` (endpoint calls grouped by domain) + generated `schema.d.ts` |
-| `assets/` | Static assets: `svg/` (local SVGs) and `icons.generated.json` (the offline icon subset produced by `gen:icons` at build time, not hand-written) |
-| `components/` | Reusable components (DataTable, FormContainer, Can, the Dict* family, and more — see `web-react/COMPONENTS.md`) |
-| `composables/` | Module-level logic independent of component lifecycles: portal entry and switching, plus the SignalR connection and unread-message pub/sub |
-| `hooks/` | React hooks that need component context: `useConfirm` (confirm dialog + result toast, backed by antd's `App.useApp`), `useBatchDelete` (selection state + batch delete) |
-| `layouts/` | The layout shell: header, sidebar, tabs, settings drawer, menu search, notice bell |
-| `lib/` | One-time setup and runtime bases: `icons` (offline icon registration), `markdown` (md-editor-rt XSS wiring), `echarts` (on-demand chart registration) |
-| `locales/` | i18n resources and the i18next instance; business copy belongs under `ext/`, reducing same-file conflicts during upstream sync |
-| `router/` | `buildRoutes` (menu tree → `RouteObject`), `menuRoutes` (menu-route decisions), `detailRoutes` (convention-based detail routes), `Protected` (the guard component), `MissingRoute` |
-| `stores/` | Zustand stores (`app`, `auth`, `user`, `dict`, `site`, `tabs`), with each store persisting only fields whose lifecycle requires it |
-| `styles/` | `tokens.css` (design tokens), `chrome.css` (layout-shell bare CSS + reset), `code.css` (code-block highlight colors) |
-| `theme/` | The antd theme bridge: `antd-theme` (builds the `ThemeConfig`), `useAntdTheme` (the hook that stamps `data-*` and rebuilds the theme), `accents`/`mix` (accent candidates and color mixing), `useDocumentGrayscale` (mourning grayscale, a standalone CSS filter) |
-| `types/` | Hand-written domain types (`menu.ts`, `api.ts`) that the UI consumes instead of the verbose openapi-generated types |
-| `utils/` | Utility functions (`error.ts`, `chunkUpload.ts`, `tree.ts`, `ua.ts`, `url.ts`) |
-| `views/` | Pages, organized by module |
+| `api/` | `client.ts` (`openapi-fetch` client with auth, refresh, and reauth middlewares), `index.ts` (API functions grouped by domain), and `schema.d.ts` (types auto-generated from OpenAPI) |
+| `assets/` | `svg/` (local custom SVG icons) and `icons.generated.json` (offline subset of common icons generated automatically before build) |
+| `components/` | Frequently reused business components such as `DataTable`, `TreeTable`, `FormContainer`, `Can`, `StatusSwitch`, and `DictSelect` |
+| `composables/` | Module-level logic independent of component lifecycles, including portal initialization, app switching, and SignalR realtime notification subscriptions |
+| `hooks/` | Custom hooks that rely on React component context, such as `useConfirm` and `useBatchDelete` |
+| `layouts/` | Main admin layout shell (header, sidebar, tab bar, keep-alive container, settings drawer, menu search, and notification bell) plus the secondary personal center layout |
+| `lib/` | Global third-party initialization, including offline icon registration (`icons.ts`), Markdown XSS sanitization (`markdown.ts`), and on-demand ECharts registration (`echarts.ts`) |
+| `locales/` | `i18next` instance and Chinese/English dictionaries; custom business copy placed under `locales/ext/` merges automatically |
+| `motion/` | Motion runtime controls and page entrance animation helpers |
+| `router/` | `buildRoutes.tsx` (menu tree to routes), `menuRoutes.ts` (menu routing rules), `detailRoutes.tsx` (convention-based detail routes), `Protected.tsx` (protected-area guard), and `MissingRoute.tsx` |
+| `stores/` | Zustand stores (`app`, `auth`, `user`, `dict`, `site`, `tabs`), selectively persisted to `localStorage` as needed |
+| `styles/` | Global stylesheets: `tokens.css` (design tokens), `motion.css` (motion variables), `chrome.css` (layout styles and base reset), and `code.css` (code block syntax colors) |
+| `theme/` | Bridge from CSS variables to Ant Design themes: `antd-theme.ts`, `useAntdTheme.ts`, `accents.ts`, `mix.ts`, and site-wide grayscale `useDocumentGrayscale.ts` |
+| `types/` | Hand-written domain types for pages and business logic (`menu.ts`, `api.ts`) |
+| `utils/` | General utilities: error translation (`error.ts`), chunked upload (`chunkUpload.ts`), tree building (`tree.ts`), URL helpers (`url.ts`), and more |
+| `views/` | Business page components organized by module |
 
-Above `src/` sit two files: the entry `main.tsx` and the root component `App.tsx`. Assembly splits in two: `main.tsx` owns global singletons and side effects, `App.tsx` owns the provider tree and routing.
+At the root of `src/`, `main.tsx` and `App.tsx` split initialization into two layers: `main.tsx` handles global styles and singleton setup, while `App.tsx` handles the React Provider tree and top-level routing.
 
-Vue has a `router/index.ts` that mounts dynamic routes one by one, imperatively, with `addRoute`. There's no equivalent file here. Routes are computed by `buildRoutes(menuTree)` and handed to `useRoutes` to render. When `menuTree` changes, the routes recompute on their own — nothing gets mounted by hand. Details are in [Routing](/frontend-react/routing).
+## Startup and Assembly Order
 
-## Startup flow
+### Entry File: `main.tsx`
 
-`main.tsx` does global initialization only, then mounts `<App />`:
+Before mounting the React application, `web-react/src/main.tsx` loads global stylesheets, initializes i18n, registers offline icon sets, and configures Markdown XSS filtering:
 
 ```tsx
-import '@/styles/tokens.css'   // must precede import App: the theme bridge reads these back via getComputedStyle
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import '@/styles/tokens.css'
+import '@/styles/motion.css'
 import '@/styles/chrome.css'
 import '@/styles/code.css'
-import '@/locales'             // side effect: builds the i18next instance and wires the store subscription
+import '@/locales'
 import { setupIcons } from '@/lib/icons'
 import { setupMarkdown } from '@/lib/markdown'
 import App from './App'
 
-setupIcons()      // register 4 offline icon sets (non-blocking; menus/AppIcon re-render once sets are ready)
-setupMarkdown()   // attach md-editor-rt's XSS filter plugin before the first render
+setupIcons()
+setupMarkdown()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -69,105 +68,127 @@ createRoot(document.getElementById('root')!).render(
 )
 ```
 
-The three stylesheets come first because ES modules evaluate in write order. Put `tokens.css` after `import App`, and `App`'s whole dependency graph evaluates first. Any `getComputedStyle` call during that evaluation reads empty values. Feed those into antd's `ConfigProvider`, and the colors quietly fall back to their defaults. It's the same class of ordering problem as Vue's `app.use(pinia)` having to precede `app.use(router)`.
+Stylesheet imports must come before `import App`. ES modules execute in declaration order, and the theme bridge reads CSS variables defined in `tokens.css` via `getComputedStyle`. Placing styles after `App` can return empty values during module evaluation, causing Ant Design to fall back to default colors.
 
-`App.tsx` supplies what `main.tsx` left out: the provider tree, the antd context, and routing.
+### Root Component: `App.tsx`
+
+`web-react/src/App.tsx` assembles global configuration, Ant Design context, top-level routes, and the sensitive-operation reauthentication modal:
 
 ```tsx
 export default function App() {
-  // subscribe per field, not to the whole store: unrelated changes shouldn't rebuild the ConfigProvider
   const dark = useAppStore(isDark)
   const accent = useAppStore((s) => s.accent)
   const density = useAppStore((s) => s.density)
   const locale = useAppStore((s) => s.locale)
+  const motionMode = useAppStore(effectiveMotionMode)
 
-  const themeConfig = useAntdTheme({ dark, accent, density })
-  useDocumentGrayscale() // grayscale is one CSS filter on <html>, kept out of the antd theme deps
+  useMotionRuntime()
+  const themeConfig = useAntdTheme({ dark, accent, density, motionMode })
+  useDocumentGrayscale()
 
-  useEffect(() => { /* loadSite() fetches site branding; set document.title when present */ }, [])
+  useEffect(() => {
+    void useSiteStore.getState().load().then(() => {
+      const { title } = useSiteStore.getState().site
+      if (title) document.title = title
+    })
+  }, [])
 
   return (
     <ConfigProvider theme={themeConfig} locale={locale === 'en-US' ? antdEnUS : antdZhCN}>
       <AntdApp>
         <BrowserRouter>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/oauth/callback" element={<CallbackPage />} />
-            <Route path="/*" element={<Protected />} />
-          </Routes>
+          <Suspense fallback={routeFallback}>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/oauth/callback" element={<CallbackPage />} />
+              <Route path="/mfa/bind" element={<MfaBindPage />} />
+              <Route path="/*" element={<Protected />} />
+            </Routes>
+          </Suspense>
         </BrowserRouter>
+        <ReauthModal />
       </AntdApp>
     </ConfigProvider>
   )
 }
 ```
 
-- **`ConfigProvider`** is the theme bridge. `theme` comes from `useAntdTheme()`. `locale` is antd's own string set (`zh_CN`/`en_US` from `antd/locale`) — a separate layer from the app's i18n. The two have to switch together, or you get a Chinese UI with tables that read "No data".
-- **`AntdApp`** (antd's `App` component) supplies the context instances for `message`/`modal`/`notification`. Hooks like `useConfirm` need it, so it nests inside `ConfigProvider`.
-- **Routing** has two static entries: `/login` and `/oauth/callback`. Everything else goes through `/*` to `Protected`. The login guard, forced password change, F5 deep-link rebuild, layout shell, and the menu-derived dynamic routes all live inside `Protected` — see [Routing](/frontend-react/routing) and [Portal & guards](/frontend-react/portal-guards).
-- `useEffect` calls `loadSite()` once for anonymous site info, and writes `document.title` when a title comes back — the same thing Vue's `App.vue` does in `onMounted`.
+Key design choices:
 
-## Dev proxy
+- **Per-field Zustand subscriptions**: `App` subscribes separately to `dark`, `accent`, `density`, `locale`, and `motionMode` instead of the entire `app` store, preventing unrelated changes such as collapsing the sidebar from rebuilding the whole `ConfigProvider`.
+- **Synchronized dual-layer localization**: The `locale` prop on `ConfigProvider` controls Ant Design's built-in components (pagination, empty states, date pickers, etc.) and derives from `app.locale` alongside `react-i18next`, avoiding mixed-language UI.
+- **`<AntdApp>` nested inside `<ConfigProvider>`**: Supplies the `message`, `modal`, and `notification` context required by `App.useApp()`, which hooks like `useConfirm` and `<ReauthModal />` depend on.
+- **Only three top-level public routes**: `/login` (sign-in page), `/oauth/callback` (third-party login callback), and `/mfa/bind` (multi-factor authentication binding). All other paths fall under `/*` and are handled by `<Protected />` for login guards, dynamic menus, and the layout shell.
+- **Site title sync**: Calls `useSiteStore.getState().load()` once on mount to fetch anonymous site branding and writes `title` to `document.title`.
 
-`vite.config.ts` proxies so the browser only talks to `:5174`:
+## Dev Proxy and Environment Variables
+
+`web-react/vite.config.ts` configures proxies for both dev and preview modes so the browser only talks to `http://localhost:5174`:
 
 ```ts
 const apiTarget = process.env.TENON_API_TARGET ?? 'http://localhost:5100'
 
-server: {
-  port: 5174,
-  strictPort: true,
-  proxy: {
-    '/api': { target: apiTarget, changeOrigin: true },
-    '/openapi': { target: apiTarget, changeOrigin: true },
-    '/hub': { target: apiTarget, changeOrigin: true, ws: true }, // SignalR Hub; ws proxies the WebSocket upgrade
+export default defineConfig({
+  server: {
+    port: 5174,
+    strictPort: true,
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+      '/openapi': { target: apiTarget, changeOrigin: true },
+      '/hub': { target: apiTarget, changeOrigin: true, ws: true },
+    },
   },
-},
+  preview: {
+    port: 5174,
+    strictPort: true,
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+      '/openapi': { target: apiTarget, changeOrigin: true },
+      '/hub': { target: apiTarget, changeOrigin: true, ws: true },
+    },
+  },
+})
 ```
 
-React uses 5174 and Vue uses 5175, so both templates can run side by side. `strictPort: true` is deliberate. By default, Vite silently moves to the next free port when 5174 is occupied. A browser shortcut or script pinned to 5174 would then reach the process already holding that port instead of this template. Refusing to start makes the conflict visible.
+- **Fixed port `5174`**: `strictPort: true` causes Vite to fail loudly instead of silently shifting ports if `5174` is already occupied, keeping scripts and bookmarks from hitting the wrong service.
+- **Switch backend with `TENON_API_TARGET`**: Defaults to `http://localhost:5100`. Set `TENON_API_TARGET` before starting Vite to point at another host or port.
+- **Realtime notification proxy**: `/hub` enables `ws: true` to forward SignalR WebSocket connections.
+- **Same-origin access**: The backend denies CORS requests by default. Local development relies on the Vite proxy for same-origin access; see [Deployment Guide](/guide/deployment/) for production reverse-proxy and cross-origin options.
+- **Path alias and app version**: `resolve.alias` maps `@` to `./src`. At build time, `version` from `package.json` is injected as `__APP_VERSION__` and displayed in the login footer.
 
-The backend dev port defaults to 5100. To point at a different backend instance, set `TENON_API_TARGET` before starting Vite. The backend's CORS is deny-all by default, so same-origin access in local dev rides entirely on this proxy. The `/hub` entry is the one extra over Vue's config: it proxies SignalR's WebSocket, which is how realtime notifications arrive.
+## Common Scripts
 
-`vite.config.ts` also `define`s `__APP_VERSION__` from `package.json`'s `version` at build time, shown in the login footer. That value is frozen at bundle time and never goes through backend config. `resolve.alias` has a single entry, `@` → `./src`: the template is self-contained, importing neither `web/` nor any shared layer, so nothing else needs a path.
+Run these commands inside `web-react/` (or add `--prefix web-react` from the repository root):
 
-## Commands
-
-Run these from the `web-react/` directory:
-
-| Script | Command |
+| Command | Description |
 |---|---|
-| `npm run dev` | `vite`: dev server, `:5174` (`predev` runs `gen:icons` first) |
-| `npm run build` | `tsc --noEmit && vite build` (`prebuild` runs `gen:icons` first) |
-| `npm run preview` | `vite preview` |
-| `npm run test` | `vitest run` |
-| `npm run test:watch` | `vitest` |
-| `npm run test:e2e` | `playwright test` |
-| `npm run lint` | `oxlint` |
-| `npm run lint:fix` | `oxlint --fix` |
-| `npm run typecheck` | `tsc --noEmit` |
-| `npm run gen:api` | `openapi-typescript http://localhost:5100/openapi/v1.json -o src/api/schema.d.ts` |
-| `npm run gen:icons` | `node scripts/generate-icon-subset.mjs` |
+| `npm run dev` | Starts the dev server (`:5174`); `predev` runs `gen:icons` automatically |
+| `npm run build` | Type-checks and builds production assets into `dist/`; `prebuild` runs `gen:icons` automatically |
+| `npm run preview` | Previews the `dist/` production build locally (`:5174`, with the same proxy rules) |
+| `npm run test` | Runs Vitest unit tests |
+| `npm run test:watch` | Runs Vitest unit tests in watch mode |
+| `npm run test:e2e` | Runs Playwright end-to-end tests |
+| `npm run lint` | Runs static analysis with `oxlint` |
+| `npm run lint:fix` | Automatically fixes fixable issues with `oxlint --fix` |
+| `npm run typecheck` | Runs `tsc --noEmit` type checking |
+| `npm run gen:api` | Runs `scripts/gen-api.mjs` to generate `src/api/schema.d.ts` from `/openapi/v1.json` |
+| `npm run gen:icons` | Runs `scripts/generate-icon-subset.mjs` to scan source files and generate `src/assets/icons.generated.json` |
 
-Type-checking uses `tsc --noEmit`, not Vue's `vue-tsc`.
-
-::: tip gen:icons runs on its own
-`gen:icons` scans the icon names that appear across `src/**`, combines them with the seeds in `scripts/icon-manifest.json`, and writes the offline icon subset to `assets/icons.generated.json`. `predev`/`prebuild` already hang it in front of `dev` and `build`, so normal work never runs it by hand.
+::: tip Automatic icon subset generation
+`predev` and `prebuild` already chain `gen:icons`, so you do not need to run it manually during normal development or builds. Only run `npm run gen:icons` by hand when you add backend menu icons to `scripts/icon-manifest.json` and want to verify the generated output right away.
 :::
 
-::: warning gen:api needs a running backend
-`gen:api` pulls `/openapi/v1.json` from a live backend, so start the backend first (`dotnet run --project backend/samples/MinimalHost`, or just run `dev.bat`). The generated `src/api/schema.d.ts` must not be hand-edited; the next `gen:api` overwrites it.
+::: warning `gen:api` requires a running backend
+`npm run gen:api` fetches `${TENON_API_TARGET}/openapi/v1.json` (default `http://localhost:5100/openapi/v1.json`), so make sure the backend is running first. Never edit the generated `src/api/schema.d.ts` manually.
 :::
 
-The repo root also holds two batch scripts that manage the whole set at once:
+## Startup Checklist
 
-| Script | Effect |
-|---|---|
-| `dev.bat` | Opens three windows: backend (`:5100`), `web` (Vue, `:5175`), and `web-react` (`:5174`), each running `npm install && npm run dev` |
-| `stop.bat` | Currently targets `5100`, `5173`, and `5174`; if Vue remains on `:5175`, stop it from the terminal that launched it |
+After running the project for the first time, verify the following before starting feature work:
 
-## What counts as a successful first run
+- Opening `http://localhost:5174` loads the login page and lets you sign in;
+- Network requests go to `:5174/api/...` and realtime notifications connect through `:5174/hub`;
+- Changing language, dark theme, or UI density persists across a page refresh;
+- The browser console has no errors.
 
-The browser should open `http://localhost:5174` and reach a menu page after login. Network requests should leave as `:5174/api/...`, real-time notifications should connect through `:5174/hub`, and a selected language, theme, or density should survive reload. The development console should show no duplicate-initialization failure caused by StrictMode. Those observations confirm that bootstrap, the proxy, and persisted Zustand state are working together.
-
-Once this structure runs, the next page is [Routing](/frontend-react/routing): how the backend menu tree derives the route table. After that comes [Request flow](/frontend-react/request), how a single API call travels through the typed client.
+Next, continue to [Routing and Dynamic Menus](/frontend-react/routing) or [HTTP Request Layer](/frontend-react/request).

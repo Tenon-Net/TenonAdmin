@@ -1,34 +1,37 @@
-# 加一个业务模块（后端）
+# 开发后端模块
 
-用一个只有标题字段的「文档管理」模块，学习如何添加自己的实体、服务和受保护接口。完成后，用户可以创建和查看文档，修改与删除受数据范围约束；下一篇将为这些接口添加 Vue 页面。
+用一个简单的「文档管理（`SampleDoc`）」模块作为完整示例，带你走完在自己项目中新增实体、服务、控制器、权限和初始数据的全过程。完成后，普通用户只能查看和修改自己数据范围内的文档，管理员可以在后台按菜单和角色分配权限。
 
-开始前，请先[运行示例或接入自己的项目](/zh/guide/getting-started)。下面采用独立 ASP.NET Core 项目引用 `TenonAdmin` NuGet 包的方式，业务代码写在你自己的项目中。示例片段省略部分命名空间和服务接口声明，完整文件可对照测试宿主。
+开始前，请确保已经按[快速开始](/zh/guide/getting-started)把示例或你自己的 ASP.NET Core 项目跑起来。下面的代码全部写在你自己的业务项目中，通过引用 `TenonAdmin` NuGet 包来接入框架能力，不需要修改框架源码。
 
-::: tip 如果你在维护框架源码
-只有直接扩展 TenonAdmin 内核时，才把实体和服务放进 `TenonAdmin.Services`、控制器放进 `TenonAdmin.AspNetCore`。普通业务开发无需修改这些包。
+::: tip 如果你在参与框架源码维护
+只有在开发 TenonAdmin 内置系统功能时，才需要把实体和服务放进 `TenonAdmin.Services`、把控制器放进 `TenonAdmin.AspNetCore`。日常业务开发请始终把代码写在自己的项目中。
 :::
 
-## 用真实代码打底
+## 可对照的完整源码
 
-主示例采用仓库测试宿主中的 `SampleDoc`，便于对照完整代码和已有测试。另外两处是扩展参考，首次操作无需来回切换：
+本篇的主示例直接取自仓库中的测试宿主，你可以随时对照完整文件：
 
-- `backend/src/TenonAdmin.Services/Dict/`：内核内置字典模块，普通表（不按机构隔离）的范本。
-- `backend/tests/TenonAdmin.TestHost/`：集成测试用的消费方宿主，里面的 `SampleDoc` 是一个货真价实的机构隔离业务模块，走的正是路线 B。
-- [tenon-example](https://github.com/Tenon-Net/tenon-example) 的 `Modules/Crm/`：另一个仓库里的独立参考应用，一整个 CRM 模块从实体、服务、控制器到菜单与权限种子全在里面，也是[在线演示](https://tenonadmin.52moyu.net/login)跑的那份代码。想看路线 B 在一个真项目里从头到尾是什么样，看它最全。
+- `backend/tests/TenonAdmin.TestHost/`：包含本篇演示的 `SampleDoc` 实体、服务、控制器、`Program.cs` 注册和种子数据示例，展示受机构数据权限约束的业务模块标准写法。
+- `backend/src/TenonAdmin.Services/Dict/`：内置字典模块，可作为「全局共享表（不按机构隔离）」的参考。
+- [tenon-example](https://github.com/Tenon-Net/tenon-example) 的 `Modules/Crm/`：独立业务示例项目（也是在线预览运行的源码），包含完整的 CRM 模块实体、接口、菜单种子与前端页面。
 
-在自己的项目中为实体、服务和控制器分别建立文件。先完成最小接口，再根据业务需要添加分页、唯一性校验和初始数据。
+## 第一步：定义实体并选择基类
 
-## 选实体基类：`BaseEntity` 还是 `DataEntity`
+创建实体类前，先确认这张业务表是否需要按组织机构隔离数据：
 
-选哪个基类，就看这张表要不要按机构做数据隔离。
+- **不需要隔离**（例如字典、全局配置、公告分类）：继承 `BaseEntity`。
+- **需要按机构隔离**（例如客户、合同、业务文档，不同部门的人只能看自己范围的数据）：继承 `DataEntity`。它比 `BaseEntity` 多一个 `CreateOrgId` 字段，查询时框架会自动按当前用户的数据范围附加过滤条件。
 
-- **不需要**（全局共享，比如字典、配置）→ 继承 `BaseEntity`。字典类型实体 `SysDictType`（`backend/src/TenonAdmin.Services/Entities/`）就是这样。
-- **需要**（不同机构的用户只看得到、改得动自己机构的数据）→ 继承 `DataEntity`。它自带 `CreateOrgId` 锚点，查询会被全局过滤器按当前用户的数据范围自动裁剪。
-
-`backend/tests/TenonAdmin.TestHost/SampleDoc.cs` 是后者的真实范本：
+在你的项目中新建 `SampleDoc.cs`（参考 `backend/tests/TenonAdmin.TestHost/SampleDoc.cs`）：
 
 ```csharp
-[SugarTable("sample_doc", TableDescription = "示例机构隔离业务实体(集成测试)")]
+using SqlSugar;
+using TenonAdmin.SqlSugar;
+
+namespace MyAdmin;
+
+[SugarTable("sample_doc", TableDescription = "示例文档")]
 public class SampleDoc : DataEntity
 {
     [SugarColumn(Length = 128, ColumnDescription = "标题")]
@@ -36,34 +39,49 @@ public class SampleDoc : DataEntity
 }
 ```
 
-`Id`、创建时间、创建人、创建机构和更新信息由框架自动填写，业务代码只填写 `Title`。这里的 AOP 指框架在数据库操作前后统一执行的处理。
+实体里不需要手动声明或赋值主键和审计字段。数据入库和更新时，框架的数据库拦截逻辑会自动维护 `Id`、`CreateTime`、`CreateUserId`、`CreateOrgId`、`UpdateTime` 和 `UpdateUserId`，业务代码只需要给 `Title` 等业务字段赋值即可。
 
-`CreateOrgId` 记录数据所属机构，是后续数据范围过滤的依据。通过当前用户创建记录后，应检查该字段是否符合用户机构；绕过框架审计处理时，不能假定它仍会自动填写。
-
-业务要求字段唯一时，再添加数据库唯一索引。例如，标题全局唯一可以用 `[SugarIndex("idx_sample_doc_title", nameof(Title), OrderByType.Asc, IsUnique = true)]`。是否全局唯一，还是机构内唯一，应由业务规则决定。
-
-将 `SampleDoc` 换成自己的实体名和字段，放到业务项目中。测试宿主示例的接口声明在 `ISampleDocService.cs`，实现写在 `SampleDocService.cs`。
-
-## 服务：读走过滤器，写先校验可见性
-
-契约和实现的完整范本是 `backend/tests/TenonAdmin.TestHost/SampleDocService.cs`。三个读写要点决定了它是否「按机构隔离得住」：
+如果业务要求某个字段值唯一，可以直接用特性声明数据库唯一索引，例如：
 
 ```csharp
+[SugarIndex("idx_sample_doc_title", nameof(Title), OrderByType.Asc, IsUnique = true)]
+```
+
+唯一索引是全表唯一，还是按机构内唯一，需结合实际业务规则来定。
+
+## 第二步：编写业务服务
+
+新建接口 `ISampleDocService.cs` 和实现类 `SampleDocService.cs`（参考 `backend/tests/TenonAdmin.TestHost/SampleDocService.cs`）：
+
+```csharp
+using SqlSugar;
+using TenonAdmin.SqlSugar;
+
+namespace MyAdmin;
+
+public interface ISampleDocService
+{
+    Task<long> CreateAsync(string title);
+    Task<IReadOnlyList<SampleDoc>> ListAsync();
+    Task<bool> RenameAsync(long id, string title);
+    Task<bool> DeleteAsync(long id);
+}
+
 public class SampleDocService(IRepository<SampleDoc> repo) : ISampleDocService
 {
     public virtual async Task<long> CreateAsync(string title)
     {
         var doc = new SampleDoc { Title = title };
-        await repo.InsertAsync(doc);   // CreateOrgId 由审计 AOP 从当前用户机构回填
+        await repo.InsertAsync(doc); // CreateOrgId 由框架自动从当前用户机构填充
         return doc.Id;
     }
 
     public virtual async Task<IReadOnlyList<SampleDoc>> ListAsync() =>
-        await repo.AsQueryable().OrderBy(d => d.Id).ToListAsync();  // 全局过滤器按数据范围裁剪
+        await repo.AsQueryable().OrderBy(d => d.Id).ToListAsync(); // 自动按当前用户的数据范围过滤
 
     public virtual async Task<bool> RenameAsync(long id, string title)
     {
-        var doc = await repo.GetByIdAsync(id);   // 越权/不存在 → null(同样经范围过滤)
+        var doc = await repo.GetByIdAsync(id); // 不存在或超出数据范围时返回 null
         if (doc is null) return false;
         doc.Title = title;
         return await repo.UpdateAsync(doc) > 0;
@@ -77,16 +95,23 @@ public class SampleDocService(IRepository<SampleDoc> repo) : ISampleDocService
 }
 ```
 
-- **读**走 `AsQueryable()`，全局过滤器按当前请求的数据范围裁剪，业务代码不写 `WHERE`。
-- **改/删先 `GetByIdAsync` 校验可见性**：看不到就当「不存在/无权」返回 `false`。这不只是礼貌。数据范围全局过滤器只作用于查询（SELECT）。写路径靠的是另一层：`SqlSugarRepository` 对 `DataEntity` 的 `Update`/`Delete` 内置了范围守卫，越权改删他机构的行会返回 0。两层叠起来才严丝合缝。但绕过仓储、直接走 `Db.Updateable`/`Db.Deleteable` 这类逃生舱口的写，不受这层守卫保护，得自己校验归属。
-- 方法都是 `virtual`。消费方想重写某一步，继承后 override 单个方法即可，不必整份复制。
+这段服务代码体现了三个关键做法：
 
+1. **查询走 `repo.AsQueryable()`**：全局过滤器会自动按当前用户的数据范围拼接筛选条件，业务代码不用手写机构过滤的 `WHERE`。
+2. **修改和删除前先调用 `GetByIdAsync(id)`**：先确认这条记录对当前用户可见，不可见时统一返回 `false`。因为全局查询过滤器只作用于 `SELECT`，写操作依靠两层保护：先通过 `GetByIdAsync` 检查可见性，再由 `SqlSugarRepository` 在更新和删除 `DataEntity` 时校验机构范围（越权写入受影响行数为 `0`）。如果绕过仓储直接调用 `Db.Updateable`、`Db.Deleteable` 或原生 SQL，不会经过仓储保护，必须自行检查数据归属。
+3. **服务方法加上 `virtual`**：后续如果需要扩展或定制某一步逻辑，可以直接继承并重写单个方法，不必复制整个类。
 
-## 控制器：权限码就是路由
+## 第三步：编写控制器与权限标注
 
-每个动作挂 `[RolePermission]`，权限码就是规范化后的路由本身，代码里不写任何权限字符串，完整代码在 `backend/tests/TenonAdmin.TestHost/SampleDocController.cs`：
+在控制器中，只要给接口加上 `[RolePermission]` 特性，框架就会自动把规范化后的请求路由作为权限码，不需要在代码里手写权限字符串。新建 `SampleDocController.cs`（参考 `backend/tests/TenonAdmin.TestHost/SampleDocController.cs`）：
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+using TenonAdmin.AspNetCore;
+using TenonAdmin.Core;
+
+namespace MyAdmin;
+
 [ApiController]
 [Route("api/v1/sample/doc")]
 public class SampleDocController(ISampleDocService svc) : ControllerBase
@@ -98,16 +123,19 @@ public class SampleDocController(ISampleDocService svc) : ControllerBase
 
     [HttpPost]
     [RolePermission]
+    [OperationLog("新增文档")]
     public async Task<Result<long>> Create([FromBody] SampleDocInput input) =>
         Result<long>.Ok(await svc.CreateAsync(input.Title));
 
     [HttpPut("{id}")]
     [RolePermission]
+    [OperationLog("修改文档")]
     public async Task<Result<bool>> Rename(long id, [FromBody] SampleDocInput input) =>
         Result<bool>.Ok(await svc.RenameAsync(id, input.Title));
 
     [HttpDelete("{id}")]
     [RolePermission]
+    [OperationLog("删除文档")]
     public async Task<Result<bool>> Delete(long id) =>
         Result<bool>.Ok(await svc.DeleteAsync(id));
 }
@@ -115,26 +143,33 @@ public class SampleDocController(ISampleDocService svc) : ControllerBase
 public record SampleDocInput(string Title);
 ```
 
-示例 DTO 保留测试宿主的最小形状。用于实际业务时，应在服务端校验标题必填且不超过实体声明的 128 字符；前端表单校验不能代替服务端校验。还需按业务规则验证其他输入和关联实体权限。
+注意几个实用细节：
 
-`GET /api/v1/sample/doc` 这个动作的权限码就是 `GET:/api/v1/sample/doc`。授权时管理员把这条路由挂到某个菜单/按钮上，再勾给某个角色，该角色的用户就有了权限。超管（`sadm` 声明）自动绕过这层检查。控制器返回 `Result<T>` 或直接 `return dto` 都行，信封由 `ResultEnvelopeFilter` 统一包。
+- **权限码规则**：`[HttpGet]` 对应 `GET:/api/v1/sample/doc`，`[HttpPut("{id}")]` 对应 `PUT:/api/v1/sample/doc/{id}`。超级管理员（令牌带有 `sadm` 声明）自动跳过角色权限校验，普通用户则必须在角色中获得对应路由授权。
+- **统一响应结构**：接口可以显式返回 `Result<T>.Ok(...)`，也可以直接返回普通 DTO，框架的 `ResultEnvelopeFilter` 会自动包装成标准 JSON 结构。
+- **服务端输入校验**：上面的 `SampleDocInput` 为了演示保持最简；正式业务请务必在服务端校验必填项、字符串长度（如不超过实体定义的 128 字符）及关联业务规则，不能只依赖前端校验。
+- **常用可选特性**：
+  - `[OperationLog("操作名称")]`：自动记录操作日志，并对密码等敏感入参脱敏（可参考内置 `UserController`）。
+  - `[Module("SampleDoc")]`：标记整个控制器所属模块，方便在配置中通过 `Api:DisabledModules` 按需关闭该模块的路由（可参考内置 `SysLogController`）。
 
-两个可选特性按需加。需要审计的写操作挂 `[OperationLog("新增文档")]`。入参里的敏感字段（比如密码）会自动脱敏后再写进操作日志，蓝本是 `UserController`。想让整块模块能被消费方一键关掉，给控制器挂 `[Module("SampleDoc")]`。之后配上 `Api:DisabledModules=["SampleDoc"]`，这个模块就整体不注册路由了，蓝本是 `SysLogController`。
+## 第四步：在 `Program.cs` 中注册程序集与服务
 
-## 把服务和程序集交给内核
-
-消费方不改内核，在自己的 `Program.cs` 里做两件事（完整代码见 `backend/tests/TenonAdmin.TestHost/Program.cs`）：
+在你自己的 `Program.cs` 中完成两件事：把当前业务程序集告诉框架，并注册你的业务服务（参考 `backend/tests/TenonAdmin.TestHost/Program.cs`）：
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using TenonAdmin.AspNetCore;
+using MyAdmin;
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddTenonAdmin(builder.Configuration, o =>
 {
-    // 把自己的程序集交给内核:里面的实体加入 CodeFirst 建表,控制器 AddApplicationPart 挂载
+    // 登记业务程序集：扫描其中的实体用于自动建表，同时挂载控制器路由
     o.ApplicationAssemblies.Add(typeof(Program).Assembly);
 });
 
-// 自己的服务用 TryAdd 注册(未被内核占用的接口,AddTenonAdmin 之前/之后都行)
+// 使用 TryAddScoped 注册业务服务，方便后续扩展替换
 builder.Services.TryAddScoped<ISampleDocService, SampleDocService>();
 
 var app = builder.Build();
@@ -142,62 +177,82 @@ app.MapTenonAdmin();
 app.Run();
 ```
 
-使用 `TryAddScoped` 可以保留调用方提前注册的实现，便于今后替换业务服务。独立业务接口尚未注册时，放在 `AddTenonAdmin()` 前后都能注册；替换内置接口则应在它之前完成。
+对于你新建的独立业务接口，注册语句放在 `AddTenonAdmin()` 前后都可以；但如果你要替换框架内置服务，必须放在 `AddTenonAdmin()` 之前，详见[替换内置服务](/zh/guide/replace-service)。
 
-::: warning 忘了 `ApplicationAssemblies.Add(...)` 就静默 404
-框架需要通过 `ApplicationAssemblies` 发现独立业务程序集中的实体和控制器。遗漏登记时，实体不会参加自动建表，控制器也可能无法被发现，表现为接口返回 `404`。请核对登记的程序集确实包含目标类型。
+::: warning 忘记登记 `ApplicationAssemblies` 会导致接口 404
+框架通过 `ApplicationAssemblies` 发现你项目中的业务实体和控制器。如果漏掉这行配置，实体不会参与自动建表，控制器路由也不会被加载，请求接口时将返回 `404`。如果实体和控制器放在单独的类库项目中，需要把对应类库的程序集也加进来。
 :::
 
-## 挂菜单、授权
+## 第五步：验证接口并配置菜单授权
 
-权限码等于路由，授权靠在菜单树上勾路由，所以新接口要能被普通用户调通，得先有对应的菜单节点。运行时在后台配：
+### 1. 检查 OpenAPI 与最小接口
 
-1. 进**菜单管理**，建菜单节点：`Type=菜单`、`Path` 填前端路由地址（如 `/sample/doc`）、`Component` 填对应 `.vue` 文件相对路径（如 `sample/doc/index`）、`所属应用`选一个顶级目录。
-2. 需要按钮级权限就建 `Type=按钮` 节点，`Permission` 填对应路由码（如 `POST:/api/v1/sample/doc`）。前端 `v-auth` 按它显隐按钮。
-3. 进**角色管理**，给角色勾选该菜单/按钮，该角色下的用户即获得对应路由权限，授权变更即时生效（内核会失效对应缓存）。
-4. 超管开发期不用配权，自动放行全部路由。
+在 `Development` 环境下启动你的项目，访问 `http://localhost:5100/openapi/v1.json`，搜索 `/api/v1/sample/doc`。如果能找到对应的 4 个端点，说明程序集和控制器已经挂载成功。
 
-想让菜单出厂就预置（而不是每套环境手点），用种子 `DefaultMenuSeed` 那套写法批量播 `SysMenu` 行（菜单节点、按钮节点都是 `SysMenu`），取号参照下方种子数据的登记法。给内置模块**改**已有种子行（比如同 Id 补一个字段）时要记得 bump `SysSchemaVersion.Current`。老库只有版本号变了才会经 `SyncOnUpgrade` 回填（见 `SqlSugar/Entities/SysSchemaVersion.cs` 注释）；纯新增行不需要 bump。
+接下来用超级管理员令牌调用新增和列表接口，确认新创建的标题能正常写入并查询出来。
 
-在**模块管理**里给业务应用填「路由前缀 `apiPrefix`」（= 控制器的路由段，如 `sample`，对应 `/api/v1/sample/...`），能让菜单页「配置权限」的路由下拉默认只列本应用的路由，降噪而已，不是权限边界。留空则不过滤。注意填的是路由段，不是模块编码，二者可以不一致。
+### 2. 在后台配置菜单和角色权限
 
-## 确认最小接口可用
+普通用户要访问新接口，需要在管理后台配置菜单节点并授予角色：
 
-启动自己的宿主，在 Development 环境访问 `/openapi/v1.json`，应能找到 `/api/v1/sample/doc`。未出现时，先检查程序集登记与控制器路由。
+1. 进入**菜单管理**，新增菜单节点：
+   - 类型选择「菜单」
+   - 路由路径 `Path` 填写 `/sample/doc`
+   - 组件路径 `Component` 填写 `sample/doc/index`（对应前端视图文件相对路径，不带 `.vue` 或 `.tsx` 后缀）
+   - 权限路由勾选 `GET:/api/v1/sample/doc`
+2. 需要控制按钮权限时，在该菜单下新增「按钮」子节点，分别绑定 `POST:/api/v1/sample/doc`、`PUT:/api/v1/sample/doc/{id}` 和 `DELETE:/api/v1/sample/doc/{id}`。
+3. 进入**角色管理**，给测试角色勾选上述菜单和按钮，并配置角色的数据范围（例如「仅本机构」），权限变更会立即生效。
+4. 用该角色下的两个不同机构的普通账号分别登录验证，确认彼此看不到、也改删不了对方机构的文档。不要只用超级管理员验证，超管不经过角色权限检查。
 
-用登录令牌调用新增和列表接口，确认能查到刚创建的标题。再按上方「挂菜单、授权」为普通用户授权，用不同机构的用户验证查询和改删范围。只用超级管理员测试，不能证明权限配置正确。
+如果在**模块管理**中为你的业务应用填写了「路由前缀（`apiPrefix`）」，例如填 `sample`（对应控制器路由段 `/api/v1/sample/...`），菜单管理中配置权限时的路由下拉框会默认只展示本应用前缀下的接口，方便筛选，留空则显示全部接口。这个配置仅用于界面筛选，不作为权限边界。
 
+## 编写自动化测试
 
-## 测试
+推荐用 `WebApplicationFactory` 编写 HTTP 级集成测试：构造不同机构的测试用户、分配角色权限，再带令牌请求接口并断言返回结果与越权拦截行为。完整示例可参考 `backend/tests/TenonAdmin.Tests/SampleDocScopeTests.cs`。
 
-用 `WebApplicationFactory` 写 HTTP 级回归（蓝本 `backend/tests/TenonAdmin.Tests/SampleDocScopeTests.cs`）：造用户、授菜单 → 带 token 调端点 → 断言信封。SQLite/MySQL 两条腿都要绿（`TestDb.cs` 按环境变量派生隔离库）：
+运行测试命令：
 
 ```bash
 dotnet test backend/TenonAdmin.slnx --filter "FullyQualifiedName~SampleDoc"
 ```
 
-后端这套跑通、`/openapi/v1.json` 里能看到新接口后，给这张表做管理页面是下一篇的事：[前端加一个页面](/zh/guide/frontend-page)。
+在接入正式数据库前，建议在 SQLite 和 MySQL 上分别运行测试，确认两种数据库方言下行为一致。
 
-## 按需扩展查询
+## 进阶扩展（按需使用）
 
-最小示例返回完整列表，不需要分页或缓存。下面的规则用于扩展到真实业务时，按需采用。
+上面已经跑通最小可用的业务模块。当业务变复杂时，可以按下面几种方式逐步增强。
 
-需要分页时，将输入类型继承 `PageInputBase`，使用 `Current`、`Size`、`SortField` 和 `SortOrder` 接收分页与排序参数。按条件筛选可以用 `WhereIF(条件, 表达式)`；`.ToPagedListAsync(input.Current, input.Size)` 返回当前页数据和总数。完整参考是 `UserService.PageAsync` 与 `DictService.PageTypesAsync`。
+### 分页查询、查重与缓存
 
-有唯一列时，新增前的查重要带上软删行：`repo.AsQueryable().ClearFilter<ISoftDelete>().AnyAsync(x => x.Code == input.Code)`。不清软删过滤器的话，一条已软删的同码行会绕过应用层查重，在数据库唯一索引上撞出一个原生 500。查到真的重复，就 `AdminException.ThrowIf(dup, ErrorCode.XxxExists)` 抛业务码。
+- **分页与排序**：让查询入参继承 `PageInputBase`（自带 `Current`、`Size`、`SortField`、`SortOrder`），配合 `WhereIF(条件, 表达式)` 拼接可选筛选条件，最后调用 `.ToPagedListAsync(input.Current, input.Size)` 返回分页结果。可参考内置的 `UserService.PageAsync` 和 `DictService.PageTypesAsync`。
+- **唯一字段查重**：新增或修改前检查编码是否重复时，务必暂时清除软删除过滤器：
+  ```csharp
+  var exists = await repo.AsQueryable()
+      .ClearFilter<ISoftDelete>()
+      .AnyAsync(x => x.Code == input.Code);
+  ```
+  否则如果数据库里存在一条已软删除的同编码记录，应用层查重会漏掉它，入库时触发数据库唯一索引报错。
+- **按需加缓存**：普通分页列表直接查库即可，不需要盲目缓存。只有「高频读取、低频变更」的数据（例如下拉字典源）才适合接入 `ICacheProvider` 做读缓存，并在增删改后显式调用 `RemoveAsync` 清除缓存（参考 `DictService.GetItemsByTypeAsync`）。更多约束见[后端开发规范](/zh/standard/backend)。
 
-缓存不是每个查询都要加。列表、分页这类冷路径直接查库就行，内核的 `Dict`/`Config` 分页都没缓存。值得加的只有「高频读 + 低频变」的热点，比如某类下拉数据源。写法参考 `DictService.GetItemsByTypeAsync` 的读穿透缓存：先从 `ICacheProvider` 取，增删改之后再显式 `RemoveAsync` 失效。规范细则见[后端代码规范](/zh/standard/backend)。
+### 业务错误码
 
+内置模块使用 `TenonAdmin.Core.ErrorCode` 枚举定义纯数字错误码（前端根据错误码映射多语言文案）。由于 `ErrorCode` 是框架内置枚举，业务项目无法向其中追加成员。在业务项目中，你可以：
 
-## 错误码（可选）
+- 像上面的 `SampleDocService` 一样，用返回值（例如 `bool` 或自定义结果对象）表达「不存在或无权操作」；
+- 或者定义自己的业务异常类，通过自定义异常过滤器将其转换为前端约定的错误结构。
 
-要精确区分「不存在」和其他失败，内核内置模块的做法是往 `Core/ErrorCode.cs` 枚举里加数字码，**只加码，不写文案**。字典模块的 `DictTypeNotFound = 43001`、`DictTypeCodeExists = 43002` 就是例子，文案由前端按码翻译。但 `ErrorCode` 是内核枚举，消费方不能扩展它，可以像 `SampleDocService` 那样直接用返回值表达结果（`false` 表示不存在/无权），或者自定义异常，经自己的异常过滤器兜底。
+### 初始化种子数据
 
-## 种子数据（可选）
+如果你的业务表需要随系统启动自动写入初始数据（或预置菜单节点），实现泛型接口 `ISeedData<T>`，并为每条记录指定固定 `Id` 以保证重复启动时幂等。请勿直接实现非泛型的 `ISeedData` 标记接口，否则启动时无法识别对应实体类型。
 
-需要出厂默认数据时，实现泛型 `ISeedData<T>`，给每行一个固定 `Id` 保幂等。注意别直接实现非泛型 `ISeedData`：它只是 DI 收集用的空标记，直接实现虽然能编译，但启动时反推不出实体类型会崩。内核自己的写法在 `Seed/DictSeed.cs`，消费方范例是 `backend/tests/TenonAdmin.TestHost/SampleWidgetSeed.cs`：
+示例（参考 `backend/tests/TenonAdmin.TestHost/SampleWidgetSeed.cs`）：
 
 ```csharp
+using TenonAdmin.Core;
+using TenonAdmin.SqlSugar;
+
+namespace MyAdmin;
+
 public sealed class SampleWidgetSeed : ISeedData<SampleWidget>
 {
     public IEnumerable<SampleWidget> HasData() =>
@@ -208,33 +263,40 @@ public sealed class SampleWidgetSeed : ISeedData<SampleWidget>
 }
 ```
 
-种子要注册在**你自己的 `Program.cs`** 里。内核不扫描程序集找种子，`ApplicationAssemblies` 只管实体建表和控制器挂载。忘了注册，种子就静默不执行：
+框架不会自动扫描业务程序集里的种子类，必须在你的 `Program.cs` 中显式注册：
 
 ```csharp
 builder.Services.TryAddEnumerable(ServiceDescriptor.Transient<ISeedData, SampleWidgetSeed>());
 ```
 
-业务种子的固定 `Id` 从 `TenonSeedIds.ConsumerMin`（1000）开始分配，并低于启动时计算的雪花 ID 下界。每个实体的种子编号需要统一登记，避免与内置数据或历史种子复用同一个主键：
+分配固定种子 `Id` 时，请遵守号段约定：
 
-| 区间 | 归谁 | 为什么 |
-|---|---|---|
-| `[1, 999]` | 内核内置种子 | 内核每加一个鉴权端点就多一行菜单，号段只会往上涨 |
-| `[1000, 动态地板)` | **你的种子** | 从 `ConsumerMin` 起取，上限是启动时算出的雪花地板（`SnowflakeIdGenerator.CurrentFloor()`），今天已是 15 位数量级 |
-| `[动态地板, …)` | 雪花运行时发号区 | 种子占了它，早晚会被这台实例真实发出的雪花号追上撞主键 |
+| ID 范围 | 用途说明 |
+|---|---|
+| `1` 到 `999` | 框架内置种子保留号段，业务种子不要使用 |
+| `1000` 起（`TenonSeedIds.ConsumerMin`） | 你的业务种子号段，按实体从 `1000` 起依次递增分配 |
+| 十几位的超大整数 | 运行时雪花算法生成的 ID 号段，业务种子不要占用，以免撞主键 |
 
-同一批种子里你可能连播好几行，尤其是复制粘贴的时候。给每行取号沿用内核菜单种子的登记法：记住当前用到的最大号，**新行一律取「最大号 + 1」，永不回填空洞**。空洞往往是历史上被挪走或删掉的号，复用会撞上老库里的存量行。
+每次新增种子行时，请从当前实体已使用的最大编号加 1 继续顺延，不要重复使用历史上曾经删除过的旧编号，以免在升级老数据库时与存量数据冲突。
 
-::: warning 种子 Id 撞号或越界：现在启动就拒，不再静默
-`DatabaseInitializer` 在启动时按实体检查种子编号。发现同实体重复或越界的 ID 时会拒绝启动，避免把新行误认成已有数据，或在升级同步时覆盖其他种子。遇到这类错误，按日志定位种子类和 ID，再检查该编号是否已在历史版本使用。测试参考 `SeedIdRangeTests`。
+::: warning 种子编号冲突会在启动时直接报错
+应用启动时，`DatabaseInitializer` 会检查同一实体下的所有种子 `Id`。如果发现重复编号、落入 `1–999` 框架保留区或越界，应用会拒绝启动并在日志中指出具体的种子类和编号，方便及时修正。
 :::
 
-## 提交前自查
+> 如果你在维护框架内置模块并修改了已有内置种子行的字段，需要同步递增 `SysSchemaVersion.Current` 以触发老库升级同步；业务项目纯新增种子行无需处理该版本号。
 
-- [ ] 实体基类选对（要机构隔离 → `DataEntity`）；唯一列补了唯一索引；审计字段没手写
-- [ ] 服务方法 `virtual`；改/删先 `GetByIdAsync` 校验可见性；唯一列查重带 `ClearFilter<ISoftDelete>`
-- [ ] 控制器每个动作挂 `[RolePermission]`；需审计的写挂 `[OperationLog(...)]`
-- [ ] `Program.cs` 里 `ApplicationAssemblies.Add(...)` + 服务 `TryAdd` 都到位（漏程序集 = 静默 404）
-- [ ] 种子实现的是泛型 `ISeedData<T>`、注册在自己的 `Program.cs`、固定 Id `≥ 1000` 且不撞号
-- [ ] 改了内置种子的已有行 → bump 了 `SysSchemaVersion.Current`
-- [ ] 测试 SQLite/MySQL 双绿
-- [ ] 运行时：菜单管理建了节点、角色管理勾了授权
+## 提交前自检清单
+
+- [ ] 已按是否需要机构隔离选好实体基类（需要隔离继承 `DataEntity`），未手动赋值审计字段
+- [ ] 服务方法标为 `virtual`；修改与删除前先用 `GetByIdAsync` 检查可见性；唯一字段查重时带上了 `ClearFilter<ISoftDelete>()`
+- [ ] 控制器接口均已标注 `[RolePermission]`，需要留痕的写操作已加 `[OperationLog("...")]`
+- [ ] `Program.cs` 中已调用 `o.ApplicationAssemblies.Add(...)` 并注册业务服务
+- [ ] 种子数据实现了泛型 `ISeedData<T>`、已在 `Program.cs` 注册，且固定 `Id` 从 `1000` 起不冲突
+- [ ] 已使用普通用户验证菜单授权和数据范围隔离
+
+## 下一步：为接口开发前端页面
+
+后端接口跑通并出现在 `/openapi/v1.json` 后，按你选用的前端模板继续开发管理页面：
+
+- 使用 Vue 模板（`web/`）：[开发 Vue 页面](/zh/guide/frontend-page)
+- 使用 React 模板（`web-react/`）：[开发 React 页面](/zh/guide/frontend-page-react)

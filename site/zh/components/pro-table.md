@@ -1,22 +1,27 @@
-# ProTable
+# ProTable 列驱动表格
 
-TenonAdmin 前端几乎每一张列表页都是同一张表：`tenon-naive-pro-table`（独立 npm 包，`^0.3.1`）。它的模型只有两件东西：一个 `columns` 数组同时驱动搜索表单、字典单元格和列设置面板，一个 `fetcher` 函数把任意后端接回来。这页只讲一件事：在 TenonAdmin 模板里怎么把它用对。逐个 prop 的完整清单在包的 README，这里不重复。
+`ProTable`（`tenon-naive-pro-table`）是 Vue 模板默认使用的列驱动表格组件。开发者只需维护一份 `columns` 列定义数组和一个 `fetcher` 查询函数，组件就会自动生成数据表格、顶部搜索栏、分页栏以及列显隐设置面板。
 
-## 一张列表页最少要写什么
+## 快速上手：最小分页列表
 
-拿岗位管理（`web/src/views/system/position/index.vue`）当骨架，删到只剩表格，它长这样：
+以岗位管理页（`web/src/views/system/position/index.vue`）为例，一个可运行的分页列表最少只需传入 `columns`、`fetcher`、`storage-key` 和 `@error`：
 
 ```vue
 <script setup lang="ts">
+import { useMessage } from 'naive-ui'
+import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn } from 'tenon-naive-pro-table'
 import { positionApi } from '@/api'
 import { translateError } from '@/utils/error'
 import type { SysPosition } from '@/types/api'
 
+const { t } = useI18n()
+const message = useMessage()
+
 const columns: ProTableColumn<SysPosition>[] = [
   { key: 'name', title: () => t('position.name'), search: true },
   { key: 'code', title: () => t('position.code') },
-  { key: 'createTime', title: () => t('common.createTime'), format: 'datetime' },
+  { key: 'createTime', title: () => t('common.createTime'), format: 'datetime', sorter: true },
 ]
 </script>
 
@@ -30,75 +35,164 @@ const columns: ProTableColumn<SysPosition>[] = [
 </template>
 ```
 
-`name` 列写了 `search: true`，它就自动变成搜索表单里的一个输入框。`createTime` 写 `format: 'datetime'`，就按本地时间格式化。`storage-key` 记住这张表列设置存在 localStorage 的哪个键，取名规则见下文。没写的东西不用管，表格不会替你臆造。这段短代码已经把下面要讲的几条约定都用上了，逐个拆开看。
+### 常用列配置项
 
-## fetcher 是唯一要你适配的地方
+| 属性 | 说明 |
+| --- | --- |
+| `key` | 字段名；同时作为搜索请求里的参数名 |
+| `title` | 列标题，**必须写成函数 `() => t('...')`**，以便响应语言切换 |
+| `search` | 设为 `true` 自动在搜索栏生成输入框；也可传对象配置搜索控件属性（如 `{ props: { clearable: true } }`） |
+| `options` | 静态数组或 Vue `Ref` 选项列表；配置后搜索控件自动变为下拉选择框，单元格也可配合做值映射 |
+| `format` | 内置格式化器，例如 `format: 'datetime'` 按本地时间格式化 |
+| `sorter` | 设为 `true` 开启服务端排序，点击表头后把 `sortField`、`sortOrder` 传给 `fetcher` |
+| `hideInTable` | 设为 `true` 时默认不在表格显示（仍可在列设置里打开，或搭配 `search: true` 仅作搜索条件） |
+| `hideInSetting` | 设为 `true` 时不在列设置面板中展示，常用于操作列 |
+| `fixed` | 固定列方向（`'left'` 或 `'right'`），操作列建议固定在右侧 |
 
-ProTable 对后端只有一个假设：`fetcher(params) => Promise<{ items, total }>`。TenonAdmin 的后端返回的不是这个形状。它返回 `PagedList<T>`（`{ current, size, total, items }`），翻页参数也叫 `Current`/`Size` 而不是 `page`/`pageSize`。这层差异不该散落在每个页面里，模板把它压在 `web/src/api/index.ts` 一处：
+## 适配后端分页与排序（`fetcher`）
+
+`ProTable` 对后端接口的唯一约定是：`fetcher(params)` 接收 `{ page, pageSize, sortField, sortOrder, ...搜索条件 }`，返回 `Promise<{ items, total }>`。
+
+TenonAdmin 后端返回的是 `PagedList<T>`（`{ current, size, total, items }`），查询参数使用 `Current`、`Size`、`SortField`、`SortOrder`。模板在 `web/src/api/index.ts` 中提供了 `pageParams` 和 `toPage` 两个通用适配器，不需要在业务页面里重复转换：
 
 ```ts
-// 前端 {page,pageSize} → 后端 record 属性 {Current,Size}(PascalCase)
+// 前端 { page, pageSize } 转换为后端 { Current, Size }
 const pageParams = (p: { page: number; pageSize: number }) => ({ Current: p.page, Size: p.pageSize })
 
-// 后端 PagedList<T> → ProTable 契约的 {items,total}
+// 后端 PagedList<T> 转换为 ProTable 约定的 { items, total }
 function toPage<T>(res): { items: T[]; total: number } {
   const p = unwrap<PagedList<T>>(res)
   return { items: p.items, total: p.total }
 }
 
 export const positionApi = {
-  page: (params: { page: number; pageSize: number; name?: string }) =>
+  page: (params: { page: number; pageSize: number; name?: string; sortField?: string; sortOrder?: string }) =>
     client
       .GET('/api/v1/sys/position/page', {
-        // 搜索键 name → 后端 PascalCase 的 Name;类型要求 Pascal,绑定本身大小写不敏感
-        params: { query: { ...pageParams(params), Name: params.name } },
+        params: {
+          query: {
+            ...pageParams(params),
+            Name: params.name,
+            SortField: params.sortField,
+            SortOrder: params.sortOrder,
+          },
+        },
       })
       .then((r) => toPage<SysPosition>(r)),
 }
 ```
 
-所以页面里 `:fetcher="positionApi.page"` 直接把 api 层的方法传进去就行，映射已经在那里做完了。加新列表页时，照着 `api/index.ts` 里现成的 `userApi.page`/`positionApi.page` 复制一份形态，改端点和搜索字段名。`Current`/`Size` 不要在组件里手动拼。如果你是在 fork 上做业务，请粘进你自己的 `api/<域>.ts`，从 `./index` 导入 `pageParams`/`toPage`/`unwrap`，别把 `api/index.ts` 撑大。原因见[同步上游](/zh/guide/sync-fork)。
+业务项目新增页面时，建议将自己的接口封装放在独立文件（如 `web/src/api/order.ts`）中，从 `./index` 导入 `pageParams`、`toPage`、`unwrap` 复用即可。后端排序基于实体属性白名单校验（大小写不敏感，非法字段会自动回退默认排序）。
 
-搜索列的 `key` 就是搜出去的参数名，`name` 列会以 `name` 进 `fetcher`。它最终落到后端哪个字段，由 api 层那一步 `Name: params.name` 决定。
+## 搜索栏、插槽与列设置持久化
 
-## 模板里已经替你接好的三件事
+### 搜索栏布局
 
-**labels 全局注入，页面不再手传。** ProTable 的“搜索/重置/刷新/列设置”这些按钮文案要跟 i18n 走，模板在 `web/src/main.ts` 一次性接上，之后每个页面都继承：
+- **标准网格布局（默认）**：当搜索项较多时，可设置 `:search="{ collapsible: true }"` 自动折叠多余搜索项。
+- **单行窄栏布局**：在主从分栏右侧这类较窄空间里，设置 `:search="{ layout: 'inline' }"` 去掉外层卡片并以单行排列搜索项（参考 `web/src/views/system/dict/index.vue`）。
+- **外部联动条件**：例如用户管理页左侧的机构树筛选，把额外条件通过 `:params="tableParams"` 传入 `ProTable`，参数变化时会自动回到第 1 页重新查询。
+
+### 常用插槽
+
+| 插槽名 | 用途 |
+| --- | --- |
+| `#toolbar` | 工具栏左侧区域，常放新增、批量删除、导入、导出等按钮（配合 `v-auth` 控制显隐） |
+| `#toolbar-right` | 工具栏右侧扩展区域 |
+| `#header-{key}` | 自定义指定列的表头内容 |
+| `#empty` | 自定义空数据占位状态 |
+| `#pagination-prefix` | 分页栏左侧自定义内容 |
+
+工具栏按钮与行内操作列的权限写法详见[权限控制](/zh/frontend/permission)。
+
+### 列设置持久化与底层透传
+
+- **列设置持久化**：传入唯一的 `storage-key`（推荐按 `{模块}-{页面}` 命名，例如 `sys-user`、`sys-position`），表格会自动把列显隐、固定方向与密度保存到 `localStorage`（带 `protable:` 前缀）。
+- **透传 Naive UI 能力**：列宽拖拽（列配置 `resizable`）、虚拟滚动（`:virtual-scroll` 与 `max-height`）、合计行（`:summary`）、合并单元格（列配置 `rowSpan`、`colSpan`）等未拦截的属性都会原样透传给底层的 `n-data-table`。
+
+## 国际化文案与错误处理
+
+### 全局标签与函数式列标题
+
+`ProTable` 内置的「搜索」「重置」「刷新」「列设置」「密度」等界面文案已在 `web/src/main.ts` 通过 `PRO_TABLE_DEFAULTS` 全局注入，并与 `vue-i18n` 绑定，业务页面无需再手动传 `:labels`：
 
 ```ts
 app.provide(
   PRO_TABLE_DEFAULTS,
   createProTableDefaults({
     labels: computed(() => {
-      void i18n.global.locale.value // 触发 locale 依赖收集,切语言即时重算
+      void i18n.global.locale.value
       const t = i18n.global.t
-      return { search: t('common.search'), reset: t('common.reset'), /* …列设置/密度等 */ }
+      return {
+        search: t('common.search'),
+        reset: t('common.reset'),
+        refresh: t('proTable.refresh'),
+        columnSettings: t('proTable.columnSettings'),
+        // 其余密度、固定列与展开折叠文案
+      }
     }),
   }),
 )
 ```
 
-页面层因此不用写 `:labels`，只有要覆盖某一页的个别文案时才单独传。但列标题是个例外，它必须写成函数形式 `title: () => t('...')`。直接写 `title: t('...')`，只在建列那一刻求值，切语言不会更新。这条是提交 308a361 补的教训。
+只有需要单独覆盖某一页的按钮文案时，才给该页的 `<ProTable>` 传 `:labels`。
 
-**错误留在视图层。** 包内不弹任何 UI，`fetcher` 抛错会 emit 到 `@error`，由页面决定怎么提示。全站统一写 `@error="(e) => message.error(translateError(e))"`：`translateError` 把后端的数字 `ErrorCode` 映射成当前语言的文案。
+::: warning 列标题一定要写成函数
+在 `columns` 数组中，列标题必须写成 `title: () => t('user.account')`。如果写成 `title: t('user.account')`，翻译函数只会在组件初始化时执行一次，切换中英文后表头不会跟着变化。
+:::
 
-**操作按钮按权限显隐。** 授权模型是“权限码即路由”，页面里对每个动作查一次 `authStore.hasPerm('{METHOD}:/{route}')`，无权就不渲染那个按钮：
+### 统一错误提示
 
-```ts
-// 操作列 render 里,逐个按钮门控
-authStore.hasPerm('PUT:/api/v1/sys/position/{id}')
-  ? h(NButton, { onClick: () => openEdit(r) }, () => t('common.edit'))
-  : null
+`ProTable` 内部不会主动弹出提示框。当 `fetcher` 抛错时，组件会触发 `@error` 事件，全站统一交给视图层的 `translateError` 翻译后端数字错误码后提示：
+
+```vue
+<ProTable
+  :columns="columns"
+  :fetcher="userApi.page"
+  @error="(e) => message.error(translateError(e))"
+/>
 ```
 
-工具栏上的新增/批量删除按钮同理，用 `v-auth` 指令：`v-auth="'POST:/api/v1/sys/position/add'"`。权限码字符串必须和后端路由模板逐字一致（含 `{id}` 这样的占位段），否则永远命中不到。
+## 结合 `ExportColumnsModal` 实现带筛选导出
 
-`storage-key` 决定列设置和密度存到 localStorage 的哪个键（前缀 `protable:`），命名统一用 `{模块}-{页面}`，如 `sys-position`、`sys-user`。
+需要导出表格当前筛选结果时，可以通过模板内置的 `ExportColumnsModal` 选列弹窗，配合 `tableRef.value?.params` 读取表格当前的搜索条件、排序字段和外部 `:params` 参数（完整示例见 `web/src/views/system/user/index.vue`）：
 
-<a id='树表-静态数据模式-坑不少'></a>
-## 树表：静态数据模式的四个边界
+```ts
+import { useTemplateRef } from 'vue'
+import type { ProTableInst } from 'tenon-naive-pro-table'
+import { triggerBlobDownload } from '@/utils/download'
+import type { ExportColumnDef, UserItem } from '@/types/api'
 
-机构、菜单这类带层级的树表没有分页，一次把整棵拉回来自己摆，走**静态 data 模式**，对应 `org/index.vue` 和 `menu/index.vue`。平铺分页的列表仍用上面的 `fetcher`，翻页搜索都交给它：
+const tableRef = useTemplateRef<ProTableInst<UserItem>>('tableRef')
+
+// 列 key 需与后端导出配置里的列定义保持一致
+const exportColumns: ExportColumnDef[] = [
+  { key: 'Account', title: '登录账号' },
+  { key: 'Name', title: '姓名' },
+  { key: 'Phone', title: '手机号' },
+  { key: 'IsSuperAdmin', title: '超级管理员', defaultSelected: false },
+]
+
+async function onExport(selectedKeys: string[]) {
+  const p = tableRef.value?.params ?? {}
+  const blob = await userApi.export({
+    account: p.account || undefined,
+    name: p.name || undefined,
+    orgId: p.orgId || undefined,
+    sortField: p.sortField || undefined,
+    sortOrder: p.sortOrder || undefined,
+    columns: selectedKeys.join(','),
+  })
+  triggerBlobDownload(blob, '用户导出.xlsx')
+}
+```
+
+后端导出配置与 Excel 导入导出全流程详见 [Excel 导入与导出](/zh/guide/import-export)。
+
+## 树形表格与主从分栏
+
+### 树形表格（静态数据模式）
+
+组织机构（`org/index.vue`）、菜单管理（`menu/index.vue`）这类一次性拉取完整层级树、不需要分页的页面，使用静态 `:data` 模式：
 
 ```vue
 <ProTable
@@ -111,38 +205,23 @@ authStore.hasPerm('PUT:/api/v1/sys/position/{id}')
 />
 ```
 
-树列设 `minWidth: 220 + fixed: 'left'`，横向滚动时不会丢掉“这是哪一行”。文本列一律 `ellipsis: { tooltip: true }`，否则长路径换行会把行高撑得参差。操作最多留两个：编辑，加一个 `n-dropdown` 的“更多▾”。四个操作平铺在 260~300px 里必然换行，横向滚动时又够不着，org 和 menu 都栽过这一跤。下拉项里的删除用 `useConfirm().confirm`（dialog），`n-popconfirm` 是内联触发器，塞不进 dropdown。
+使用静态树表模式时，注意以下四点：
 
-真正让人栽跟头的是下面四个静默失败：
+1. **列宽与操作收口**：树形名称列建议设置 `minWidth: 220` 与 `fixed: 'left'`，长文本列配置 `ellipsis: { tooltip: true }` 防止换行撑高行高。操作按钮超过 2 个时收进 `n-dropdown`（「更多」），下拉里的删除确认使用 `useConfirm().confirm`（不要在下拉菜单内嵌套 `n-popconfirm`）。
+2. **自行过滤关键字**：静态 `:data` 模式下，ProTable 不会自动做前端过滤。建议把搜索框放在 `#toolbar` 插槽里，结合 `computed` 与 `web/src/utils/tree.ts` 的 `filterTree` 自行过滤（保留命中节点及其子树和祖先路径）。
+3. **受控展开不要混用 `default-expand-all`**：传入 `:expanded-row-keys` 后，Naive UI 以受控数组为准，初始的 `[]` 会覆盖 `default-expand-all` 导致全折叠。需要默认全展开时，用 `expandableIds(tree)` 初始化 `expandedKeys`，并在搜索结果变化后重新计算，避免命中节点藏在折叠的父节点里。
+4. **行内状态修改后重新拉取数据**：`filterTree` 过滤时会对祖先节点做浅拷贝。如果在搜索状态下直接给行对象赋值（如 `row.enabled = next`），改的是副本，状态会回弹。树表行内变更成功后请直接调用 `load()` 重新拉取整棵树。
 
-**别加恒空列。** 菜单树剥掉按钮节点后只剩目录和页面，而权限码只挂在按钮上。于是“权限码”那一列 100% 是“—”。同理，关键字过滤跑在剥离后的树上，写 `n.permission` 永远命中不了。要按权限码搜，得去查节点的按钮子节点，参考 `menu/index.vue` 的 `buttonInfoById`。菜单页干脆把权限码列整个删了。
+### 主从分栏选中行
 
-**搜索得自己算。** 静态 `:data` 模式下 ProTable 不做任何前端过滤。列上的 `search` 配置只负责渲染搜索控件和 emit，不会替你筛数据。所以关键字过滤走 `computed` + `utils/tree.ts` 的 `filterTree`。它的规则是：命中的节点连整棵子树保留，没命中但有后代命中的，作为祖先链保留。关键字放 `#toolbar` 的 `n-input`，别用列的 `search`。树表没有分页，那张搜索卡片会白占一整块高度。
+在字典管理等主从页面（参考 `web/src/views/system/dict/index.vue`）中，使用 `:active-row-key` 与 `@row-click` 高亮当前选中行。行内按钮或 `StatusSwitch` 的点击事件记得调用 `e.stopPropagation()`，避免操作行内控件时意外触发行切换。
 
-**受控展开必须删掉 `default-expand-all`。** `:expanded-row-keys` 一旦传了，naive 就以它为准，初始的 `[]` 会把 `default-expand-all` 直接盖成“全折叠”。“默认全展开”得自己用 `expandableIds(tree)` 播种。还有一点：`data` 变了，受控 keys 不会自动跟着变。搜索或切应用之后要重算，否则命中结果藏在折叠的祖先里，看不见。
+## 独立安装与更多文档
 
-::: warning 行内改状态后要重拉，不能往行对象上写值
-`filterTree` 剪枝时，“仅因后代命中而保留”的祖先是浅拷贝。搜索态下往行对象上写值（`r.enabled = v`）写的是这份副本，回不到源树。开关点完于是会自己弹回去。所以行内变更后调 `load()` 重拉，而不是本地写回。`StatusSwitch` 是悲观更新，请求成功才 emit，重拉一次就是最终态。
-:::
+在非 TenonAdmin 的 Vue 3 + Naive UI 项目中可以直接安装使用：
 
-## 排序、主从、窄栏搜索
+```bash
+npm i tenon-naive-pro-table
+```
 
-这些都在样例页里现成可抄，各占一句：
-
-- **列排序**（`user` 页）：列写 `sorter: true`，点表头把 `{ sortField, sortOrder }` 并进 `fetcher`；api 层要把它们映射成后端的 `SortField`/`SortOrder`（见 `userApi.page`）。后端按实体列白名单安全排序，非法字段忽略回退默认（`PagedListExtensions.OrderBySafe`），字段名就是实体属性名，大小写不敏感。
-- **主从选中**（`dict` 页）：`:active-row-key` + `@row-click` 做行高亮；行内的开关/按钮 render 里记得 `stopPropagation`，否则点它会冒泡触发 `@row-click`。
-- **窄栏搜索**（`dict` 页）：`:search="{ layout: 'inline' }"` 是无卡片单行版，配合列 `search: true`，适配主从右栏这类窄空间。
-
-列宽拖拽、虚拟滚动、合计行、合并单元格这类，全部经 attrs 或列属性透传给内层 `n-data-table`。包里没拦的属性都原样往下传，所以不需要 ProTable 额外开 API。
-
-## 版本与本地联调
-
-排序、搜索折叠这些依赖 `^0.3.1`。0.3.0 有个已知问题：`fetcher` 模式下的行拖拽从不生效。原因是 Sortable 只在 `onMounted` 绑一次，而空表时 naive 根本没渲染 tbody。所以模板锁的是 `^0.3.1`。改了后端的排序或分页契约后，记得 `npm run gen:api` 重新生成 schema，注意后端要在跑。
-
-要连着包的源码调，用 `NPT_LOCAL=1 npm run dev` 直连兄弟仓库，配置见 `web/vite.config.ts`。回路和图标包一样：改源码 → 发补丁版 → bump。
-
-包的完整 prop、事件与逃生口 slot 以 [README](https://github.com/Tenon-Net/tenon-naive-pro-table/blob/main/README.zh-CN.md) 为准。本页只覆盖它在 TenonAdmin 模板里的接法。
-
-## 列表页完成后的检查
-
-先验证第一页、下一页和一个搜索条件，确认 `fetcher` 收到 `{ page, pageSize, ...条件 }`，返回的 `items` 与 `total` 能正确驱动分页。再修改列显隐或密度并刷新，设置应按唯一 `storage-key` 恢复。树表还要检查默认展开、搜索命中祖先链，以及行内开关成功后重新拉取数据。最后切换中英文，搜索、重置和列设置文案应一起变化。
+完整的 Props、事件、插槽和独立接入说明见 [tenon-naive-pro-table README](https://github.com/Tenon-Net/tenon-naive-pro-table/blob/main/README.zh-CN.md)。

@@ -1,64 +1,49 @@
-# 前端权限
+# 权限控制
 
-没有权限的操作按钮不会显示，用户也就不会进入一个必然返回 403 的流程。前端需要解决的是授权状态放在哪里，以及模板按钮、行内操作和状态开关分别怎样使用同一套判定。
+Vue 模板里的权限控制用于按当前用户的接口权限隐藏或禁用按钮，让没有权限的用户看不到无法执行的操作入口；真正的安全拦截由后端 `[RolePermission]` 过滤器负责，前端隐藏不能替代服务端鉴权。
 
-> 前置：先完成[入门教程的普通角色授权](/zh/frontend/getting-started#_5-给普通角色补齐访问权)。
+## 快速上手：两种常见写法
 
-## 先给刷新按钮加一道门
+模板中所有按钮权限都基于同一份权限判定逻辑，按使用位置分为两种写法：
 
-把教程页的刷新按钮改成下面这样：
+| 场景 | 推荐方式 | 无权限时的表现 |
+| --- | --- | --- |
+| `<template>` 里的工具栏按钮、区块入口 | `v-auth` 指令 | 通过 `display: none` 隐藏节点 |
+| 表格操作列 `render` 函数、下拉菜单项 | `authStore.hasPerm(code)` | 返回 `null` 不渲染，或过滤菜单项 |
+| 状态开关（如启用 / 停用） | `:disabled="!authStore.hasPerm(code)"` | 保持可见但置灰不可点击 |
 
-```vue
-<n-button v-auth="'GET:/api/v1/sys/position/page'" :loading="loading" @click="load">
-  刷新
-</n-button>
-```
+## 模板中的 `v-auth` 指令
 
-用有岗位查询权限的账号登录，按钮可见；撤掉该权限并重新登录，按钮隐藏。即使按钮消失，直接请求接口仍应由后端返回 403。`v-auth` 负责不让用户走进必败操作，服务端负责真正拒绝越权。
+`web/src/main.ts` 已全局注册 `v-auth` 指令（源码见 `web/src/directives/auth.ts`），在任意组件模板中都可以直接使用。
 
-[![在角色权限树中同时检查菜单与接口权限](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
+### 单码与多码组合
 
-## 全景：两个 store，按持久化需求拆分
-
-- **`user` store**（`src/stores/user.ts`）：保存令牌、会话模式和用户资料。body 会话把 access/refresh 与资料持久化；Cookie 会话只持久化 `cookieSession` 标记，access 只留内存，refresh 只存在 HttpOnly Cookie，两个令牌都不会写入 Web Storage。
-- **`auth` store**（`src/stores/auth.ts`）：`modules`、`currentModuleId`、`defaultModuleId`、`menuTree`、`permissionCodes`、`permissionsLoaded`、`isSuperAdmin`、`routesReady`，以及 `homePath` 和 `hasPerm` 两个 getter。声明为 `persist: { pick: ['currentModuleId'] }`，持久化的**只有 `currentModuleId` 一项**。
-
-两边的生命周期不同。body 会话靠持久化令牌维持登录；Cookie 会话刷新后根据 `cookieSession` 标记，用 HttpOnly refresh Cookie 静默换取新的 access。权限码、菜单树和 `routesReady` 每次启动都要重新拉取，因为动态路由只存在于 router 内存中。若持久化 `routesReady: true`，刷新会跳过重建并让动态页面落到 404。`currentModuleId` 单独保留，用于恢复上次应用，再由 `enterInitial()` 拉取其余授权状态。
-
-## `v-auth`：模板里的按钮级指令
-
-在 `main.ts` 里全局注册：
-
-```ts
-app.directive('auth', vAuth)
-```
-
-页面工具栏上的按钮就是它的用武之地。真实的用户管理页（`web/src/views/system/user/index.vue`）工具栏这样写：
+- **单个权限码**：传入接口权限码字符串，命中即显示。
+- **数组（默认 OR 逻辑）**：命中数组中的任意一个权限码即显示。
+- **数组 + `.and` 修饰符（AND 逻辑）**：必须同时拥有数组中的全部权限码才显示。
 
 ```vue
-<template #toolbar>
+<template>
+  <!-- 单码：拥有新增用户权限时显示 -->
   <n-button v-auth="'POST:/api/v1/sys/user'" type="primary" @click="openAdd">
     {{ t('common.add') }}
   </n-button>
-  <n-button
-    v-auth="'POST:/api/v1/sys/user/batch-delete'"
-    type="error"
-    :disabled="!hasSelection"
-    @click="batchDelete"
-  >
-    {{ t('common.batchDelete') }}
+
+  <!-- 多码 OR：拥有新增或编辑权限之一即显示 -->
+  <n-button v-auth="['POST:/api/v1/sys/user', 'PUT:/api/v1/sys/user/{id}']">
+    {{ t('common.manage') }}
+  </n-button>
+
+  <!-- 多码 AND：同时拥有导出与查询权限时才显示 -->
+  <n-button v-auth.and="['GET:/api/v1/sys/user/page', 'GET:/api/v1/sys/user/export']">
+    {{ t('common.export') }}
   </n-button>
 </template>
 ```
 
-指令值就是这颗按钮对应接口的权限码。除了单个字符串，它还接受权限码数组（默认 OR：命中任意一个即显示）和带 `.and` 修饰符的数组（AND：全部命中才显示）：
+### 为什么隐藏而不是移除 DOM
 
-```vue
-<n-button v-auth="['a', 'b']">命中 a 或 b 就显示</n-button>
-<n-button v-auth.and="['a', 'b']">a 和 b 都命中才显示</n-button>
-```
-
-指令在 `mounted` 时建立 `watchEffect`，持续订阅 `authStore.hasPerm`。权限加载完成或缓存刷新后，它会重新判定并更新显示状态；卸载时停止订阅：
+`v-auth` 挂载时会用 `watchEffect` 持续监听 `authStore.hasPerm()` 的结果：
 
 ```ts
 export const vAuth: Directive<HTMLElement, string | string[]> = {
@@ -79,81 +64,112 @@ export const vAuth: Directive<HTMLElement, string | string[]> = {
 }
 ```
 
-指令用 `display: none` 隐藏节点，目的是允许权限状态变化后恢复显示。节点仍在 DOM 中，因此不能把它当成安全边界。真正的授权始终由服务端 `[RolePermission]` 过滤器执行；指令只负责界面呈现。
+无权限时指令将元素样式设为 `display: none`，而不是直接从 DOM 树中移除。这样做的好处是：当用户在运行时刷新权限或切换角色后，原本隐藏的按钮能立刻恢复显示。也正因为元素仍留在 DOM 中，用户通过浏览器开发者工具依然能看到节点，所以前端权限只负责界面展示，最终的越权拦截始终依赖后端 `[RolePermission]`。
 
-## `hasPerm`：超管放行 / 未加载藏起来 / 精确匹配
+## 脚本与渲染函数中的 `authStore.hasPerm()`
 
-`v-auth` 指令和 render 函数里的按钮走的是同一个 getter，显隐规则因此只收敛在一处：
+在 `ProTable` 的列 `render` 函数或 TypeScript 逻辑里无法写模板指令，直接调用 `useAuthStore().hasPerm(code)` 即可。
 
-```ts
-hasPerm(state): (code: string) => boolean {
-  return (code) => (state.isSuperAdmin ? true : state.permissionsLoaded && state.permissionCodes.includes(code))
-},
-```
+### 表格行内操作按钮
 
-三种状态：
-
-1. **超管（`isSuperAdmin`）→ fail-open。** 全部放行，和后端 `[RolePermission]` 里 `sadm` claim 的绕过逻辑呼应。
-2. **权限码还没加载完（`permissionsLoaded === false`）→ fail-closed。** 所有受权限控制的按钮都藏起来。守卫会 await 住 `enterInitial`，所以正常登录不会出现权限码没到位的闪烁窗口；`/personal/permissions` 取码失败时则中止初始化，转到错误页，不会渲染业务门户。这个 getter 仍按未知即拒绝处理，避免初始化期间或 store 重置后短暂显示未授权按钮。
-3. **已加载的普通用户 → 按 `permissionCodes` 精确匹配。** 空集合表示没有任何授权，必然匹配不上权限码。超管状态由独立的 `isSuperAdmin` 字段表达，不能从权限集合是否为空推断。
-
-## 把门控铺到每个操作按钮
-
-`v-auth` 是模板语法，只在 `<template>` 里生效，列表页的行内操作则由列的 `render` 函数用 `h()` 创建。编辑、删除、复制、重置密码、强制下线和还原等操作也必须走同一套判定。列表页、树表页和菜单管理的 `ButtonManager.vue` 都在 render 中直接调用 `authStore.hasPerm(code)`：命中才创建按钮，不命中返回 `null`。判定规则没有变化，只是从模板指令换成了 render 函数。
-
-用户管理页的操作列就是最典型的写法：
+以用户管理页（`web/src/views/system/user/index.vue`）的操作列为例，有权限才创建按钮节点，无权限返回 `null`：
 
 ```ts
-// web/src/views/system/user/index.vue —— 操作列
+const authStore = useAuthStore()
+
 render: (r) =>
-  h(NSpace, { size: 4 }, () => [
+  h(NSpace, { size: 4, wrap: false }, () => [
     authStore.hasPerm('PUT:/api/v1/sys/user/{id}')
-      ? h(NButton, { onClick: () => openEdit(r) }, () => t('common.edit'))
+      ? h(NButton, { size: 'small', quaternary: true, onClick: () => openEdit(r) }, () => t('common.edit'))
       : null,
-    authStore.hasPerm('PUT:/api/v1/sys/user/{id}/password')
-      ? h(NButton, { onClick: () => openReset(r) }, () => t('user.resetPassword'))
-      : null,
-    // 超管行不给删除按钮:既没权限也防误删;普通用户按 DELETE 码显隐
+    // 超级管理员行禁止删除，普通行按删除权限显隐
     r.isSuperAdmin || !authStore.hasPerm('DELETE:/api/v1/sys/user/{id}')
       ? null
-      : h(NPopconfirm, { onPositiveClick: () => remove(r) }, {
-          trigger: () => h(NButton, { type: 'error' }, () => t('common.delete')),
-          default: () => t('user.deleteConfirm', { name: r.name }),
-        }),
-  ]),
+      : h(
+          NPopconfirm,
+          { onPositiveClick: () => remove(r) },
+          {
+            trigger: () => h(NButton, { size: 'small', quaternary: true, type: 'error' }, () => t('common.delete')),
+            default: () => t('user.deleteConfirm', { name: r.name }),
+          },
+        ),
+  ])
 ```
 
-操作多到一行放不下时（组织机构页把 4 个操作收成「编辑 + 更多▾」），下拉里的每个选项同样按码过滤，一个都没剩就干脆不出这个下拉：
+### 下拉菜单项过滤
+
+当操作较多收进「更多」下拉菜单时（参考 `web/src/views/system/org/index.vue`），先逐项过滤权限；如果过滤后一项不剩，就不渲染整个下拉菜单：
 
 ```ts
-// web/src/views/system/org/index.vue —— 操作列
 const dropdownOptions = [
   authStore.hasPerm('POST:/api/v1/sys/org/add') ? { key: 'addChild', label: t('org.addChild') } : null,
   authStore.hasPerm('POST:/api/v1/sys/org/{id}/copy') ? { key: 'copy', label: t('org.copy') } : null,
   authStore.hasPerm('DELETE:/api/v1/sys/org/{id}') ? { key: 'delete', label: t('common.delete') } : null,
-].filter((o) => o !== null)
-// ...
-dropdownOptions.length ? h(NDropdown, { options: dropdownOptions }) : null
+].filter((item) => item !== null)
+
+// 至少保留一个可用菜单项时才渲染下拉触发器
+dropdownOptions.length ? h(NDropdown, { options: dropdownOptions, onSelect }) : null
 ```
 
-不是所有门控都靠隐藏。启停开关这类按钮更适合置灰而非藏起来。藏了用户会以为功能不存在，置灰则告诉他「这里有个开关，只是你动不了」。所以状态列的 `StatusSwitch` 是把权限接到 `disabled` 上：
+### 状态开关优先置灰
+
+启停状态这类信息即使无权操作，用户通常也需要知道当前是「启用」还是「停用」。把权限判断绑在 `disabled` 上，既展示状态，又阻止误操作：
 
 ```ts
-// web/src/views/system/user/index.vue —— 状态列
 h(StatusSwitch, {
   value: r.enabled,
-  // 超管不可停用(防自锁——停了就没法从 UI 恢复,后端也保护);无启停权限亦置灰
+  // 超级管理员不可停用，防止误操作导致无法登录；无启停权限时同样置灰
   disabled: r.isSuperAdmin || !authStore.hasPerm('PUT:/api/v1/sys/user/{id}/enabled'),
   request: (next: boolean) => userApi.setEnabled(r.id, next),
 })
 ```
 
-## 权限码约定
+### `hasPerm()` 的三条判定规则
 
-权限码就是规范化后的路由本身，形如 `{METHOD}:/{路由模板}`，例如 `GET:/api/v1/ping`。也就是说，没有另一套独立的字符串词汇要对齐。前端进入门户时，`useModule().enterInitial()` 用同一个 `Promise.all` 并行拉模块列表、权限码和个人资料。三份数据全部成功后，才写入启动状态并把 `permissionsLoaded` 置真；任一请求失败都会中止初始化。有效会话进入静态错误页重试原地址，失效会话才回登录页，不会渲染一套权限状态不完整的门户。
+`v-auth` 和业务脚本共用同一个 getter（源码见 `web/src/stores/auth.ts`）：
 
-既然权限码就是路由本身，前端也就没必要自造一套权限词汇。两端的分工也就清楚了。前端只按码决定按钮的显隐与禁用，后端才计算并强制同一个码。后端怎么把路由归一化成权限码、`[RolePermission]` 又怎么校验会话与授权，见[请求管线](/zh/backend/request-pipeline)。想围绕授权环节做替换，比如换权限计算、换会话校验，那部分设计见[可替换性模型](/zh/backend/replaceability)。
+```ts
+hasPerm(state): (code: string) => boolean {
+  return (code) => (state.isSuperAdmin ? true : state.permissionsLoaded && state.permissionCodes.includes(code))
+}
+```
 
-## 用两个账号验收
+判定按以下顺序生效：
 
-准备一个拥有目标权限的角色和一个没有该权限的角色。前者应看到按钮并能完成操作；后者不应看到普通操作按钮，受保护的状态开关应保持禁用。随后直接调用同一个后端接口，确认无权限账号仍返回 403。界面检查证明门控没有漏铺，直接请求则证明安全边界确实在服务端。
+1. **超级管理员（`isSuperAdmin === true`）**：直接返回 `true`，与后端超级管理员标识（`sadm`）的放行规则保持一致。
+2. **权限未加载完成（`permissionsLoaded === false`）**：一律返回 `false`。路由守卫在进入业务页前会等待权限拉取完成；即使处于初始化或状态重置阶段，也会默认隐藏按钮，避免短暂闪现无权操作。
+3. **已加载的普通用户**：在 `permissionCodes` 中做精确匹配。空数组表示没有任何接口权限，不会误判为超级管理员。
+
+## 权限码格式与状态存储
+
+### 权限码格式
+
+TenonAdmin 不维护第二套抽象权限标识，权限码直接就是规范化后的后端路由模板，格式为 `{HTTP方法}:/{路由模板}`，例如：
+
+- `GET:/api/v1/sys/user/page`
+- `POST:/api/v1/sys/user`
+- `PUT:/api/v1/sys/user/{id}`
+- `DELETE:/api/v1/sys/user/{id}`
+
+路由里的参数占位段（如 `{id}`）必须与后端控制器路由模板逐字一致，否则无法命中。权限可在后台的角色管理中通过权限树分配：
+
+[![在角色权限树中同时检查菜单与接口权限](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
+
+### 登录态与权限态分离
+
+模板将登录信息与授权信息拆在两个 Pinia store 中，持久化策略各不相同：
+
+- **`user` store（`web/src/stores/user.ts`）**：保存令牌、会话模式和用户资料。Body 会话模式持久化令牌和资料；Cookie 会话模式只持久化 `cookieSession` 标记，访问令牌仅存内存，刷新令牌保存在 HttpOnly Cookie 中。
+- **`auth` store（`web/src/stores/auth.ts`）**：保存应用列表（`modules`）、当前应用（`currentModuleId`）、菜单树（`menuTree`）、权限码集合（`permissionCodes`）、加载标记（`permissionsLoaded`）、超管标记（`isSuperAdmin`）和动态路由就绪标记（`routesReady`）。
+
+`auth` store 只持久化 `currentModuleId` 一项，用来在刷新页面后恢复上次所在的应用。权限码、菜单树和 `routesReady` 每次启动都会由 `useModule().enterInitial()` 重新拉取并重建动态路由，避免权限变更后残留旧缓存，也避免刷新后因跳过动态路由注册而落入 404。若初始化阶段任一关键接口失败，有效会话会跳转到错误页提供重试，不会渲染权限残缺的页面。
+
+后端路由归一化规则和 `[RolePermission]` 过滤器详见[请求管线](/zh/backend/request-pipeline)；如需自定义权限计算或会话校验，见[可替换性模型](/zh/backend/replaceability)。
+
+## 上线前自查
+
+验收新页面的权限控制时，准备一个拥有目标权限的账号和一个没有该权限的账号分别测试：
+
+1. 有权限账号应能正常看到工具栏按钮和行内操作，并顺利完成提交。
+2. 无权限账号不应看到无权按钮，受保护的状态开关应处于禁用状态，且下拉菜单为空时不应出现空白的「更多」按钮。
+3. 使用无权限账号的凭证直接向后端发送对应接口请求，确认服务端返回 HTTP 403，确保真正拦截发生在后端。

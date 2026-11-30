@@ -1,102 +1,79 @@
-# Backend Standards (.NET 10 kernel)
+# Backend Standards
 
-Start with the sections that match the change, then check the related rules again before committing. For a new entity, focus on Entities, Data access, and Seed data. For an endpoint, use Controllers and Error handling. For a replacement point, use Replaceability and DI wiring. Every item is an implemented kernel constraint; the links explain the mechanism, and [`docs/coding-standards.md`](https://github.com/Tenon-Net/TenonAdmin/blob/main/docs/coding-standards.md) provides fuller positive and negative examples.
+Following consistent layering, naming, data-access, and service-registration conventions when writing .NET 10 code in the TenonAdmin kernel or a business module lets new features work directly with the framework's permissions, auditing, multi-database support, and replaceability system. For more positive and negative examples, see [`docs/coding-standards.md`](https://github.com/Tenon-Net/TenonAdmin/blob/main/docs/coding-standards.md) in the repository.
 
-::: tip First principle
-The kernel ships as NuGet packages, so a consumer can replace any part without touching the source. Any newly added replaceable service is registered with `TryAdd*`, backed by an interface, and split into `virtual` steps — this is a hard constraint, not a suggestion. See the [replaceability model](/backend/replaceability) for the mechanism.
+::: tip Core Principle
+TenonAdmin ships as NuGet packages so that business projects can replace any built-in capability without modifying the source code. Every new replaceable service must meet three requirements: define an interface, register with `TryAdd*`, and split multi-step workflows into `virtual` methods. See [Replaceability Design](/backend/replaceability) for details.
 :::
 
-## Where things go across layers
+## Layering and Dependency Boundaries
 
-- Dependencies point downward only; skipping layers is forbidden: `Core` (contracts) ← `SqlSugar` (data) ← `Services` (domain + entities) ← `AspNetCore` (host) ← `TenonAdmin` (meta-package). Decide which layer new code belongs to first. See [architecture layering](/backend/architecture) for the full picture.
-- Runtime dependencies are **only** SqlSugarCore + Microsoft.\* — core packages pull in no other third-party framework.
-- Entities live in the `Services` layer, not the `SqlSugar` layer.
-- Each layer's wiring is centralized in one `*Setup.cs` (`SqlSugarSetup` → `ServicesSetup` → `TenonAdminSetup`, the composition root) — no scattered registrations.
+- Dependencies point strictly downward, with no upward or cross-layer shortcuts: `Core` (core contracts) ← `SqlSugar` (data access) ← `Services` (domain services and entities) ← `AspNetCore` (host integration) ← `TenonAdmin` (meta-package). If you are unsure where new code belongs, check [Architecture & Project Structure](/backend/architecture) first.
+- Core packages take runtime dependencies on `SqlSugarCore` and `Microsoft.*` only. Do not pull other third-party frameworks into core packages.
+- Keep data entities in the `Services` layer, not in the `SqlSugar` layer.
+- Centralize each layer's dependency injection registrations in its own `*Setup.cs` file (`SqlSugarSetup` → `ServicesSetup` → `TenonAdminSetup`) instead of scattering them across multiple files.
 
-## Replaceability (locked by `ReplaceabilityTests` — treat it as a contract)
+## Service Design and Replaceability
 
-- All built-in replaceable services use `TryAdd*`; bare `Add*` is **forbidden**. A consumer registering the same interface before `AddTenonAdmin()` wins.
-- Long methods are split into small `virtual` steps (e.g. `SessionService.EnforceConcurrencyAsync`) so a consumer overrides one step instead of copying the whole method.
-- Every service has an `I*Service` first, with a `virtual` implementation class.
-- When touching entity scanning or controller registration, preserve the `options.ApplicationAssemblies` mounting path (business entities' table creation, controllers' `AddApplicationPart`), or consumer modules fail silently. See the [replaceability model](/backend/replaceability) for how.
+Built-in service replaceability is locked by the automated `ReplaceabilityTests` suite. Follow these rules whenever you touch service code or DI wiring:
 
-## Entities
+- **Register with `TryAdd*`**: Always register built-in replaceable services with `TryAddScoped`, `TryAddSingleton`, and similar `TryAdd*` methods—never bare `Add*`. This ensures a consumer registration placed before `AddTenonAdmin()` wins. Extension points that allow multiple implementations (such as seed data or external login providers) use `TryAddEnumerable` so registrations are deduplicated by implementation type.
+- **Pick the right lifetime**: Register stateless components as `Singleton` (password hashers, captcha generators, file storage, cache providers, event bus). Register business services tied to a database session as `Scoped`.
+- **Break workflows into `virtual` steps**: Define an `I*Service` interface first, mark key implementation methods as `virtual`, and split longer workflows into small, focused steps (such as `SessionService.EnforceConcurrencyAsync`) so business projects can subclass and override a single step.
+- **Preserve external assembly scanning**: When modifying entity table-creation scanning or controller registration, preserve the `options.ApplicationAssemblies` pipeline (business entity table creation and MVC `AddApplicationPart`). Otherwise consumer modules will fail silently.
+- **Directory and method conventions**: Organize services with one directory per service containing `I{X}Service.cs`, `{X}Service.cs`, and `{X}Models.cs`. Use `record` types for input and output models named `{X}Input`, `{X}PageInput`, and `{X}Output`. Prefer primary constructors for dependency injection, give async methods an `Async` suffix, and accept a `CancellationToken` on request-path async methods.
 
-- Defined under `Services/Entities/`; kernel system tables are named `Sys*`.
-- Pick a base class: ordinary tables inherit `BaseEntity` (primary key + the four audit fields + soft delete); tables that need org-level isolation inherit `DataEntity` (which also carries the `CreateOrgId` anchor — see "Data access" below for what that means).
-- The primary key is always `Id` (snowflake, filled by AOP, never assigned by hand); soft delete is always `IsDelete`, and querying deleted rows needs an explicit `.ClearFilter<ISoftDelete>()`.
-- Extra information not reserved in the table schema goes into `ExtJson` — don't add a new column.
-- Follow `Entities/SysDictType.cs` for attributes: `[SugarTable]` / unique index `[SugarIndex(IsUnique=true)]` / `[SugarColumn(Length, ColumnDescription, IsNullable)]`.
-- Write immutability conventions (e.g. "Code is immutable after creation") into comments and enforce them in the Service's Update (don't touch that field). See [data layer & auditing](/backend/data-layer) for the fields and the audit mechanism.
+## Entities and Data Access
 
-## Services
+### Entity Definitions
 
-- One directory per service: `I{X}Service.cs` + `{X}Service.cs` + `{X}Models.cs` (DTOs are `record`s, named `{X}Input`/`{X}PageInput`/`{X}Output`).
-- Inject dependencies via the primary constructor; methods are `virtual`; async methods carry the `Async` suffix and take a `CancellationToken` on hot paths.
-- Pagination is always `PagedList<T>` + `.ToPagedListAsync(current, size)`.
-- Validate with `AdminException.ThrowIf(condition, ErrorCode.X)`, not hand-written if-throw.
+- Define built-in entity classes under `Services/Entities/` (business projects place theirs in the entity directory of their own business assembly). Framework tables use the `Sys*` prefix.
+- Choose the base class according to data-isolation needs: ordinary tables inherit from `BaseEntity` (snowflake primary key `Id`, create/update audit fields, and soft-delete flag `IsDelete`); tables requiring organization-level isolation inherit from `DataEntity` (which adds `CreateOrgId`).
+- Primary key `Id` and create/update audit fields are populated automatically by framework AOP. Never assign them manually in business code.
+- Store extensible attributes in `ExtJson` instead of repeatedly adding columns for temporary fields.
+- Follow `Entities/SysDictType.cs` for mapping attributes: explicitly declare `[SugarTable]`, unique indexes `[SugarIndex(..., IsUnique = true)]`, and `[SugarColumn(Length = ..., ColumnDescription = ..., IsNullable = ...)]`.
+- When a business field must not change after creation (such as `Code`), document that rule in comments and ignore the field in the service's update method. See [Data Layer, Entities & Auditing](/backend/data-layer) for details.
 
-## Controllers
-
-- `[RolePermission]` takes no argument: the permission code IS `{METHOD}:/{route template}` (e.g. `GET:/api/v1/sys/dict/type/page`). **Never write magic strings like `"sys:user:add"` in code** — permissions are granted by checking routes in the role-menu UI; super admin (`sadm`) is let through.
-- Use `[ActiveSession]` for logged-in-only endpoints that need no specific permission; mark anonymous endpoints with an explicit `[AllowAnonymous]` (the global `RequireAuthorization()` is the fallback, so a forgotten attribute never silently exposes an endpoint).
-- Attach `[OperationLog(...)]` to write operations that need auditing; add `[Module("X")]` to make a whole module switchable off — `Api:DisabledModules` strips the controller's routes (404, data untouched). The module *record* itself carries two separate delete guards: one with menus attached is always refused (`ErrorCode.ModuleHasMenus`, applies to self-built modules too), and the built-in `system` module is permanently protected by a fixed Id (`ErrorCode.ModuleProtected`).
-- Controllers may `return dto` directly (`ResultEnvelopeFilter` wraps the envelope as a fallback); built-in controllers return `Result<T>.Ok(...)` explicitly for a clear contract. See `Controllers/DictController.cs` for reference and the [request pipeline](/backend/request-pipeline) for the flow.
-
-## Error handling
-
-- Business errors are thrown as `AdminException(ErrorCode)` or returned as an `ErrorCode`, uniformly converted into an envelope by `AdminExceptionFilter`.
-- `ErrorCode` is a numeric enum that **never carries localized text** (`Core/ErrorCode.cs`); i18n happens entirely on the frontend, keyed by `msgKey`. Adding an error code means adding both an `[MsgKey("error.<module>.<meaning>")]` attribute (e.g. `error.dict.typeNotFound`) and the matching entry in both frontend language packs — miss it, and it falls back to showing the user the raw `error.code.{number}` string, and `ErrorCodeLocaleConsistencyTests` turns a backend test red.
-
-## Data access
-
-- Inject `IRepository<T>`; go through `.AsQueryable()` for complex queries, and drop to `.Db` for escape hatches (`Db.Deleteable<>()` / `Db.Ado.UseTranAsync`).
-- Soft delete and data scope are **global filters** — business code doesn't repeat the filter conditions.
-- Uniqueness checks must include soft-deleted rows: `.ClearFilter<ISoftDelete>().AnyAsync(...)`, or you'll collide with the DB's unique index and throw a raw 500.
-- Wrap multi-write operations in a `Db.Ado.UseTranAsync` transaction, rolling everything back on failure; **cache invalidation goes after the transaction commits**.
-- Audit fields (`Id` snowflake, `CreateTime`/`User`/`Org`, `UpdateTime`/`User`) are filled by AOP; set only business fields.
-
-::: danger CreateOrgId is the data-scope anchor
-If a `DataEntity` row's `CreateOrgId` isn't set, org-scoped queries always return 0 rows for it — AOP fills it automatically; never bypass that to assign it by hand. See [multi-org data permissions](/backend/data-scope) for how it works.
+::: danger Never Bypass Automatic `CreateOrgId` Assignment
+`CreateOrgId` on `DataEntity` anchors multi-organization data permissions. If it is empty, organization-scoped queries will never return that row. AOP populates this field from the current signed-in user automatically—do not manually overwrite or skip it in business code. See [Multi-Org Data Permissions](/backend/data-scope).
 :::
 
-## Caching
+### Repositories, Soft-Delete Uniqueness Checks, and Transactions
 
-- The model is cache-aside (read-through) + explicit invalidation, not query-every-time; after a create/update/delete, both `RemoveAsync` the cache and broadcast an event (e.g. `DictService.InvalidateAsync` → `DictChangedEvent`) for audit / push subscribers. The default `ChannelEventBus` is in-process, though — events don't cross replicas. Cross-node invalidation needs either a shared cache or your own [`IEventBus`](/backend/event-bus) wired to an MQ.
-- Logical keys are centralized in `Core/CacheKeys.cs` — no scattered magic strings; the prefix `Cache:KeyPrefix` (default `tenon:`) is appended uniformly by the provider.
-- Default is the in-process `MemoryCacheProvider`; for multi-instance sharing install the optional `TenonAdmin.Caching.Redis` package, and `AddTenonAdminRedisCache` must be registered **before** `AddTenonAdmin` to win over `TryAdd` (zero business-code changes). Order isn't the only gate: the overload taking `IConfiguration` only actually takes over when `Cache:Provider=Redis`, otherwise it silently falls back to the in-process cache — the `AddTenonAdminRedisCache(connectionString)` overload, by contrast, enables unconditionally the moment it's called. See [data layer & auditing](/backend/data-layer) for the template.
+- Business services access data through an injected `IRepository<T>`. Use `.AsQueryable()` with `.ToPagedListAsync(current, size)` to return `PagedList<T>` for standard pagination. For bulk deletes, native transactions, or complex SQL, drop down to the underlying `ISqlSugarClient` via `.Db` (for example `Db.Deleteable<T>()` or `Db.Ado.UseTranAsync(...)`).
+- Soft-delete and data-scope filters are registered as global query filters, so regular queries do not need manual `IsDelete == false` checks.
+- **Include soft-deleted rows in uniqueness checks**: When checking whether a unique code or account already exists, call `.ClearFilter<ISoftDelete>().AnyAsync(...)`. Otherwise, if a soft-deleted row shares the same value, the check will pass and the insert will hit the database unique index, returning an unhandled 500 error.
+- **Wrap multi-step writes in a transaction**: Use `Db.Ado.UseTranAsync(...)` for writes spanning multiple tables or steps so any failure rolls back the entire operation. Execute cache invalidation and event publishing **after** the transaction commits, preventing cache and database state from diverging on rollback.
 
-## DI wiring
+## Controllers, Unified Responses, and Error Codes
 
-- Wiring goes in `*Setup.cs`; built-in services use explicit `TryAdd` (not scanning — predictable and replaceable), and seeds use `TryAddEnumerable`, deduplicated by implementation type.
-- Stateless services are `Singleton` (hashing, captcha generator, file storage, cache provider, event bus); per-request services are `Scoped` (most business services, matching the repository).
+- **Permissions**: Decorate role-protected endpoints with parameterless `[RolePermission]`. The permission code is derived automatically from the normalized route (for example `GET:/api/v1/sys/dict/type/page`)—never hardcode custom permission strings. Super administrators (`sadm`) bypass this check by default. Use `[ActiveSession]` for endpoints that require a valid login without granular permissions, and explicitly add `[AllowAnonymous]` for public endpoints (global authentication fallback is enabled by default).
+- **Auditing and module switches**: Mark write endpoints that need audit trails with `[OperationLog(...)]`. Mark controllers that belong to a toggleable module with `[Module("X")]`; adding the module to `TenonAdmin:Api:DisabledModules` removes its routes and returns 404 without touching existing data. Deleting a system module record enforces two guards: a module with attached menus cannot be deleted (`ErrorCode.ModuleHasMenus`), and the built-in `system` module is permanently protected by a fixed ID (`ErrorCode.ModuleProtected`).
+- **Unified response format**: Controllers can return a DTO directly and let `ResultEnvelopeFilter` wrap it into the standard envelope, though built-in controllers typically return `Result<T>.Ok(...)` explicitly to keep signatures and OpenAPI output clear (see `Controllers/DictController.cs`). See [Request Pipeline](/backend/request-pipeline) for the full execution order.
+- **Validation and error codes**: Use `AdminException.ThrowIf(condition, ErrorCode.X)` or throw `AdminException(ErrorCode)` when business conditions fail; `AdminExceptionFilter` converts them into standard error responses. `ErrorCode` is a numeric enum (`Core/ErrorCode.cs`), and the backend never sends localized messages. Whenever you add a new error code, annotate it with `[MsgKey("error.<module>.<meaning>")]` (such as `error.dict.typeNotFound`) and add matching entries in both the Chinese and English frontend locale files. Missing entries fall back to `error.code.{number}` in the UI and fail `ErrorCodeLocaleConsistencyTests`.
 
-## Seed data
+## Caching, Events, and Logging
 
-- Implement `ISeedData<TEntity>`; `HasData()` returns the default rows (an empty collection is valid = "don't seed if the DB already has data").
-- **Fixed IDs keep it idempotent**: fill in only what's missing, never overwrite existing rows — UI changes aren't clobbered by a restart. The one exception is `SyncOnUpgrade` (default `false`): the kernel's own `DefaultMenuSeed` and `DefaultModuleSeed` turn it on, so a seed-version bump overwrites same-Id rows, meaning UI edits to **built-in** menus and modules get lost on a kernel upgrade (self-built seeds are unaffected). Never turn this on for a seed whose rows users edit through the UI.
-- **IDs must fall within a reserved range** (`Core/TenonSeedIds.cs`): kernel `[1, 999]`, consumers `1000` and up, with the ceiling computed at startup from the live snowflake floor; out-of-range, `Id=0`, or a duplicate of an existing seed ID is rejected at startup.
+- **Caching pattern**: Follow read-through caching with explicit invalidation. Commit the transaction first, then call `RemoveAsync` to clear affected keys and publish domain events as needed (see `DictService.InvalidateAsync` publishing `DictChangedEvent`). The default `ChannelEventBus` works within a single process only. In multi-replica deployments, cache invalidation relies on shared Redis caching, and cross-instance events require replacing [`IEventBus`](/backend/event-bus) with a message queue.
+- **Cache key management**: Keep all logical cache keys in `Core/CacheKeys.cs` instead of assembling scattered string literals in business code. The provider appends `TenonAdmin:Cache:KeyPrefix` (default `tenon:`) uniformly.
+- **Enabling Redis caching**: For multi-instance shared caching, install the optional `TenonAdmin.Caching.Redis` package and call `AddTenonAdminRedisCache` **before** `AddTenonAdmin()`. The overload taking `IConfiguration` takes over only when `TenonAdmin:Cache:Provider=Redis` is set, falling back to in-memory caching otherwise; the overload taking a connection string takes effect immediately on call.
+- **Logging**: Emit structured logs through standard `ILogger<T>`. Never write passwords, tokens, secrets, or other sensitive fields to logs.
 
-## Naming / organization
+## Seed Data, Naming, and Comments
 
-- Namespaces follow directories; one type per file; suffixes `Sys*` for entities, `I*` for interfaces, `*Service`/`*Provider`/`*Filter`/`*Attribute`.
-- Nullable reference types are enabled. New code reads time through an injected `TimeProvider` instead of calling `DateTime.Now`, keeping expiry, rate-limit, and scheduling logic testable. `SchemaVersionSeed`'s first-install timestamp is an existing exception because the static seed row has no DI clock to inject.
+- **Idempotent seed data**: Implement `ISeedData<TEntity>` and return initial rows from `HasData()` (return an empty collection to skip seeding). Seed records must use fixed IDs so startup inserts only missing rows without overwriting changes administrators made in the UI. `SyncOnUpgrade` defaults to `false` (enabled only on the kernel's `DefaultMenuSeed` and `DefaultModuleSeed` to sync built-in menus and modules across framework upgrades); never enable it on business data that users edit in the UI.
+- **Reserved seed ID ranges**: Fixed seed IDs follow the ranges in `Core/TenonSeedIds.cs`: `[1, 999]` is reserved for the framework kernel, while business projects start at `1000` and must stay below the snowflake ID floor calculated at startup. Out-of-range, zero, or duplicate seed IDs are rejected at startup.
+- **Naming and time**: Match namespaces to directory paths with one type per file, using standard suffixes `Sys*` (kernel entities), `I*` (interfaces), `*Service`, `*Provider`, `*Filter`, and `*Attribute`. Nullable reference types are enabled. Inject `TimeProvider` instead of calling `DateTime.Now` so expiration, rate-limiting, and scheduling logic remains deterministically testable (static seed initialization such as `SchemaVersionSeed` is the exception).
+- **Centralized package versions**: Manage new or upgraded NuGet packages under `<PackageVersion>` in `backend/Directory.Packages.props` instead of specifying versions in individual `.csproj` files. Shared build and packaging metadata lives in `backend/Directory.Build.props`.
+- **Code comments**: Document public types, interfaces, and members with `/// <summary>` covering responsibilities, parameter boundaries, and caveats. Write inline comments in Chinese to explain *why* the code is written that way (such as concurrency races, transaction ordering, or database dialect differences), rather than restating what the code literally does.
 
-## Package management
+## Pre-Commit Checklist
 
-- Add or bump dependencies in `backend/Directory.Packages.props`'s `<PackageVersion>`, **not** version numbers in individual `.csproj` files; shared build/NuGet metadata lives in `backend/Directory.Build.props`.
+Run through this minimal verification loop before committing changes:
 
-## Comments
+1. Verify the change through a real HTTP endpoint or full host call path rather than testing only a single helper method.
+2. Run the affected test classes and a `Release` build to catch compilation or regression issues.
+3. Whenever endpoint paths or DTO shapes change, regenerate `schema.d.ts` for both the Vue and React frontends and run the contract-drift check.
+4. Whenever you modify DI registrations, assembly scanning, or controller routing, run `ReplaceabilityTests`.
 
-- Public types/members use `/// <summary>` to state responsibility and boundaries; reference design-doc section numbers (`§N`/`TN`) for key trade-offs.
-- Inline comments explain only WHY (concurrency, transaction ordering, edge cases, cross-dialect pitfalls), not WHAT; in Chinese, matching the existing code.
-- Deliberately simplified or capped implementations are flagged with `// ponytail:` noting the limit and the upgrade path.
-
-## Minimum loop before committing
-
-1. Verify the real call path, rather than only resolving a service or unit-testing a helper.
-2. For backend behavior changes, run the affected test class and then a Release build.
-3. When the OpenAPI contract changes, regenerate both Vue and React schemas and run the contract-drift check.
-4. For DI, assembly scanning, or controller mounting changes, also run `ReplaceabilityTests`.
-
-See the [Contributing Guide](/community/contributing) for exact commands and the database matrix.
+For exact test commands and multi-database verification steps, see [Contributing and Testing Guide](/community/contributing).

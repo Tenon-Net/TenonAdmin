@@ -1,45 +1,45 @@
-# Commit Standards
+# Git Commit Conventions
 
-::: tip TL;DR
-Code, comments, and docs are all in Chinese; **Git commit messages are always in English**, following the conventional-commit format: `type(scope): subject`.
+::: tip In Short
+Code, comments, and documentation are written in Chinese; **Git commit messages are always in English**, following the Conventional Commits format: `type(scope): subject`.
 :::
 
-## Why commit messages are English while code comments are Chinese
+## Why Commit Messages Are in English While Code Comments Are in Chinese
 
-The two have different audiences. Code and docs are for people maintaining this repo — internal team communication is more efficient and precise in Chinese. But commit history (`git log`) is part of the repo's external face — TenonAdmin distributes as a NuGet package to all .NET users, and commit history gets read by contributors, downstream consumers, and automated tooling (release-note generation, semantic-version detection). Standardizing on English keeps that history readable by everyone and parseable by tools.
+The two serve different audiences. Source code and documentation are written for the maintainers working inside the repository, where Chinese makes internal collaboration faster and clearer. Commit history is public-facing: TenonAdmin ships as NuGet packages for all .NET developers, so `git log` is read by external contributors, downstream consumers, and automated tooling that generates release notes or evaluates semantic versions. Writing every commit message in English keeps that history readable by everyone and reliably parseable by tools.
 
 ## Format
 
-```
+```text
 type(scope): subject
 
-[optional body explaining motivation/impact, not restating the diff]
+[optional body explaining motivation or impact, not restating the diff]
 ```
 
-- `type`: a fixed vocabulary, see below.
-- `scope`: optional, marks the affected area (module name, package name, directory name). Omit it for cross-cutting changes with no single clear scope.
-- `subject`: imperative mood, lowercase first letter, no trailing period, one sentence stating what was done.
+- `type`: A fixed vocabulary listed below.
+- `scope`: Optional. Marks the affected area (module name, package name, or directory). Omit it when a change cuts across areas or has no single clear scope.
+- `subject`: Imperative mood, starting with a lowercase letter, no trailing period, stating what changed in a single sentence.
 
-## `type` values
+## Allowed `type` Values
 
-Distilled from the repo's actual commit history — pick the closest semantic match for new commits, don't invent new words:
+Distilled from the repository's real commit history—pick the closest semantic match rather than inventing new types:
 
-| type | used for |
+| type | Used for |
 |---|---|
 | `feat` | New features |
 | `fix` | Bug fixes |
 | `docs` | Documentation-only changes (README, design docs, comment translation, etc.) |
-| `refactor` | Internal refactoring with no external behavior change |
-| `test` | Adding or adjusting tests |
-| `build` | Build artifacts, packaging metadata (e.g. template package icon/README) |
-| `ci` | CI/CD pipeline, release process |
-| `chore` | Maintenance chores: dependency bumps, ignore-rule tweaks, regenerating artifacts — nothing that changes behavior |
+| `refactor` | Internal refactoring that does not alter external behavior |
+| `test` | Adding or updating tests |
+| `build` | Build outputs and packaging metadata (such as template package icons or READMEs) |
+| `ci` | CI/CD pipelines and release workflows |
+| `chore` | Maintenance tasks: dependency bumps, ignore rules, regenerated artifacts—nothing affecting features or external behavior |
 
-When the choice is unclear, ask what a user can observe. Use `feat` for a new capability, `fix` for corrected behavior, and `refactor` when external behavior stays the same. Documentation-only and test-only changes use `docs` and `test`; build mechanics and CI configuration use `build` and `ci`. Choose by the change's meaning rather than the file extension: correcting a factual error in documentation is still `docs`, while a build-script defect may be `build` or `fix` depending on the primary change being recorded.
+When you are unsure which type fits, ask what a user can observe: choose `feat` for a new capability, `fix` for corrected behavior, and `refactor` when internal structure changes while external behavior stays the same. Use `test` for test-only changes, `docs` for documentation-only changes, and `build` or `ci` for build mechanics and CI configuration. Do not pick a type purely by file extension: fixing a factual mistake in docs is still `docs`, whereas fixing a defect in a build script is `build` or `fix` depending on the primary intent of the commit.
 
-## Real examples (from this repo's history)
+## Real Examples (from This Repository's History)
 
-```
+```text
 fix(web,backend): gate every action button by button-level permission
 fix(web): hide permission-gated buttons for users without access
 feat: demo mode — block write operations for showcase deployments
@@ -52,26 +52,26 @@ ci(release): fix OIDC username typo (hu531035580 -> hu53135580)
 docs: sync READMEs to zh-CN baseline, log 0.1.0 features
 ```
 
-Key points:
+Key takeaways:
 
-- `scope` can be a single module (`web`, `notice`, `menu`), or several comma-separated (`web,backend`) — when a change genuinely spans both sides, say so honestly rather than forcing it into one.
-- When there's no single clear scope, or the change is inherently global (e.g. a repo-wide doc translation, a new cross-cutting capability), omit `scope` and write `type: subject` directly.
-- `subject` may use `—`/`:`/parentheses for brief elaboration, but it should still read as one sentence — don't write it as multiple compound sentences.
+- `scope` can name a single module (`web`, `notice`, `menu`) or a comma-separated list (`web,backend`). When a change genuinely spans both sides, list both rather than forcing it into one.
+- Omit `scope` and write `type: subject` directly when there is no single clear scope or the change is repository-wide (such as translating docs across the repo or adding a cross-cutting capability).
+- `subject` may use dashes, colons, or parentheses for brief clarification, but it should still read as a single sentence rather than multiple compound sentences.
 
-## When to write a body
+## When to Write a Body
 
-Add a body only when a one-line `subject` can't convey the change's **motivation** or **impact**, for example:
+Add a body only when a one-line `subject` cannot capture the **motivation** or **impact** of the change, for example:
 
-- The fix addresses a subtle security issue and needs to explain the trigger condition and blast radius.
-- A change touches multiple coordinated pieces (frontend/backend field renames, config migration) and future readers need a "why we did it this way" explanation.
+- A fix addresses a subtle security issue and needs to explain the trigger conditions and blast radius.
+- A change spans coordinated updates across layers (such as frontend/backend field renames or configuration migrations) where future maintainers need the rationale behind the decision.
 
-The body isn't for restating the diff (the diff itself already shows what code changed) — it's for background that isn't visible in the diff. Routine small fixes (style tweaks, a single bug fix) don't need a body; a one-line `subject` is enough.
+Do not restate the diff—the diff already shows which lines changed. Use the body for context that cannot be inferred from the diff alone. Routine small changes such as style tweaks or single bug fixes do not need a body; a clear `subject` line is enough.
 
-## Common mistakes
+## Common Mistakes
 
-::: warning Don't do this
-- Writing the commit message in Chinese (even though code comments are Chinese, commits must be English).
-- Capitalizing the first letter of `subject` or ending it with a period (follow conventional-commit convention: lowercase start, no period).
-- Cramming multiple unrelated changes into one commit and summarizing them with one vague `type` (e.g. mixing a `feat` and a `fix` in the same commit) — split them into separate commits by semantics.
-- Using a `type` that's never appeared in the repo's history (like `update` or `change`) — that semantics is already covered by `feat`/`fix`/`refactor`, and inventing new words only makes history inconsistent.
+::: warning What to Avoid
+- Writing commit messages in Chinese (even when code comments are in Chinese, commits must be in English).
+- Capitalizing the first letter of `subject` or ending it with a period (follow Conventional Commits: lowercase start, no trailing period).
+- Packing unrelated changes into a single commit under a vague `type` (such as combining a `feat` and an unrelated `fix`). Split them into separate commits by intent.
+- Using invented `type` values absent from the repository's history (such as `update` or `change`). Those cases are already covered by `feat`, `fix`, and `refactor`; extra words only fragment the history.
 :::

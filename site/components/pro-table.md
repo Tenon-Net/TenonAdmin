@@ -1,22 +1,27 @@
 # ProTable
 
-Nearly every list page in the TenonAdmin frontend is the same table: `tenon-naive-pro-table` (a standalone npm package, `^0.3.1`). Its model has just two pieces — one `columns` array that drives the search form, the dict cells, and the column-settings panel all at once, and one `fetcher` function that wires in any backend. This page covers exactly one thing: how to use it correctly inside the TenonAdmin template. The full, prop-by-prop reference lives in the package README and isn't repeated here.
+`ProTable` (`tenon-naive-pro-table`) is the default column-driven table component in the Vue template. Maintain a single `columns` definition array and a `fetcher` function, and the component automatically generates the data table, top search bar, pagination bar, and column visibility panel.
 
-## The bare minimum for a list page
+## Quick Start: Minimal Paginated List
 
-Take position management (`web/src/views/system/position/index.vue`) as the skeleton, strip it down to nothing but the table, and it looks like this:
+Taking the position management page (`web/src/views/system/position/index.vue`) as an example, a working paginated list needs only `columns`, `fetcher`, `storage-key`, and `@error`:
 
 ```vue
 <script setup lang="ts">
+import { useMessage } from 'naive-ui'
+import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn } from 'tenon-naive-pro-table'
 import { positionApi } from '@/api'
 import { translateError } from '@/utils/error'
 import type { SysPosition } from '@/types/api'
 
+const { t } = useI18n()
+const message = useMessage()
+
 const columns: ProTableColumn<SysPosition>[] = [
   { key: 'name', title: () => t('position.name'), search: true },
   { key: 'code', title: () => t('position.code') },
-  { key: 'createTime', title: () => t('common.createTime'), format: 'datetime' },
+  { key: 'createTime', title: () => t('common.createTime'), format: 'datetime', sorter: true },
 ]
 </script>
 
@@ -30,75 +35,164 @@ const columns: ProTableColumn<SysPosition>[] = [
 </template>
 ```
 
-The `name` column has `search: true`, so it automatically becomes an input in the search form; `createTime` has `format: 'datetime'`, so it's formatted in local time; `storage-key` remembers which localStorage key this table's column settings live under, and the naming convention for it is below. Whatever you don't declare, you can ignore — the table won't invent behavior for you. Four conventions hide in that short snippet; the rest of this page unpacks them one by one.
+### Common Column Options
 
-## The fetcher is the only thing you have to adapt
+| Option | Description |
+| --- | --- |
+| `key` | Field name; also used as the parameter name in search requests |
+| `title` | Column header; **must be a function `() => t('...')`** so it updates on language switches |
+| `search` | Set to `true` to generate a search input automatically, or pass an object to configure search control props (e.g. `{ props: { clearable: true } }`) |
+| `options` | Static array or Vue `Ref` of options; automatically turns the search control into a select dropdown and can also map cell values |
+| `format` | Built-in formatter, such as `format: 'datetime'` for local date-time formatting |
+| `sorter` | Set to `true` to enable server-side sorting, passing `sortField` and `sortOrder` to `fetcher` when headers are clicked |
+| `hideInTable` | Set to `true` to hide the column by default (can still be toggled on in column settings, or paired with `search: true` as a filter-only field) |
+| `hideInSetting` | Set to `true` to omit the column from the column settings panel; commonly used for action columns |
+| `fixed` | Pin direction (`'left'` or `'right'`); recommended to pin action columns to `'right'` |
 
-ProTable makes exactly one assumption about the backend: `fetcher(params) => Promise<{ items, total }>`. TenonAdmin's backend doesn't return that shape — it returns a `PagedList<T>` (`{ current, size, total, items }`), and its paging params are `Current`/`Size`, not `page`/`pageSize`. That mismatch shouldn't be scattered across every page, so the template pins it down in one place, `web/src/api/index.ts`:
+## Adapting Backend Pagination and Sorting (`fetcher`)
+
+`ProTable` has only one backend contract: `fetcher(params)` receives `{ page, pageSize, sortField, sortOrder, ...filters }` and returns `Promise<{ items, total }>`.
+
+TenonAdmin's backend returns `PagedList<T>` (`{ current, size, total, items }`) and expects `Current`, `Size`, `SortField`, and `SortOrder` query parameters. The template provides two shared adapters—`pageParams` and `toPage`—in `web/src/api/index.ts` so business pages do not repeat this conversion:
 
 ```ts
-// frontend {page,pageSize} → backend record props {Current,Size} (PascalCase)
+// Convert frontend { page, pageSize } to backend { Current, Size }
 const pageParams = (p: { page: number; pageSize: number }) => ({ Current: p.page, Size: p.pageSize })
 
-// backend PagedList<T> → ProTable's {items,total} contract
+// Convert backend PagedList<T> to ProTable's { items, total } contract
 function toPage<T>(res): { items: T[]; total: number } {
   const p = unwrap<PagedList<T>>(res)
   return { items: p.items, total: p.total }
 }
 
 export const positionApi = {
-  page: (params: { page: number; pageSize: number; name?: string }) =>
+  page: (params: { page: number; pageSize: number; name?: string; sortField?: string; sortOrder?: string }) =>
     client
       .GET('/api/v1/sys/position/page', {
-        // search key `name` → backend's PascalCase `Name`; the type wants Pascal, the binding itself is case-insensitive
-        params: { query: { ...pageParams(params), Name: params.name } },
+        params: {
+          query: {
+            ...pageParams(params),
+            Name: params.name,
+            SortField: params.sortField,
+            SortOrder: params.sortOrder,
+          },
+        },
       })
       .then((r) => toPage<SysPosition>(r)),
 }
 ```
 
-So in the page, `:fetcher="positionApi.page"` just hands the API-layer method straight in — the mapping is already done there. When you add a new list page, copy the shape of an existing `userApi.page`/`positionApi.page` out of `api/index.ts` and change the endpoint and search field names — don't hand-assemble `Current`/`Size` inside the component. If you're building on a fork, paste it into your own `api/<domain>.ts` and import `pageParams`/`toPage`/`unwrap` from `./index` rather than growing `api/index.ts` (see [Syncing with Upstream](/guide/sync-fork)).
+When adding new business pages, put your API wrappers in a dedicated file (such as `web/src/api/order.ts`) and import `pageParams`, `toPage`, and `unwrap` from `./index`. Backend sorting validates against an entity-property allowlist (case-insensitive; unrecognized fields fall back to default ordering).
 
-A search column's `key` is the parameter name it searches by (the `name` column arrives in the `fetcher` as `name`); which backend field that lands on is decided by the `Name: params.name` step in the API layer.
+## Search Bar, Slots, and Persisted Column Settings
 
-## Three things the template already wires up for you
+### Search Bar Layouts
 
-**Labels are injected globally — pages no longer pass them by hand.** ProTable's button copy — search / reset / refresh / column settings — needs to follow i18n, and the template hooks it up once in `web/src/main.ts` so every page inherits it afterward:
+- **Standard grid layout (default)**: when there are many search fields, pass `:search="{ collapsible: true }"` to collapse overflow fields automatically.
+- **Inline single-row layout**: in narrower spaces such as the right pane of a master-detail view, pass `:search="{ layout: 'inline' }"` to drop the outer card and render filters in a single row (see `web/src/views/system/dict/index.vue`).
+- **External linked filters**: pass external filter state—such as the organization tree selection on the user page—via `:params="tableParams"`. Whenever `:params` changes, `ProTable` resets to page 1 and refetches automatically.
+
+### Common Slots
+
+| Slot | Purpose |
+| --- | --- |
+| `#toolbar` | Left side of the toolbar, typically for Add, Batch Delete, Import, and Export buttons (paired with `v-auth`) |
+| `#toolbar-right` | Right-side toolbar extension area |
+| `#header-{key}` | Custom header content for a specific column |
+| `#empty` | Custom empty-state placeholder |
+| `#pagination-prefix` | Custom content to the left of the pagination controls |
+
+For permission checks on toolbar buttons and row actions, see [Permission Control](/frontend/permission).
+
+### Persisted Column Settings and Native Pass-Through
+
+- **Persisted column settings**: pass a unique `storage-key` (recommended format `{module}-{page}`, such as `sys-user` or `sys-position`). Column visibility, pinned direction, and density are saved automatically to `localStorage` with a `protable:` prefix.
+- **Naive UI pass-through**: any prop or column option not intercepted by `ProTable`—including resizable columns (`resizable`), virtual scrolling (`:virtual-scroll` with `max-height`), summary rows (`:summary`), and cell merging (`rowSpan`, `colSpan`)—is forwarded directly to the underlying `n-data-table`.
+
+## Localization and Error Handling
+
+### Global Labels and Function-Based Column Titles
+
+Built-in `ProTable` labels ("Search", "Reset", "Refresh", "Column Settings", "Density", and so on) are injected globally via `PRO_TABLE_DEFAULTS` in `web/src/main.ts` and bound to `vue-i18n`, so business pages do not need to pass `:labels`:
 
 ```ts
 app.provide(
   PRO_TABLE_DEFAULTS,
   createProTableDefaults({
     labels: computed(() => {
-      void i18n.global.locale.value // touch locale so it's tracked as a dependency — switching language recomputes instantly
+      void i18n.global.locale.value
       const t = i18n.global.t
-      return { search: t('common.search'), reset: t('common.reset'), /* …column settings / density, etc. */ }
+      return {
+        search: t('common.search'),
+        reset: t('common.reset'),
+        refresh: t('proTable.refresh'),
+        columnSettings: t('proTable.columnSettings'),
+        // Remaining density, pinned-column, and expand/collapse labels
+      }
     }),
   }),
 )
 ```
 
-The page layer therefore never writes `:labels`; you only pass it to override an individual page's copy. Column titles are the exception — they must be written as a function, `title: () => t('...')`. Writing `title: t('...')` directly evaluates only at the moment the column is built and won't update on a language switch (a lesson learned in commit 308a361).
+Pass `:labels` on `<ProTable>` only when overriding copy for a specific page.
 
-**Errors stay in the view layer.** The package shows no UI of its own; when the `fetcher` throws, it emits to `@error`, and the page decides how to surface it. Across the app this is written uniformly as `@error="(e) => message.error(translateError(e))"`: `translateError` maps the backend's numeric `ErrorCode` into copy in the current language.
+::: warning Column titles must be functions
+Inside `columns`, always write `title: () => t('user.account')`. Writing `title: t('user.account')` evaluates the translation only once during component setup, so column headers will not update when the user switches languages.
+:::
 
-**Action buttons show or hide by permission.** The authorization model is "permission code IS the route," so for each action the page checks `authStore.hasPerm('{METHOD}:/{route}')` once and simply doesn't render the button when the permission is missing:
+### Unified Error Notifications
 
-```ts
-// inside the actions-column render, gate each button individually
-authStore.hasPerm('PUT:/api/v1/sys/position/{id}')
-  ? h(NButton, { onClick: () => openEdit(r) }, () => t('common.edit'))
-  : null
+`ProTable` does not show its own error dialogs or toasts. When `fetcher` throws, the component emits `@error`, which pages uniformly pass to `translateError` to translate backend numeric error codes:
+
+```vue
+<ProTable
+  :columns="columns"
+  :fetcher="userApi.page"
+  @error="(e) => message.error(translateError(e))"
+/>
 ```
 
-The toolbar's add / bulk-delete buttons work the same way via the `v-auth` directive: `v-auth="'POST:/api/v1/sys/position/add'"`. The permission-code string must match the backend route template character for character (including placeholder segments like `{id}`), or it will never match.
+## Filtered Exports with `ExportColumnsModal`
 
-`storage-key` decides which localStorage key holds the column settings and density (prefixed `protable:`); name it uniformly as `{module}-{page}`, e.g. `sys-position`, `sys-user`.
+To export the table's current filtered result set, combine the built-in `ExportColumnsModal` with `tableRef.value?.params` to read active search inputs, sorting fields, and external `:params` (full example in `web/src/views/system/user/index.vue`):
 
-<a id="tree-tables-static-data-mode-and-its-four-traps"></a>
-## Tree tables: four boundaries of static-data mode
+```ts
+import { useTemplateRef } from 'vue'
+import type { ProTableInst } from 'tenon-naive-pro-table'
+import { triggerBlobDownload } from '@/utils/download'
+import type { ExportColumnDef, UserItem } from '@/types/api'
 
-Hierarchical trees like orgs and menus have no pagination — you pull the whole thing back at once and lay it out yourself, so both the org page (`org/index.vue`) and the menu page (`menu/index.vue`) run in **static-data mode**. A flat, paginated list still uses the `fetcher` mode above, which hands paging and search off to it:
+const tableRef = useTemplateRef<ProTableInst<UserItem>>('tableRef')
+
+// Column keys must match the backend export profile definition
+const exportColumns: ExportColumnDef[] = [
+  { key: 'Account', title: 'Account' },
+  { key: 'Name', title: 'Name' },
+  { key: 'Phone', title: 'Phone' },
+  { key: 'IsSuperAdmin', title: 'Super Admin', defaultSelected: false },
+]
+
+async function onExport(selectedKeys: string[]) {
+  const p = tableRef.value?.params ?? {}
+  const blob = await userApi.export({
+    account: p.account || undefined,
+    name: p.name || undefined,
+    orgId: p.orgId || undefined,
+    sortField: p.sortField || undefined,
+    sortOrder: p.sortOrder || undefined,
+    columns: selectedKeys.join(','),
+  })
+  triggerBlobDownload(blob, 'users-export.xlsx')
+}
+```
+
+For backend export profiles and the complete Excel workflow, see [Excel Import & Export](/guide/import-export).
+
+## Tree Tables and Master-Detail Layouts
+
+### Tree Tables (Static Data Mode)
+
+Pages that fetch an entire hierarchy at once without pagination—such as organization management (`org/index.vue`) and menu management (`menu/index.vue`)—use static `:data` mode:
 
 ```vue
 <ProTable
@@ -111,38 +205,23 @@ Hierarchical trees like orgs and menus have no pagination — you pull the whole
 />
 ```
 
-Give the tree column `minWidth: 220` + `fixed: 'left'` so you never lose track of "which row is this" while scrolling sideways; give every text column `ellipsis: { tooltip: true }`, or long paths wrap and leave rows at ragged heights. Keep at most two actions — Edit, plus a "More ▾" `n-dropdown`. Four actions laid flat across 260–300px are bound to wrap, and you can't reach them once you scroll horizontally; both org and menu tripped on exactly this. For a delete inside a dropdown item, use `useConfirm().confirm` (a dialog) — `n-popconfirm` is an inline trigger and won't fit inside a dropdown.
+Keep four caveats in mind when using static tree mode:
 
-What will actually cost you an afternoon of debugging is the four silent failures below:
+1. **Column widths and action grouping**: give the tree name column `minWidth: 220` and `fixed: 'left'`, and set `ellipsis: { tooltip: true }` on long text columns so rows do not wrap to uneven heights. When a row has more than two actions, group overflow actions into an `n-dropdown` ("More") and handle delete confirmation with `useConfirm().confirm` instead of nesting `n-popconfirm` inside a dropdown.
+2. **Handle keyword filtering yourself**: in static `:data` mode, `ProTable` does not filter data client-side. Place the search input in `#toolbar` and filter via `computed` with `filterTree` from `web/src/utils/tree.ts` (preserving matching nodes, their subtrees, and ancestor paths).
+3. **Do not mix controlled expansion with `default-expand-all`**: once `:expanded-row-keys` is passed, Naive UI treats the controlled array as the source of truth, and an initial `[]` overrides `default-expand-all` into an all-collapsed state. Initialize `expandedKeys` with `expandableIds(tree)` when you want the tree expanded by default, and recompute it after search results change so matches are not hidden inside collapsed parents.
+4. **Refetch after inline status updates**: `filterTree` shallow-copies ancestor nodes when pruning. Mutating a row object directly during a search (such as `row.enabled = next`) writes to the copy and snaps back. Call `load()` to refetch the tree after an inline update succeeds.
 
-**Don't add a permanently-empty column.** Once the menu tree strips out button nodes, only directories and pages remain, and permission codes hang only off buttons — so a "permission code" column is 100% "—". By the same token, keyword filtering runs over the stripped tree, so matching on `n.permission` never hits; to search by permission code you have to look at a node's button children (see `buttonInfoById` in `menu/index.vue`). The menu page just deletes the permission-code column outright.
+### Active Row Selection in Master-Detail Pages
 
-**You compute the search yourself.** In static `:data` mode ProTable does no client-side filtering — a column's `search` config only renders the search control and emits; it won't filter the data for you. So keyword filtering goes through a `computed` plus `filterTree` from `utils/tree.ts` (a matching node keeps its whole subtree; a non-matching node with a matching descendant is kept as part of the ancestor chain). Put the keyword in an `n-input` in `#toolbar`, not in a column's `search`: a tree table has no pagination, and that search card would waste a whole block of height for nothing.
+On master-detail pages such as dictionary management (`web/src/views/system/dict/index.vue`), use `:active-row-key` and `@row-click` to highlight the selected row. Call `e.stopPropagation()` inside inline buttons and `StatusSwitch` click handlers so interacting with row controls does not switch the selected row.
 
-**Controlled expansion means dropping `default-expand-all`.** Once you pass `:expanded-row-keys`, naive treats it as the source of truth, and an initial `[]` overrides `default-expand-all` straight into "all collapsed." You have to seed "expand all by default" yourself with `expandableIds(tree)`. One more thing: when `data` changes the controlled keys don't follow automatically — recompute them after a search or an app switch, or matching results stay hidden inside collapsed ancestors.
+## Standalone Installation and Further Reference
 
-::: warning Reload after an inline status change — don't write onto the row object
-When `filterTree` prunes, an ancestor kept "only because a descendant matched" is a shallow copy. In a search state, writing onto the row object (`r.enabled = v`) writes to that copy and never reaches the source tree — the toggle springs back after you click it. So after an inline change, call `load()` to refetch rather than writing back locally. `StatusSwitch` is a pessimistic update (it only emits once the request succeeds), so a single refetch gives you the final state.
-:::
+You can install `ProTable` directly in any Vue 3 + Naive UI project outside TenonAdmin:
 
-## Sorting, master-detail, narrow-column search
+```bash
+npm i tenon-naive-pro-table
+```
 
-These are all ready to copy from the sample pages, one line each:
-
-- **Column sorting** (the `user` page): put `sorter: true` on the column, and clicking the header merges `{ sortField, sortOrder }` into the `fetcher`; the API layer maps them to the backend's `SortField`/`SortOrder` (see `userApi.page`). The backend sorts safely against an entity-column allowlist, ignoring invalid fields and falling back to the default (`PagedListExtensions.OrderBySafe`); the field name is the entity property name, case-insensitive.
-- **Master-detail selection** (the `dict` page): `:active-row-key` + `@row-click` for row highlighting; remember `stopPropagation` inside the render of an in-row switch/button, or clicking it bubbles up and fires `@row-click`.
-- **Narrow-column search** (the `dict` page): `:search="{ layout: 'inline' }"` is the card-less single-row variant; paired with a column's `search: true`, it fits narrow spaces like a master-detail right pane.
-
-Column-width dragging, virtual scroll, summary rows, cell merging and the like all pass through to the inner `n-data-table` via attrs or column properties — ProTable exposes no extra API for them; any prop the package doesn't intercept is forwarded down as-is.
-
-## Version and local development
-
-Sorting and collapsible search need `^0.3.1`; 0.3.0 has a known issue — row dragging never works in `fetcher` mode (Sortable binds only once in `onMounted`, but with an empty table naive hasn't rendered a tbody at all), so the template pins `^0.3.1`. After you change the backend's sort or paging contract, remember to run `npm run gen:api` to regenerate the schema (the backend must be running).
-
-To develop against the package's source, `NPT_LOCAL=1 npm run dev` links directly to the sibling repo (see `web/vite.config.ts`); the loop is the same as the icon package's: edit source → publish a patch version → bump.
-
-The package's full prop, event, and escape-hatch slot reference is authoritative in the [README](https://github.com/Tenon-Net/tenon-naive-pro-table/blob/main/README.zh-CN.md); this page covers only how it's wired into the TenonAdmin template.
-
-## Checks for a completed list page
-
-Verify the first page, the next page, and one search condition. The `fetcher` should receive `{ page, pageSize, ...filters }`, and its `items` and `total` should drive pagination correctly. Change column visibility or density and reload; the setting should return under the page's unique `storage-key`. For a tree table, also test default expansion, a search hit whose ancestors must remain visible, and a row switch that reloads data after success. Finally, switch languages and confirm that search, reset, and column-settings copy changes together.
+For the full list of props, events, slots, and standalone setup details, see the [tenon-naive-pro-table README](https://github.com/Tenon-Net/tenon-naive-pro-table/blob/main/README.zh-CN.md).

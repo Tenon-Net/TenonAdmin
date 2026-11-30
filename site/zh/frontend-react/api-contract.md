@@ -1,22 +1,10 @@
-# 对接后端：响应契约与错误码
+# 响应契约与错误码
 
-后端的响应有两种形状，前端只想要一种结果：一个能用的值，或者一个能 catch 的错误。收拢这两者的是 `unwrap` 一个函数，它把每种响应都解成一个 `T`，或者抛出一个 `ApiError`。
+后端响应统一遵循结构化信封或 ASP.NET Core 标准的 `ProblemDetails`。`web-react/` 在 `src/api/index.ts` 中提供了 `unwrap`、`ApiError`、`pageParams`、`toPage` 四个工具，把不同形态的 HTTP 响应收敛成两种结果：直接可用的强类型数据，或者可被统一翻译为多语言提示的 `ApiError`。
 
-请求怎么带着类型和令牌发出去，归 [请求层](/zh/frontend-react/request)；这里从响应回到手里那一刻接手。
+## 解包响应：`unwrap` 与 `ApiError`
 
-> 前置：先让[入门教程的岗位查询](/zh/frontend-react/getting-started#_4-再接上真实接口和类型)成功返回一次。
-
-## 先看成功和失败两种结果
-
-在网络面板打开岗位查询响应。成功时，HTTP 200 的 JSON 外层包含 `code: 0`，组件最终拿到 `data` 中的分页对象。把浏览器切到离线模式再点「刷新」，页面会进入 `catch`，并把 `translateError(e)` 的结果交给 `Alert`。
-
-业务组件只处理两条路：渲染强类型数据，或捕获一个可展示错误。下面的 `unwrap` 与 `ApiError` 负责把原始响应收拢成这两种结果。
-
-## `unwrap` 与 `ApiError`
-
-`web-react/src/api/index.ts` 里的 API 函数是手写的。`gen:api` 只生成 `schema.d.ts` 的类型，函数体自己写，绝大多数最后落在 `.then(r => unwrap<T>(r))`。这里的 `r` 是 `client.GET/POST(...)` 直接 resolve 出来的原始结果，形状固定是 `{ data, error, response }`，这是 openapi-fetch 的约定，不是 TenonAdmin 定的。分页端点落在 `toPage`，内部仍旧调 `unwrap`；只有文件下载不一样，它走 `parseAs: 'blob'`，响应根本不是信封，自己判 `response.ok` 就够。
-
-`unwrap` 就是容忍两种响应形状的那个地方。它把两种情况都收成一个 `T`，或者一个抛出的 `ApiError`：
+`openapi-fetch` 的每次调用都会返回 `{ data, error, response }`。`web-react/src/api/index.ts` 中的绝大多数接口函数都以 `.then((r) => unwrap<T>(r))` 收尾：
 
 ```ts
 export function unwrap<T>(res: { data?: unknown; error?: unknown; response: Response }): T {
@@ -39,14 +27,15 @@ export function unwrap<T>(res: { data?: unknown; error?: unknown; response: Resp
 }
 ```
 
-两种形状分别对应后端两层：
+`unwrap` 同时兼容后端的两类响应格式：
 
-- **业务信封**：`Result<T>`，形状是 `{ code, msgKey, args, data }`。2xx 正常响应走它，缺权限（403）、令牌无效（401）这类业务级失败也走它。判据很简单：`code !== 0` 就抛一个 `ApiError`，带上后端的数字码和 `msgKey`。
-- **ProblemDetails**：ASP.NET 框架自己的错误形状，长这样 `{ title, detail, ... }`，没有 `code` 字段。它对应业务代码根本没跑起来、就被框架拦下的情况，比如模型校验失败（400）、未处理异常（500）。这类被包成一个 `ApiError`，由 HTTP 状态码加 `title`/`detail` 拼出来。
+- **业务统一信封（`Result<T>`）**：结构为 `{ code, msgKey, args, message, data }`。2xx 正常响应以及 401、403、429 等业务拦截都采用这种格式。`code === 0` 时返回 `env.data`，否则抛出携带 `code`、`msgKey`、`args` 的 `ApiError`。
+- **框架级 `ProblemDetails`**：结构为 `{ title, detail, ... }`（不含数字 `code`），通常出现在模型校验失败（400）或未处理服务端异常（500）。`unwrap` 会用 HTTP 状态码和 `title`/`detail` 包装成 `ApiError`。
+- **契约异常兜底**：如果响应体不是对象或缺少数字 `code`，直接抛出 `Malformed API response`，防止把非法结构当业务数据交给页面。
 
-Vue 与 React 两套模板都会在这里尽早暴露契约错乱：响应体不是对象、或者信封里 `code` 不是数字，`unwrap` 直接抛 `Malformed API response`，不会把形状不对的内容当 `data` 返回。
+文件下载（如导出 Excel）由于返回二进制流，不使用 `unwrap`，而是通过 `parseAs: 'blob'` 搭配内部的 `unwrapDownload` 处理：如果后端返回业务失败的 JSON 信封（例如导出行数超限），会自动解析并抛出 `ApiError`，避免把错误 JSON 当成 `.xlsx` 文件下载下来。
 
-`ApiError` 携带的信息够展示，也够程序化判断：
+### `ApiError` 结构与页面捕获
 
 ```ts
 export class ApiError extends Error {
@@ -63,24 +52,34 @@ export class ApiError extends Error {
 }
 ```
 
-视图层这样接：
+在页面组件中捕获并展示错误提示的标准写法：
 
 ```tsx
-try {
-  await userApi.remove(id)
-} catch (e) {
-  message.error(translateError(e))
+import { App } from 'antd'
+import { userApi } from '@/api'
+import { translateError } from '@/utils/error'
+
+const { message } = App.useApp()
+
+async function handleRemove(id: ApiId) {
+  try {
+    await userApi.remove(id)
+    message.success(t('common.deleteSuccess'))
+  } catch (e) {
+    message.error(translateError(e))
+  }
 }
 ```
 
-至于 `translateError` 怎么把 `e` 变成那句中文或英文，是下面「错误码怎么变成文案」一节的事。
+## 分页转换与自定义业务 API
 
-## 分页帮手：`pageParams` / `toPage`
-
-每个列表接口都要重复同样两处转换，抽出来：
+为了让表格分页查询写法保持一致，`web-react/src/api/index.ts` 导出了两个分页辅助函数：
 
 ```ts
-export const pageParams = (p: { page: number; pageSize: number }) => ({ Current: p.page, Size: p.pageSize })
+export const pageParams = (p: { page: number; pageSize: number }) => ({
+  Current: p.page,
+  Size: p.pageSize,
+})
 
 export function toPage<T>(res: Parameters<typeof unwrap>[0]): { items: T[]; total: number } {
   const p = unwrap<PagedList<T>>(res)
@@ -91,95 +90,100 @@ export function toPage<T>(res: Parameters<typeof unwrap>[0]): { items: T[]; tota
 }
 ```
 
-- **请求方向**：前端的 `{ page, pageSize }` 变成后端 record 的 PascalCase `{ Current, Size }`。ASP.NET 绑定对名字大小写其实不敏感，但本仓库的约定是用 Pascal。`...pageParams(p)` 展进每个接口自己强类型的查询对象，和各自的业务过滤条件并排放。
-- **响应方向**：后端的 `PagedList<T>`（`{ current, size, total, items }`）变成 `{ items, total }`。这正是 `DataTable`（隔离 pro-components 的那层）`request` 要的形状。`toPage` 顺手校验 `items` 是数组、`total` 是数字，不是就当 `Malformed paged API response` 抛掉。
+- **请求参数转换**：`pageParams` 把前端常用的 `{ page, pageSize }` 转成后端分页查询使用的 `{ Current, Size }`，方便直接展开到查询对象里。
+- **分页结果转换**：`toPage` 先解包并校验 `items` 和 `total` 的类型，再返回 `{ items, total }`，直接对接 `<DataTable>` 的 `fetcher` 约定。
 
-`unwrap`、`ApiError`、`pageParams`、`toPage` 这四个一起导出，是留给消费者的接缝。消费者新建 `api/<域>.ts` 从这里 import，就不必把自己的端点塞进 `index.ts`。`index.ts` 是上游自留地，改一次就要在下次合并上游时解一次冲突。所以这四个导出即便站内没有别的调用方，也不能当未使用导出清掉。
+### 编写业务模块自己的 API 文件
 
-## `long` 主键的两种 JSON 形状
+`src/api/index.ts` 存放内置系统模块的接口定义，会随上游版本更新。新增业务模块时，建议在 `src/api/` 下新建独立文件（例如 `src/api/order.ts`），复用 `@/api` 导出的工具函数与客户端：
 
-默认雪花布局发出的 ID 仍在 JavaScript 安全整数范围内，但接口契约不能假定每个后端 `long` 都来自默认发号器。MVC 与 SignalR 共用 `JavaScriptSafeInt64Converter`：安全范围内写成 JSON number，超出范围就写成十进制 string；读入时两种形状都接受。OpenAPI 因此把 `long` 描述为 `integer|string`，生成的路径参数和 DTO 类型也会带上这个联合类型。
+```ts
+import { client } from '@/api/client'
+import { pageParams, toPage, unwrap } from '@/api'
 
-领域类型统一用 `ApiId = number | string`。拿到 string 后不要再调用 `Number()`、`parseInt()` 或一元 `+`，这些转换会在请求发出前就丢掉低位。传给 openapi-fetch 的路径参数时直接保留原值；拼 React Router 路径时也只做字符串插值。
+export interface OrderItem {
+  id: string | number
+  orderNo: string
+  status: number
+}
 
-`URLSearchParams` 取出的值本来就是 string。`web-react/src/workflow/id.ts` 的 `normalizeWfId` 会原样保留合法的正十进制 string，`workflowPathId` 再把它原样交给路径参数，`wfInstanceDetailPath` 则用同一个值拼出详情路由。如果输入已经是一个不安全的 number，校验会拒绝它，因为丢掉的精度无法恢复。
+export const orderApi = {
+  page: (p: { page: number; pageSize: number; keyword?: string }) =>
+    client
+      .GET('/api/v1/order/page', {
+        params: { query: { ...pageParams(p), Keyword: p.keyword } },
+      })
+      .then((r) => toPage<OrderItem>(r)),
 
-## 错误码怎么变成文案
+  remove: (id: string | number) =>
+    client
+      .DELETE('/api/v1/order/{id}', { params: { path: { id } } })
+      .then((r) => unwrap<void>(r)),
+}
+```
 
-`unwrap` 抛出的 `ApiError` 带着一个数字 `code` 和一个 `msgKey`，把这两样落成一句中文或英文提示，是前后端约定里最不直观的一环。
+## 处理 64 位整数主键（`ApiId`）
 
-约定的根子是一句话：**后端从不下发本地化文案**。每个业务错误都是一个数字 `ErrorCode`，定义在 `backend/src/TenonAdmin.Core/ErrorCode.cs`。每个枚举成员标一个 `[MsgKey("...")]` 点分路径：
+后端主键类型为 C# 的 `long`。为了兼容超出 JavaScript 安全整数范围（`Number.MAX_SAFE_INTEGER`）的大整数，后端序列化器在安全范围内输出 JSON 数字，超出范围时输出十进制字符串，接收参数时两种格式都兼容。
+
+在 `web-react/` 中，所有主键类型统一定义为 `ApiId = number | string`（位于 `src/types/api.ts`）。开发业务代码时需遵守以下约定：
+
+- **禁止强制转数字**：拿到 `string` 类型的 ID 后，不要调用 `Number(id)`、`parseInt(id)` 或一元 `+id`，否则超出安全整数时会静默丢失精度。
+- **原样透传**：传给 `openapi-fetch` 的路径参数、查询参数或请求体时原样传递；拼接路由路径（如详情页 `/system/user/${id}/detail`）时直接做字符串插值。
+- **从 URL 读取**：`useParams()` 和 `URLSearchParams` 读取到的 ID 本身就是字符串，直接作为 `ApiId` 使用即可。
+
+## 错误码到多语言文案的映射
+
+TenonAdmin 的前后端约定十分明确：**后端只返回数字错误码和翻译键，不返回本地化文案**，所有面向用户的错误提示统一在前端翻译。
+
+后端在 `backend/src/TenonAdmin.Core/ErrorCode.cs` 中定义业务错误码，并用 `[MsgKey("...")]` 标注点分路径：
 
 ```csharp
-/// <summary>文件超过大小上限;args 可携带 maxSizeMb</summary>
 [MsgKey("error.file.tooLarge")]
 FileTooLarge = 44002,
 ```
 
-为什么这么设计？后端要是直接吐一句翻译好的文案，它就得先知道这个用户切没切成英文，错误码和语言状态从此焊死在一起，谁都别想单独换。现在后端只给码，前端拿码查文案，同一个错误在中英文两套词典里各写一句，翻译因此只发生这一次、只发生在前端。
+未标注 `[MsgKey]` 的枚举值会自动回退为 `error.code.{数值}`（例如 `error.code.44099`）。
 
-`GetMsgKey()` 首次访问时反射一次，把键取出来缓存进 `FrozenDictionary`。**没标 `[MsgKey]` 的码会回退成 `error.code.{数值}`**，一个没映射的 `44099` 产出的就是 `error.code.44099`。这个兜底的用处是漏标注时不抛异常，只退化成一个还能定位问题的字符串。
-
-前端的 `error.*` 命名空间和这些点分路径逐一对应，落在 `web-react/src/locales/zh-CN.ts` 与 `en-US.ts`：
+前端在 `web-react/src/locales/zh-CN.ts` 和 `en-US.ts` 的 `error` 命名空间下维护对应的翻译文案（业务项目自定义的错误码可放入 `src/locales/ext/<locale>/error.ts`，无需修改内置文件）：
 
 ```ts
 // src/locales/zh-CN.ts
 error: {
-  _fallback: '操作失败,请稍后重试',
+  _fallback: '操作失败，请稍后重试',
   file: {
     tooLarge: '文件超出大小限制',
-    // ...
   },
 }
 ```
 
-两边真正碰头的地方是 `web-react/src/utils/error.ts`：
+### `translateError(err)` 翻译规则
 
-```ts
-export function translateError(err: unknown): string {
-  if (err instanceof ApiError) {
-    if (err.msgKey && te(err.msgKey)) return t(err.msgKey)
-    if (err.message) return err.message
-  }
-  if (err instanceof Error && err.message) return err.message
-  return t('error._fallback')
-}
-```
+`web-react/src/utils/error.ts` 的 `translateError` 负责把任意错误转换成可直接展示的字符串：
 
-这里的 `te` 不是 i18next 自带的 `i18n.exists()`，而是 `web-react/src/locales/index.ts` 的辅助函数。差别在**子树键**：`i18n.exists('error.auth')` 会对整个对象返回 `true`，随后 `t('error.auth')` 得到调试文本 `key 'error.auth' returned an object instead of string.`。`te` 还要求取出的值是字符串，因此对子树返回 `false`，让错误提示退回后端原文。vue-i18n 的 `te` 已经具备这一语义，React 侧需要显式补上。
+1. 如果传入的是纯数字错误码（例如 Excel 导入单元格校验错误），查内部映射表 `CODE_MSG_KEY` 对应的翻译键；
+2. 如果传入的是 `ApiError`：
+   - 优先检查工作流等携带 `args.reason` 的细分错误键；
+   - 其次检查 `err.msgKey`，若 `te(err.msgKey)` 为真则返回 `t(err.msgKey)`；
+   - 若无 `msgKey` 但 `err.code` 命中 `CODE_MSG_KEY`，则按数字码翻译；
+   - 否则退回后端附带的原始 `err.message`；
+3. 如果传入的是普通 `Error` 实例，返回 `err.message`；
+4. 以上都不命中时，返回通用兜底文案 `t('error._fallback')`。
 
-一个 `FileTooLarge`（44002）的完整链路于是这样：
+其中 `te(key)` 是 `web-react/src/locales/index.ts` 封装的辅助函数：它除了检查键是否存在，还会确认解析结果是字符串而不是嵌套对象，防止后端传回某个命名空间前缀（如 `error.auth`）时把 i18next 的调试提示展示给用户。
 
-1. 后端抛 `AdminException(ErrorCode.FileTooLarge)`。
-2. 响应信封携带 `code: 44002`、`msgKey: "error.file.tooLarge"`，外加一段非本地化的 `message`（仅作调试兜底）。
-3. `translateError` 判断 `te('error.file.tooLarge')` → `true` → 渲染 `t('error.file.tooLarge')` → `"文件超出大小限制"` / `"File too large"`。
-
-错误键本身怎么加、命名空间怎么组织，都和普通文案键没区别，那是 [国际化](/zh/frontend-react/i18n) 的事。消费者给自己的错误码补文案，也不该改 `zh-CN.ts`，而是往 `locales/ext/<locale>/error.ts` 放键，深合并进内置命名空间，同样零冲突。
-
-::: warning 加错误码是一次改动的两半
-假设后端新加一个 `[MsgKey("error.file.duplicateHash")] FileDuplicateHash = 44007`，但没人在 `zh-CN.ts` / `en-US.ts` 补上 `error.file.duplicateHash`。`te(...)` 返回 `false`，`translateError` 退到 `err.message`。而 `err.message` 默认就等于 msgKey 本身，因为后端 `Result.Message = message ?? code.GetMsgKey()`，`ApiError` 构造又把 `message ?? msgKey` 当消息。于是用户界面上直接弹出 `error.file.duplicateHash` 这串原始键。
-
-**加一个后端 `ErrorCode`，和加对应的前端 `error.xxx.yyy` 键，是同一次改动的两半。**
-
-这里和 Vue 侧有一处必须讲清的差别：后端的 `ErrorCodeLocaleConsistencyTests` 只扫 `web/src/locales`，**不覆盖 `web-react/`**。也就是说漏配一个键，React 模板这边没有任何测试会变红，唯一的症状是运行期界面上弹出裸 msgKey。这条纪律在 React 这侧因此更吃紧：没有安全网替你兜。
+::: warning 新增后端错误码时记得同步补齐前端文案
+当后端新增一个 `ErrorCode` 并标注 `[MsgKey("error.order.closed")]` 后，如果忘记在前端中英文词典里补充 `error.order.closed`，`translateError` 会退回展示原始的 `error.order.closed` 字符串。请把新增后端错误码和补齐前端翻译键作为同一次开发任务一起完成，并在联调时主动触发一次报错确认页面展示正常。
 :::
 
-## 重新生成契约
+## 同步最新后端契约
 
-`web-react/src/api/schema.d.ts` 不是手写的，是从一个**正在运行的**后端实例抓 `/openapi/v1.json` 生成出来的类型。改了后端接口或 DTO，重新生成一遍：
+后端增改接口或 DTO 后，保持后端服务运行，在 `web-react/` 目录下执行：
 
 ```bash
 npm run gen:api
 ```
 
-关键在「正在运行」四个字。`gen:api` 走 openapi-typescript 在线抓取，不是离线扫代码，所以跑之前后端得先起着，`http://localhost:5100/openapi/v1.json` 能访问，命令才有契约可抓。起后端用 `dotnet run --project backend/samples/MinimalHost`，或者 `dev.bat` 一键起前后端。
+脚本 `web-react/scripts/gen-api.mjs` 默认从 `http://localhost:5100/openapi/v1.json` 拉取契约并覆盖写入 `src/api/schema.d.ts`。后端运行在其他地址时，通过 `TENON_API_TARGET` 指定地址即可。由于该命令由 Node 直接请求后端，不受浏览器 CORS 策略限制。
 
-::: warning
-`schema.d.ts` 是生成产物，不要手改。改了它，下次一跑 `gen:api` 就被覆盖。要调整类型，去改后端的接口或 DTO，再重新生成。
-:::
-
-## 怎样确认契约改动完整
-
-一次后端接口改动完成后，应当同时看到三件事：重新生成的 `schema.d.ts` 反映了新路径或 DTO，调用处通过类型检查，真实请求返回的仍是带数字 `code` 的信封。再触发一次业务错误，界面应显示翻译后的提示，而不是裸 `msgKey` 或 `Malformed API response`。React 侧没有覆盖错误键的后端一致性测试，因此这次运行期检查不能省略。
-
-信封本身在后端怎么拼出来、`unwrap` 消费的 `Result<T>` 到底在哪一步套上，归 [请求管线](/zh/backend/request-pipeline) 那页。`web-react/` 和 Vue 模板对接的是同一个后端、同一套 `ErrorCode`，所以这层契约两边同构；两个模板为什么各留一份而不抽公共层，见 [前端模板](/zh/guide/frontend-templates)。
+生成完毕后执行 `npm run typecheck`，即可第一时间发现因后端字段变更引发的前端类型不匹配。后端统一信封与异常过滤器的实现细节见[后端架构](/zh/backend/architecture)与[请求管线](/zh/backend/request-pipeline)。

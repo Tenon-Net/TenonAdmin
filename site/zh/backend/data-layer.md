@@ -1,130 +1,106 @@
-# 数据层与审计
+# 数据层、实体与审计
 
-业务代码只写订单条件，软删除和机构范围也会进入最终 SQL；插入时，主键和审计字段同样自动补齐。`SqlSugarSetup` 把这些规则一次挂到进程内的 `SqlSugarScope` 上。业务服务因此只处理业务字段，但绕过仓储或清除过滤器时，也必须明确接手这些保护。
+TenonAdmin 的数据层基于 SqlSugar 构建，默认通过进程内的 `SqlSugarScope` 管理连接，并自动接管雪花主键生成、审计字段填充、软删除过滤与机构数据隔离。业务代码只需关注自身字段，同时在需要绕过仓储或手动拼 SQL 时清楚对应的边界即可。
 
-## 一个 `SqlSugarScope` 单例
+## 实体基类选型
 
-`ISqlSugarClient` 以 `SqlSugarScope` 形态注册为单例。这是 SqlSugar 官方推荐的线程安全形态，内部按线程建 Client。构造时挂上全局过滤器、审计 AOP、SQL 诊断日志。默认只有主库一条连接，ConfigId 固定为 `TenonAdmin`。
+设计业务表时，先根据两个问题选择基类：数据是否需要按机构隔离、删除后是否需要恢复。选错基类不仅影响表字段，还会直接改变全局查询过滤器和 `DeleteAsync` 的行为。
 
-```csharp
-// 主库（零配置即这条路径）
-// ConfigId = "TenonAdmin"，钩子：软删 + 数据范围 + 审计 AOP + 失败/慢 SQL 日志
-return new SqlSugarScope(mainConfig, client => { /* 挂过滤器 + AOP + 日志 */ });
+五个基类的继承关系如下：
+
+```text
+PrimaryId                 仅含雪花主键 Id
+  └─ AuditEntity          + 审计字段（CreateTime / CreateUserId / UpdateTime / UpdateUserId）
+       ├─ BaseEntity      + 软删除（IsDelete，实现 ISoftDelete）
+       │    └─ DataEntity + 机构归属（CreateOrgId，实现 IOrgScoped）
+       └─ OrgAuditEntity  + 机构归属（CreateOrgId，实现 IOrgScoped）
 ```
 
-### 多数据库（多 ConfigId）
+| 基类 | 审计字段 | 软删除 | 机构隔离 | 支持 `IRepository<T>` | 典型用途 |
+| --- | --- | --- | --- | --- | --- |
+| `PrimaryId` | 无 | 无 | 无 | 否 | 纯关联表、主从结构的明细子表，通常通过 `ISqlSugarClient` 随主表在同一事务中读写 |
+| `AuditEntity` | 有 | 无 | 无 | 是（`DeleteAsync` 为**物理删除**） | 确需彻底删除、又需保留创建与更新痕迹的表，如只增日志表、可真删的关联表 |
+| `BaseEntity` | 有 | 有 | 无 | 是（`DeleteAsync` 为**软删除**） | 默认业务表基类，适合不按机构隔离的全局表，如字典、系统配置、机构树 |
+| `DataEntity` | 有 | 有 | 有 | 是（`DeleteAsync` 为**软删除**） | 需要按机构数据范围隔离、且删除后可恢复的业务表，如客户、订单 |
+| `OrgAuditEntity` | 有 | 无 | 有 | 是（`DeleteAsync` 为**物理删除**） | 需要按机构隔离、但必须物理删除的业务表 |
 
-主库仍是一条连接。要再挂日志库、遗留库，写 `TenonAdmin:AdditionalDatabases`，用 `db.AsTenant().GetConnection("Audit")` 访问。`IRepository<T>` 永远打主库。
+::: tip 实体属性不要使用 C# `required` 修饰符
+`IRepository<TEntity>`、`ISeedData<TEntity>` 以及 SqlSugar 的泛型写方法均带有 `new()` 约束，声明了 `required` 成员的实体无法满足该约束。必填字符串字段请使用非空默认值（如 `public string Name { get; set; } = "";`），由数据库列的 `NOT NULL` 约束保证非空语义。
+:::
 
-字段表、踩坑和最小示例见指南：[配置多数据库](/zh/guide/multi-database)。
+## 泛型仓储 `IRepository<TEntity>`
 
-## 全局查询过滤器
+`IRepository<TEntity>` 是业务服务访问主库的标准入口，约束为 `where TEntity : AuditEntity, new()`。框架以开放泛型方式自动注册，任意继承自 `AuditEntity` 及其子类的实体都可以直接通过构造函数注入使用，无需逐个登记。
 
-两条过滤器按**接口**匹配实体注册。SqlSugar 的 `AddTableFilter<T>` 只认接口或精确类型，不匹配基类。所以这里的标记走的是接口 `ISoftDelete` / `IOrgScoped`，而不是基类 `BaseEntity` / `DataEntity`。
+```csharp
+public class DeviceService(IRepository<Device> repo) : IDeviceService
+{
+    public Task<Device?> GetAsync(long id) => repo.GetByIdAsync(id);
 
-### 软删除
+    public Task<List<Device>> ListEnabledAsync() =>
+        repo.AsQueryable()
+            .Where(d => d.Enabled)
+            .OrderByDescending(d => d.CreateTime)
+            .ToListAsync();
+}
+```
 
-实现 `ISoftDelete` 的实体，查询自动排除已删行：
+常用方法说明：
+
+- **查询**：`AsQueryable`、`GetByIdAsync`、`GetFirstAsync`、`AnyAsync`，均自动应用软删除与机构数据范围过滤器。
+- **写入**：`InsertAsync`、`InsertRangeAsync`、`UpdateAsync`，自动触发审计字段填充。
+- **删除与恢复**：`DeleteAsync`（按实体是否实现 `ISoftDelete` 自动执行软删除或物理删除）、`HardDeleteAsync`（始终执行物理删除）、`RestoreAsync`（恢复已软删除记录）。
+- **原生能力**：需要联表、复杂聚合、批量写入或显式事务时，可直接通过 `repo.Db` 调用底层 `ISqlSugarClient` API。
+
+::: warning 绕过仓储直接写库时需自行校验权限
+仓储对实现 `IOrgScoped` 的实体（`DataEntity`、`OrgAuditEntity`）内置了写路径范围检查，越权修改或删除其他机构的记录会返回 0 行。如果直接调用 `repo.Db.Updateable`、`repo.Db.Deleteable` 或执行原生 SQL，将绕过这层保护，必须自行校验记录归属。详细机制见[多组织数据权限](/zh/backend/data-scope)。
+:::
+
+## 软删除、唯一索引释放与恢复
+
+### 全局软删除过滤
+
+软删除过滤器在初始化 `SqlSugarScope` 时按 `ISoftDelete` 接口统一注册：
 
 ```csharp
 client.QueryFilter.AddTableFilter<ISoftDelete>(e => e.IsDelete == false);
 ```
 
-已删数据对所有查询天然不可见。确需查已删数据时用 `.ClearFilter<ISoftDelete>()` 显式解除。
+所有实现 `ISoftDelete` 的实体（即 `BaseEntity` 与 `DataEntity` 及其子类）在查询时都会自动排除已软删除记录。如果确实需要查询回收站或已删除记录，在查询链上显式调用 `.ClearFilter<ISoftDelete>()` 即可。
 
-如果列表里出现已删除记录，先检查实体是否实现 `ISoftDelete`，再检查查询是否调用过 `ClearFilter`。过滤器按接口匹配；只有一个同名 `IsDelete` 属性并不会自动启用软删除。
+如果列表里意外查出了已删除数据，优先检查两处：实体是否真正实现了 `ISoftDelete` 接口（仅定义同名 `IsDelete` 属性不会触发过滤器），以及查询链路中是否调用过 `ClearFilter`。
 
-### 数据范围
+### 唯一索引冲突释放与恢复检测
 
-对 `IOrgScoped` 实体（即 `DataEntity` 及其子类），按当前请求解析出的有效机构集过滤：
+软删除记录仍保留在数据库表中。如果表上存在唯一索引字符串列（由 `[SugarIndex(..., IsUnique = true)]` 声明），直接标记 `IsDelete = true` 会导致原值长期占用唯一约束，后续无法再新建同编码或同名称的记录。
 
-```csharp
-client.QueryFilter.AddTableFilter<IOrgScoped>(e =>
-    scope.Current.IsUnrestricted == true
-    || (e.CreateOrgId != null && scope.Current.OrgIds.Contains(e.CreateOrgId.Value))
-    || (scope.Current.IncludeSelf == true && e.CreateUserId == scope.Current.UserId));
-```
+`SqlSugarRepository<TEntity>` 在删除与恢复时自动处理这一问题：
 
-`scope.Current` 的三个属性都与实体参数无关，SqlSugar 会先把它们在本地求值成常量，再拼进 WHERE。机构集合会被渲染成 SQL 的 `IN`。`IsUnrestricted` 为真时整体恒真，不过滤。
+1. **软删除时自动释放唯一列**：`DeleteAsync` 会扫描实体上的唯一索引字符串列。如果存在这类列，仓储会在同一事务内先为这些列的值追加 `_del_{id}` 后缀，再将 `IsDelete` 置为 `true`，同时显式刷新 `UpdateTime` 与 `UpdateUserId`。
+2. **恢复时自动还原并检测冲突**：`RestoreAsync(id)` 会先查出已软删除记录，去掉唯一列的 `_del_{id}` 后缀，再检查还原后的值是否已被现存记录占用。若发生冲突，直接抛出业务异常 `ErrorCode.RecycleUniqueConflict`；无冲突时再在同一事务内写回原值并将 `IsDelete` 置回 `false`。
+3. **非软删实体的行为**：对 `AuditEntity` 或 `OrgAuditEntity` 这类未实现 `ISoftDelete` 的实体，调用 `DeleteAsync` 会直接物理删除，调用 `RestoreAsync` 会抛出 `NotSupportedException`。
+4. **显式物理删除**：即使实体支持软删除，在数据清理或合规删除等场景下，仍可调用 `HardDeleteAsync(id)` 彻底移除数据行。该方法对 `IOrgScoped` 实体同样执行机构范围检查。
 
-::: warning 数据范围只作用于查询
-全局数据范围过滤器只作用于 SELECT，不作用于按主键的 `Updateable` / `Deleteable`。为此，`SqlSugarRepository<TEntity>` 对 `IOrgScoped` 实体的 `UpdateAsync` / `DeleteAsync` 内置了写路径范围守卫。写之前，会先经过带范围过滤器的查询，确认目标行在当前数据范围内。越权改删他机构的行，返回 0 行，默认就是安全的。绕过仓储、直接走 `Db.Updateable` / `Deleteable` 这类逃生舱口的写，不受此守卫保护，需要自行校验归属。
+## 审计字段自动填充
+
+`SqlSugarScope` 注册了 `Aop.DataExecuting` 钩子，在插入或更新实体对象时自动补齐基础字段，业务代码不需要手动赋值：
+
+| 字段 | 触发时机 | 生效范围 | 填充规则 |
+| --- | --- | --- | --- |
+| `Id` | 插入 | `PrimaryId` 及所有子类 | `Id == 0` 时自动生成雪花 ID；显式给定值（如种子数据）原样保留 |
+| `CreateTime` | 插入 | `AuditEntity` 及所有子类 | 未设置时自动填当前时间 |
+| `CreateUserId` | 插入 | `AuditEntity` 及所有子类 | 自动填当前登录用户 ID；无登录上下文（如后台任务）则留空 |
+| `CreateOrgId` | 插入 | `IOrgScoped`（`DataEntity`、`OrgAuditEntity`） | 未设置时从 `ICurrentUser.OrgId` 自动填充，作为机构数据范围锚点 |
+| `UpdateTime` | 整行更新 | `AuditEntity` 及所有子类 | 每次整行更新自动刷新为当前时间 |
+| `UpdateUserId` | 整行更新 | `AuditEntity` 及所有子类 | 有登录上下文时自动记录操作人 ID |
+
+::: warning 按列更新不会触发 `UpdateByObject` 审计钩子
+`Aop.DataExecuting` 的更新分支只对整对象更新（如 `repo.UpdateAsync(entity)`）生效。如果直接调用 `Db.Updateable<T>().SetColumns(...)` 按列局部更新，需要同步记录更新时间或操作人时，请一并设置 `UpdateTime` 与 `UpdateUserId`。
 :::
 
-## AOP 自动填审计字段
+## 雪花 ID 与 `WorkerId` 配置
 
-`SqlSugarScope` 的 `Aop.DataExecuting` 钩子在插入/更新时兜底填充基建字段。业务代码不碰这些字段。
-
-| 字段 | 时机 | 填充规则 |
-| --- | --- | --- |
-| `Id` | 插入 | `Id == 0` 时填雪花号；显式给定（如种子数据）原样保留 |
-| `CreateTime` | 插入 | 未设置时填当前时间 |
-| `CreateUserId` | 插入 | 从当前登录用户填；系统上下文为 null 则留空 |
-| `CreateOrgId` | 插入 | 从当前用户归属机构填（仅 `DataEntity` 有此列） |
-| `UpdateTime` | 更新 | 每次整行更新都刷新 |
-| `UpdateUserId` | 更新 | 有登录上下文时记录操作人 |
-
-```csharp
-client.Aop.DataExecuting = (_, info) =>
-{
-    switch (info.OperationType)
-    {
-        case DataFilterType.InsertByObject:
-            if (info is { PropertyName: nameof(BaseEntity.Id), EntityValue: BaseEntity { Id: 0 } })
-                info.SetValue(idGen.NextId());
-            // …CreateTime / CreateUserId / CreateOrgId 同理兜底
-            break;
-        case DataFilterType.UpdateByObject:
-            // …UpdateTime 每次刷新、UpdateUserId 记录操作人
-            break;
-    }
-};
-```
-
-::: warning `CreateOrgId` 是数据范围锚点
-`CreateOrgId` 就是创建者当时所属的机构。插入时由 AOP 从 `ICurrentUser.OrgId` 自动填充，这个值来自令牌里的 org claim。数据范围过滤器正是按它决定行可见性。**若这个字段没被填上，按机构维度的数据范围查询会对业务表恒返回 0 行**。数据在库里，却查不出来。为 null 表示不受机构范围约束（系统内建数据、或创建者无归属机构）。
-:::
-
-## 实体基类
-
-业务实体先按数据是否需要机构隔离、删除后是否需要恢复来选基类。选错不会只影响字段多少：它还会改变查询过滤和 `DeleteAsync` 的行为。五个基类叠成一条链，每往下一层多一种能力：
-
-```text
-PrimaryId          只有主键 Id
-  └─ AuditEntity   + 审计四件套(CreateTime / CreateUserId / UpdateTime / UpdateUserId)
-       ├─ BaseEntity     + 软删除 IsDelete            实现 ISoftDelete
-       │    └─ DataEntity     + 机构锚点 CreateOrgId  实现 IOrgScoped
-       └─ OrgAuditEntity + 机构锚点 CreateOrgId       实现 IOrgScoped
-```
-
-| 基类 | 审计 | 软删除 | 机构隔离 | 用在哪 |
-| --- | --- | --- | --- | --- |
-| `PrimaryId` | 无 | 无 | 无 | 明细/子表。**用不了内置仓储、不能种子化**（`IRepository<T>` 约束 `where T : BaseEntity`），通常经 `ISqlSugarClient` 随主表在同一事务里读写 |
-| `AuditEntity` | 有 | 无 | 无 | 确需真删又要留痕的表：可真删的关联表、只增日志表 |
-| `BaseEntity` | 有 | 有 | 无 | 全局共享表：字典、配置、机构树自身 |
-| `DataEntity` | 有 | 有 | 有 | 需要「本机构 / 本机构及以下 / 仅本人 / 自定义」隔离的业务表 |
-| `OrgAuditEntity` | 有 | 无 | 有 | 要机构隔离、又确需真删的表 |
-
-选择时先问两件事：数据是否要按机构隔离，删除后是否要恢复。需要两者就用 `DataEntity`；只需要软删除用 `BaseEntity`；需要机构隔离但必须物理删除才用 `OrgAuditEntity`。**没有软删除的那两个，仓储 `DeleteAsync` 是物理删除**，行从库里移除，没有回收站，也没有 `RestoreAsync`。
-
-机构隔离的两个基类（`DataEntity` / `OrgAuditEntity`）都吃写路径守卫。仓储的 `UpdateAsync`/`DeleteAsync` 对 `IOrgScoped` 实体内置了范围检查，越权改删他机构的行会被拒，返回 0 行。
-
-## 泛型仓储 `IRepository<>`
-
-数据访问的标准入口，开放泛型一次注册，任意实体即注即用。构造注入即可：
-
-```csharp
-public class DeviceService(IRepository<Device> repo) : IDeviceService
-{
-    public Task<Device?> Get(long id) => repo.GetByIdAsync(id);  // 自动带软删 + 数据范围过滤器
-}
-```
-
-所有查询自动带全局过滤器。仓储覆盖不了的复杂操作（联表、事务、批量）直接用 `repo.Db` 上的 SqlSugar 原生能力。仓储是便捷层，不是把 ORM 关进笼子的抽象层。常用方法：`AsQueryable` / `GetByIdAsync` / `GetFirstAsync` / `AnyAsync` / `InsertAsync` / `InsertRangeAsync` / `UpdateAsync` / `DeleteAsync`（软删）/ `HardDeleteAsync`（物删）/ `RestoreAsync`（恢复）。
-
-## 雪花 `WorkerId`
-
-主键 `Id` 由 `IIdGenerator` 产生，默认实现是自写单文件雪花算法 `SnowflakeIdGenerator`（零第三方依赖）。64 位布局：
+实体主键由 `IIdGenerator` 生成，默认实现是内置雪花算法 `SnowflakeIdGenerator`。其 64 位结构如下：
 
 ```text
 ┌─1 bit─┬────────41 bit────────┬───6 bit───┬───6 bit───┐
@@ -132,22 +108,30 @@ public class DeviceService(IRepository<Device> repo) : IDeviceService
 └───────┴──────────────────────┴───────────┴───────────┘
 ```
 
-低位固定 12 bit（机器 6 位 + 序列 6 位）不是随手选的。41+12=53，默认雪花发出的 ID 恒小于 2^53，落在 JS 的 `Number.MAX_SAFE_INTEGER` 内。容量是 64 台机器、单机单毫秒 64 个 ID。这条保证只属于默认布局；自定义发号器、消费方 DTO 或其他来源的任意 `long` 仍可能越过 JavaScript 安全整数范围。MVC 与 SignalR 遇到这类值时会改用十进制字符串，OpenAPI 也把 `long` 标成 `integer|string`，前端必须按 `number|string` 接收。
-
-这 12 bit 也划出了种子的地盘：`id = 相对纪元毫秒数 × 4096 + 低位`，雪花永远发不出小于 4096 的号，`[1, 999]` 因此可以放心留给内核内置种子。消费方从 `1000` 起取号，上限不是写死的数字。`DatabaseInitializer` 启动时会现算一次「此刻起雪花号最小会是多少」（`SnowflakeIdGenerator.CurrentFloor()`），严格小于它的种子 Id，从这一刻起就再也不会被这台实例真实发出的雪花号追上，因为时钟只会往前走。启动时校验两件事：每个种子 Id 都落在这个动态上限之内，同一实体上不重复。越界的号迟早被雪花追上撞主键，撞号的行会被幂等判存当「已存在」静默跳过。两种情况一律启动即抛，CI 也有对应用例把它们拦在宿主启动之前。
-
-机器号从配置 `TenonAdmin:Id:WorkerId` 注入（范围 0–63）。完整的 `AddTenonAdmin()` 宿主先在共享库的 `sys_worker_lease` 上确认数据库租约：显式配置时确认固定槽；未配置时从 0 到 63 依次领取，并为领到的号再取得同机文件锁。这样既挡住跨机器、跨容器的同号实例，也挡住同机重叠回收。只单独装配数据层、没有 Services 租约实现时，才退回只用文件锁的路径。
-
-`WorkerIdAssignment` 以 DI 单例持有文件锁和数据库续租生命周期。`WorkerIdLeaseGuard` 在普通 `HostedService` 启动前解析默认发号器，数据库初始化结束后再做一次新鲜的所有者确认；正常停机时立即让发号器失效、停止续租，并尝试删除本实例持有的租约行，删除失败则交给数据库到期时间回收。`SnowflakeIdGenerator` 在计算 ID 前后都检查这份分配，租约尚未确认、已经丢失或过期、以及分配已经释放时一律拒绝发号。短暂数据库故障可以继续确认，但在最后一次有效确认期限过去后，不会靠旧租约继续生成 ID。
-
-文件锁目录默认在 Windows 的 `%ProgramData%\TenonAdmin\workerid`、Linux 的 `/var/lock/tenonadmin/workerid`，写不进去再退到临时目录，也可用 `TenonAdmin:Id:WorkerIdLockDir` 指定。释放只关句柄、不删文件。k8s 也可以把 StatefulSet 的 Pod 序号写进 `WorkerId`，让实例重启后沿用固定槽。
+- **适配 JavaScript 安全整数**：时间戳（41 位）加机器号（6 位）加序列号（6 位）共 53 位，生成的 ID 始终小于 `2^53`，落在浏览器 `Number.MAX_SAFE_INTEGER` 范围内，不会发生前端精度丢失。默认布局最多支持 64 个节点、单机每毫秒生成 64 个 ID。如果替换为自定义发号器或业务 DTO 中存在超过安全整数范围的 `long`，序列化会自动回退为十进制字符串。
+- **种子数据 ID 约定**：内核保留 `[1, 999]` 给内置种子数据，业务项目的自定义种子建议从 `1000` 起使用固定小整数。启动时 `DatabaseInitializer` 会自动校验种子 ID 是否重复以及是否落在安全区间内，避免与运行时生成的雪花 ID 冲突。
+- **单机与多副本节点号分配**：
+  - **自动分配（推荐默认）**：未配置 `WorkerId` 时，完整宿主启动后会在主库的 `sys_worker_lease` 表中自动申请并续约可用节点号（0 到 63），同时持有本机文件锁防止同机多进程冲突。若租约失效或过期，发号器会拒绝发号以防主键撞号。
+  - **显式固定节点号**：在 Kubernetes StatefulSet 等拥有固定实例序号的环境中，可通过配置直接指定节点号（0 到 63）：
 
 ```json
 {
   "TenonAdmin": {
-    "Id": { "WorkerId": 3 }
+    "Id": {
+      "WorkerId": 3
+    }
   }
 }
 ```
 
-时钟安全上，`SnowflakeIdGenerator` 注入了 `TimeProvider`，这样可以测试。检测到时钟回拨时，小幅回拨（≤5ms，属于 NTP 微调级别）会自旋等待追平；大幅回拨则直接抛异常，拒绝发号。宁可不发，也绝不发出可能重复的 ID。
+文件锁默认保存在 Windows 的 `%ProgramData%\TenonAdmin\workerid` 或 Linux 的 `/var/lock/tenonadmin/workerid`，目录不可写时会回退到系统临时目录，也可通过 `TenonAdmin:Id:WorkerIdLockDir` 指定目录。
+
+时钟安全方面，若检测到 5 毫秒以内的微小时间回拨，发号器会短暂等待时钟追平；超过 5 毫秒则直接抛出异常拒绝发号，避免生成重复主键。
+
+## 连接管理与多数据库
+
+`ISqlSugarClient` 以线程安全的 `SqlSugarScope` 单例注册。默认连接主库，其 `ConfigId` 固定为 `TenonAdmin`，并自动开启软删除过滤、机构数据范围过滤、审计 AOP 以及 SQL 诊断日志（日志类别为 `TenonAdmin.Sql`，自动记录执行失败的 SQL 与超过阈值的慢 SQL）。
+
+如果业务需要额外连接日志库、统计库或遗留业务库，可在 `TenonAdmin:AdditionalDatabases` 中声明副库，再通过 `db.AsTenant().GetConnection("配置名")` 获取对应连接。注意 `IRepository<T>` 始终访问主库，副库的表也不会参与主库的自动建表与种子初始化。完整配置项与示例见[配置多数据库](/zh/guide/multi-database)。
+
+想了解机构数据范围的过滤逻辑与多角色合并规则，请继续阅读[多组织数据权限](/zh/backend/data-scope)；如需了解数据层在整体分层中的位置，见[后端架构](/zh/backend/architecture)。

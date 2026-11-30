@@ -1,32 +1,72 @@
-# Multi-App Portal & Router Guards
+# Multi-App Portal and Router Guards
 
-The whole protected area is watched by a single always-mounted component, `Protected`. Unlike Vue's per-navigation `beforeEach`, it short-circuits at render time on login state, password-change state, and routes-ready state, while the dynamic routes re-match reactively as `menuTree` changes. Which app you land in after login follows an `enterInitial` ladder — remembered, sole, default — and the chooser appears only when none of them holds.
+TenonAdmin supports a multi-app portal where a single account can access multiple backend applications (Modules), each with its own menu tree and home page. In `web-react/`, all protected routes are guarded by the always-mounted `Protected` component (`web-react/src/router/Protected.tsx`), while portal initialization and application switching are handled by module-level functions in `web-react/src/composables/useModule.ts`.
 
-> Prerequisite: complete the [frontend tutorial](/frontend-react/getting-started) and keep its Position Preview menu.
+## How the Router Guard Works
 
-## Reach the same page through three entry points
+`App.tsx` exposes only `/login`, `/oauth/callback`, and `/mfa/bind` as public routes, sending every other path `/*` to `<Protected />`. On each render, `Protected` evaluates four checks in fixed order and short-circuits on the first match:
 
-Open Position Preview from the sidebar, reload its copied URL, then sign out and paste that URL into the address bar. The first two should return to the same page. The third must show login first and restore the protected area only after the menu tree is ready. If the account has multiple applications, switch once and confirm that tabs and dynamic routes rebuild with the application.
+```tsx
+if (!sessionChecked) return <Spin size="large" />
+if (!loggedIn) return <Navigate to="/login" replace />
+if (mustChange) {
+  return location.pathname === '/personal/password'
+    ? lazyEl(PasswordPage)
+    : <Navigate to="/personal/password" replace />
+}
+if (!routesReady && !booted) return <Spin size="large" />
+return <DynamicRoutes />
+```
 
-Those entries expose ordinary rendering, cookie or token session restoration, and unauthenticated redirect behavior. The `enterInitial` ladder and `Protected` states below explain which layer owns each wait.
+Each gate has a single responsibility:
 
-## Which app to enter after login: the enterInitial ladder
+1. **Cookie session restoration (`!sessionChecked`)**: When cookie session mode is enabled on the backend, `accessToken` is kept only in memory and disappears on reload. `Protected` calls `tryRestoreCookieSession()` first to silently exchange the HttpOnly refresh cookie for a fresh access token so signed-in users are not kicked back to login on refresh, displaying a full-screen spinner while waiting.
+2. **Unauthenticated redirect (`!loggedIn`)**: Once confirmed that no valid `accessToken` is present, redirects immediately to `/login`.
+3. **Forced password change (`mustChange`)**: For newly created accounts or after a password reset, the backend returns `mustChangePassword: true`. The guard locks the user to `/personal/password` (rendered standalone without the layout shell or personal sidebar) and redirects any other path back there. Placing this check ahead of portal initialization avoids loading menus and entering an app only to bounce back.
+4. **Portal bootstrap and dynamic route rebuild (`!routesReady && !booted`)**: Dynamic routes and the menu tree live only in memory, so `routesReady` is `false` on a hard refresh or direct deep link. An effect in `Protected` calls `enterInitial()` once to rebuild portal state and menus, showing a spinner until it finishes.
 
-`enterInitial()` in `composables/useModule.ts` decides whether, after login or a hard refresh, you go straight into an app or get the chooser. It is written as a module-level `async` function, not a hook: both the guard and the chooser page call it, so it must not be bound to any one component's lifecycle.
+### Why a Separate `booted` Flag Is Needed
 
-Entering the portal starts by fetching the module list, the permission codes, and the profile in parallel.
+`routesReady` becomes `true` only after entering a specific application and fetching its menu tree. If an account stays on the app chooser page `/module` (for example, when it has multiple applications and no default), `routesReady` stays `false`. `Protected` therefore keeps a local `booted` state recording that portal bootstrap has already run for this session, preventing `/module` from triggering `enterInitial()` in a loop. When the user signs out or switches accounts (`loggedIn` becomes `false`), `booted` resets to `false` automatically.
+
+If `enterInitial()` fails (for example, the module list request throws), `Protected` catches the error and clears both the `auth` store and `user` store; the resulting re-render sends the user back to `/login`.
+
+## Portal Initialization Flow: `enterInitial()`
+
+`web-react/src/composables/useModule.ts` implements portal entry as module-level async functions so the router guard, login page, and app chooser can share them without binding to any component lifecycle.
+
+### Stage 1: Send 3 Initialization Requests in Parallel
+
+When entering the portal, `doEnterInitial()` fires **3 requests** in parallel via `Promise.all`:
 
 ```ts
 const [{ modules, defaultModuleId }, perm, profile] = await Promise.all([
   personalApi.modules(),
-  personalApi.permissions().then((codes) => ({ ok: true, codes })).catch(() => ({ ok: false, codes: [] as string[] })),
-  personalApi.profile().then((p) => ({ sadm: p.isSuperAdmin, avatar: p.avatar ?? null })).catch(() => ({ sadm: false, avatar: null })),
+  personalApi
+    .permissions()
+    .then((codes) => ({ ok: true, codes }))
+    .catch(() => ({ ok: false, codes: [] as string[] })),
+  personalApi
+    .profile()
+    .then((p) => ({ sadm: p.isSuperAdmin, avatar: p.avatar ?? null }))
+    .catch(() => ({
+      sadm: useUserStore.getState().userInfo?.isSuperAdmin ?? false,
+      avatar: null,
+    })),
 ])
 ```
 
-The last two both fail closed. The moment the permission fetch fails, `permissionsLoaded` stays `false`, and `hasPerm` then treats every button as "no permission" and hides it, rather than letting it through while unsure. If the profile can't be fetched, the user is treated as ordinary, so nobody is mistaken for a super admin. None of this blocks entry into the portal. You still get in without permissions; it's just that every button except the super admin's is treated as "no permission" for now. The super admin is the exception: it takes the fail-open branch inside `hasPerm`, with the server's `sadm` claim as the final backstop.
+Each request handles failure differently to match the permission model:
 
-With the data in hand, `enterInitial` walks a decision ladder, top to bottom, first match wins:
+| Endpoint | Purpose | Failure handling |
+|---|---|---|
+| `personalApi.modules()` | Fetches the applications accessible to the current user and the default module ID | **Blocks and throws**: `Protected` catches the error, clears auth and user state, and redirects to `/login` |
+| `personalApi.permissions()` | Fetches the current user's API permission codes | **Graceful degradation**: does not block portal entry; `permissionsLoaded` remains `false`, hiding permission-gated buttons for regular users by default |
+| `personalApi.profile()` | Fetches the latest profile (including `isSuperAdmin` and avatar) | **Graceful degradation**: does not block portal entry; `isSuperAdmin` falls back to the user snapshot from the login response (or `false` if absent), and avatar falls back to `null` |
+
+### Stage 2: Resolve Target App and Send the 4th Request for Menus
+
+Once the application list arrives, `doEnterInitial()` picks a target application in priority order or stays on the chooser page:
 
 ```ts
 if (modules.length === 0) return { chooser: true }
@@ -37,100 +77,74 @@ if (defaultModuleId && modules.some((m) => m.id === defaultModuleId)) return ent
 return { chooser: true }
 ```
 
-- **No app assigned at all** → chooser, with an "no app assigned" empty state on the chooser page.
-- **A remembered app that is still in the list** → go straight in. `remembered` is `auth.currentModuleId`, the only persisted field in the auth store (`enter` writes it every time you enter an app). A hard refresh or deep link falls back to the last app precisely through this rung. But it must verify the app is still in the list: once an app's permission is revoked, the remembered id points at an app that no longer exists.
-- **Exactly one app** → go straight in, no reason to prompt.
-- **A default app configured** (`defaultModuleId`, set on the chooser page via `setDefault`) that is in the list → go straight in.
-- **None of the above** → chooser.
+The decision order from highest to lowest priority:
 
-`enter(moduleId)` does exactly one thing: fetch that app's menu tree and write it into the auth store.
+1. **No applications assigned**: Returns `{ chooser: true }` so the chooser page renders an empty state.
+2. **Restore the last visited application**: `currentModuleId` is the only field in the `auth` store persisted to `localStorage`. If it is still in the user's accessible list, enter it directly so reloads and deep links return to the same application.
+3. **Only one application available**: Enter it directly without prompting.
+4. **Default application matches**: If the backend's `defaultModuleId` (configurable on the chooser page via `setDefault`) is still in the list, enter it directly.
+5. **None of the above**: Returns `{ chooser: true }` and waits on `/module` for the user to pick an application.
+
+Once a target application is chosen, `enter(moduleId)` sends the **4th request**, `personalApi.menu(moduleId)`, and writes `menuTree`, `currentModuleId`, and `routesReady: true` into the `auth` store:
 
 ```ts
-export async function enter(moduleId: number): Promise<EnterResult> {
+export async function enter(moduleId: ApiId): Promise<EnterResult> {
   const tree = await personalApi.menu(moduleId)
   useAuthStore.setState({ menuTree: tree, currentModuleId: moduleId, routesReady: true })
   return { chooser: false, moduleId }
 }
 ```
 
-It never touches a route table. The routes are derived reactively from `buildRoutes(menuTree)` through `useRoutes`, and the moment `menuTree` changes the current URL re-matches on its own. How the menu tree grows into routes lives in [Routing & Dynamic Menus](/frontend-react/routing).
+As soon as `menuTree` updates, `DynamicRoutes` recomputes dynamic routes and matches the current URL. When staying on the chooser page, `menuTree` remains empty and `homePath` falls back to `/module`, eliminating the need for a separate guard branch for the chooser.
 
-`enterInitial` also wraps an in-flight dedup around all this. Under React StrictMode the guard's effect mounts twice (mount, unmount, remount), and several components may trigger it at once, so `enterInitial` gets called concurrently more than once. Caching the in-flight promise merges these calls into a single portal fetch, cleared once it settles, so the next hard refresh fetches again as normal.
+### Home Path Resolution: `homePath()`
+
+When visiting `/` or after switching applications, `homePath()` computes the landing route in order:
+
+1. The current application's configured `defaultRoute`;
+2. The path of the first leaf menu in `menuTree`;
+3. If both are empty, falls back to `/module` (avoiding a 404 on an unauthorized path).
+
+### Coalescing Concurrent Requests
+
+In development, React `<StrictMode>` mounts `useEffect` twice, and multiple entry points may invoke `enterInitial()` concurrently. Sharing the in-flight Promise deduplicates these calls and clears the reference immediately on settlement so the next hard refresh fetches fresh data from the backend:
 
 ```ts
 let inflight: Promise<EnterResult> | null = null
+
 export function enterInitial(): Promise<EnterResult> {
-  inflight ??= doEnterInitial().finally(() => { inflight = null })
+  inflight ??= doEnterInitial().finally(() => {
+    inflight = null
+  })
   return inflight
 }
 ```
 
-## The guard is a mounted component, not a navigation hook
+## Switching Apps and Clearing Tabs
 
-Vue runs its guard on every navigation. React uses one `Protected` component over the protected area and handles four states during render; the first matching state decides what appears.
-
-```tsx
-if (!sessionChecked) return <Spin />
-if (!loggedIn) return <Navigate to="/login" replace />
-if (mustChange) {
-  return location.pathname === '/personal/password' ? lazyEl(PasswordPage) : <Navigate to="/personal/password" replace />
-}
-if (!routesReady && !booted) return <Spin />   // enterInitial in flight, show a spinner
-return <DynamicRoutes />
-```
-
-**Cookie session pending restoration** → show a spinner. After F5, the access token has disappeared from memory, so `tryRestoreCookieSession()` first uses the HttpOnly refresh cookie to obtain a new one. Login state is evaluated only after that attempt, preventing a valid cookie session from being sent to login on reload.
-
-**Not logged in** → off to `/login`. `/login` and the OAuth callback are public static routes at the `App` top level; they never enter `Protected` at all.
-
-**Forced password change** → the password page is locked in, and every other navigation bounces back to `/personal/password`. This check sits deliberately ahead of the route rebuild. The password page is a static route that renders without the menu tree; letting it through first avoids the "rebuild, choose app, bounced back to password page" loop.
-
-**Routes not ready** → a spinner while `enterInitial` runs. Dynamic routes live only in memory and are not persisted. On a hard refresh or a directly opened deep link, `routesReady` is necessarily `false` and no `menu-{id}` route has been derived yet. The rebuild is triggered by an effect, not a navigation hook: once `Protected` mounts and finds `!routesReady && !booted`, it calls `enterInitial()` once to fill the menu tree back into the store.
-
-`booted` records whether portal bootstrap has completed for this mount and cannot be replaced by `routesReady`. The latter becomes true only after entering an app and remains false in chooser state; using it alone would repeat chooser requests indefinitely. If `enterInitial` throws, the session is cleared and the next render falls back to `/login`.
-
-After bootstrap, `DynamicRoutes` renders. It reads `menuTree` and `homePath` and lays the routes out through `useRoutes`:
-
-```tsx
-const routes = useMemo(() => [
-  { path: '/module', element: <ModuleChooser /> },   // full screen, outside the layout shell
-  {
-    element: <LayoutShell />,
-    children: [
-      ...buildRoutes(menuTree),           // menu-derived dynamic routes
-      // …five personal-center pages (static)…
-      { path: '/', element: <Navigate to={home} replace /> },
-      { path: '*', element: lazyEl(NotFoundPage) },
-    ],
-  },
-], [menuTree, home])
-return useRoutes(routes)
-```
-
-This reactive derivation is exactly why the React side needs no `return to.fullPath` re-resolve trick like Vue's. Vue's dynamic routes are mounted imperatively with `addRoute`, and once mounted the current URL still sits on the old match, so it must be re-resolved by hand. Here the routes are a plain array computed from `menuTree`; the moment `menuTree` changes React re-renders and `useRoutes` re-matches, with no "mounted but unmatched" gap.
-
-The chooser state therefore needs no branch of its own. `enter` was never called, so `menuTree` stays empty, `buildRoutes` derives no dynamic routes, `homePath` falls all the way back to `/module`, and `/module` renders `ModuleChooser`. An empty `menuTree` plus the `homePath` fallback expresses "show the chooser" on its own. The `homePath` fallback order is: the module's own `defaultRoute` first, then the first leaf of the menu tree, then `/module`. An app with no menu configured has no home page to speak of, so sending the user back to the chooser beats letting them hit a path that doesn't belong to the app and get a 404.
-
-`/module` is a static segment, and the shell also holds a catch-all `*`. Which one wins is decided by react-router on route specificity, independent of array order; the static `/module` always wins, and writing it first is only for readability.
-
-## Switching apps and clearing tabs
-
-The nine-square switcher in the top-right corner switches apps at any time, and it goes through `switchModule`, a different path from entering the portal at login.
+Switching applications from the top bar calls `switchModule(moduleId)`:
 
 ```ts
-export async function switchModule(moduleId: number): Promise<string> {
+export async function switchModule(moduleId: ApiId): Promise<string> {
   await enter(moduleId)
   useTabsStore.getState().clearTabs()
   return homePath(useAuthStore.getState())
 }
 ```
 
-`switchModule` does three things: `enter()` rebuilds the target app's dynamic routes, `clearTabs()` removes tabs owned by the previous app, and the function returns the new app's `homePath`. The chooser page, which owns router context, performs the navigation. Tab synchronization then adds the new home page as the first tab.
+It runs three steps in order: fetches the new application's menu tree and updates the `auth` store, clears tabs left over from the previous application so they do not become dead links, and returns the new home path for the calling component to navigate to.
 
-Tabs are cleared only when switching apps (`switchModule`) and on logout or account switch (the auth store's `reset`); nowhere else. Tabs are written not in the guard but in `layouts/useTabSync.ts`: it watches the current pathname, and on each change looks up the menu or personal-page metadata to add a tab. `/module` is outside the shell and has no title source, and 404 is the same; neither creates a tab. This is also the React-side stand-in for Vue's `router.afterEach(addTab)`: Vue records tabs with a navigation hook, React with an effect subscribed to `location`.
+Tabs are cleared only when switching applications (`switchModule`) and when signing out or changing accounts (`useAuthStore.getState().reset()`). During normal navigation, `web-react/src/layouts/useTabSync.ts` watches `location.pathname` and appends tabs automatically; `/module` outside the layout shell and 404 pages do not create tabs.
 
-## Verify the portal through four entry paths
+## Common Scenarios Checklist
 
-An unauthenticated deep link must return to login; an account marked for password change may enter only the password page; an account with one app should enter it directly; and an account with several apps but no usable default should remain on the chooser. Reload a dynamic page as well: it should return to the same URL, while the StrictMode remount must not issue duplicate concurrent module, permission, and profile loads. After switching apps, old tabs should be gone and the new home page should become the first tab.
+After changing portal, login, or router guard code, verify each entry behavior:
 
-How button-level permissions use `hasPerm` and `<Can>` for gating lives in [Permissions & Button Gating](/frontend-react/permission).
+- **Unauthenticated visit to a business deep link**: Redirects straight to `/login`;
+- **Account flagged for forced password change**: Locked to `/personal/password`, with manual URL edits bouncing back;
+- **Single-app account login**: Skips the chooser and lands directly on the app's home page;
+- **Multi-app account without a default**: Stops at `/module` and enters the selected app on click;
+- **Hard refresh on a business page**: Restores session and menus at the same URL, with no duplicate initialization requests in the network panel under `StrictMode`;
+- **Switching applications**: Clears all previous tabs and makes the new app's home page the first tab.
+
+To see how button-level permissions consume the permission codes and super-admin flag loaded by `enterInitial()`, continue to [Frontend Permissions](/frontend-react/permission).

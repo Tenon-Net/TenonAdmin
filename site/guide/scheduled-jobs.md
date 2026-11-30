@@ -1,126 +1,158 @@
 # Scheduled Jobs
 
-Use scheduled jobs for reports, periodic cleanup, and endpoint checks. The default scheduler runs inside the API process through `AddTenonAdmin()`. Implement and register `IAdminJob` to make a handler available in the management interface. This example only writes a log entry to verify scheduling; call your own business service to generate a real report.
+Periodic work—such as daily reports, expired data cleanup, and external endpoint checks—runs through the built-in scheduled jobs module. Calling `AddTenonAdmin()` automatically starts the scheduler inside the API process, supporting compiled code jobs, HTTP callbacks, and SQL scripts, along with a management UI, execution logs, retries, and failure alerts.
+
+## Writing and Registering a Compiled Job
+
+When a job needs database access or business services, implement `IAdminJob`:
 
 ```csharp
-public class DailyReportJob : IAdminJob
+using TenonAdmin.Core;
+
+public class DailyReportJob(IOrderReportService reports) : IAdminJob
 {
     public async Task ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
     {
-        context.Log?.Invoke("Daily report generated");
+        // Read custom values from the job's configured property bag
+        var scope = context.Properties.TryGetValue("scope", out var v) && !string.IsNullOrWhiteSpace(v)
+            ? v
+            : "all";
+
+        var count = await reports.GenerateDailyAsync(scope, cancellationToken);
+        context.Log?.Invoke($"Daily report generated (scope: {scope}, records: {count})");
     }
 }
 ```
 
-One line to register it, the same path the kernel's own handlers take:
+Register the handler in `Program.cs` the same way built-in jobs are registered:
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using TenonAdmin.Core;
+
 builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IAdminJob, DailyReportJob>());
 ```
 
-Register the handler in your own `Program.cs` and restart the backend. In job management, create a compiled job and select the handler. Run it manually once before configuring its schedule. The run history should show success and the sample log entry; if the handler is missing, check that registration ran.
+The handler identifier defaults to the full type name (override `IAdminJob.Name` to customize it). Restart the backend, go to **System → Scheduled Jobs** in the admin UI, create a **Compiled** job, and select `DailyReportJob` from the handler dropdown. Run it once manually with **Run Once**, inspect the execution log to verify status and output, and then enable the schedule. If the new handler does not appear in the dropdown, verify that the `TryAddEnumerable` registration ran.
 
+In the job list, check **Status** to confirm whether a job is enabled, then inspect run statistics and execution logs to diagnose results. Click the image to view full size:
 
-In the job list, check whether a job is enabled, then inspect the execution statistics. Open its run history to diagnose failures and confirm manual runs. This Chinese-interface screenshot contains sample jobs; click to enlarge.
+[![Job list and execution statistics](/screenshots/scheduled-jobs.png)](/screenshots/scheduled-jobs.png)
 
-[![Scheduled jobs and execution statistics](/screenshots/scheduled-jobs.png)](/screenshots/scheduled-jobs.png)
+## Job Types and Parameter Passing
 
-## Three kinds of payload
+Alongside compiled `IAdminJob` handlers, you can configure codeless HTTP and SQL jobs directly in the admin UI:
 
-Besides compiled handlers there are two more, both created by filling in a form:
-
-| Payload | Where parameters come from | When to use it |
+| Job Type | Parameter Source | Typical Use Case |
 |---|---|---|
-| Compiled | Property bag + whatever you inject | Touching the database, reusing business services |
-| HTTP | Property bag's `url` / `method` / `headers` / `body` | Poking another service's endpoint, health sweeps |
-| SQL | Property bag's `sql` | One-off data fixes, **off by default** |
+| Compiled (`IAdminJob`) | Job property bag + injected business services | Database reads/writes and reusing domain services |
+| HTTP Callback | `url`, `method`, `headers`, `body` in the property bag | Calling other microservices, triggering webhooks, or health sweeps |
+| SQL Script | `sql` in the property bag | Periodic archiving or data fixes (**disabled by default**) |
 
-The property bag is a string dictionary stored with the job and passed through `context.Properties`. Use it for task parameters such as report dates or target addresses. Obtain database access and other business services through dependency injection.
+**Reading job parameters (`context.Properties`)**: Each job stores a set of key-value parameters (a property bag), passed to the handler as a read-only dictionary via `context.Properties`. Use it for configurable values such as report scope, target URLs, or batch sizes; continue injecting database contexts and business services through the constructor.
 
-SQL jobs are gated by `TenonAdmin:Jobs:Sql:Enabled`, `false` by default. Turning it on admits one thing: jobs execute SQL with the configured database account, so restrict job editing according to that account’s privileges.
+**SQL job safety switch**: SQL jobs are disabled by default. To enable them, explicitly set `TenonAdmin:Jobs:Sql:Enabled` to `true` in `appsettings.json`. When enabled, SQL jobs execute directly under the application's configured database account, so strictly limit who can edit scheduled jobs.
 
-## Cron has six fields, seconds first
+**HTTP job target address restrictions**: Cloud metadata ranges (`169.254.0.0/16`, `fd00:ec2::/32`, `fe80::/10`) are blocked by default, while regular private network services are allowed. To restrict targets further, configure an allowlist in `TenonAdmin:Jobs:Http:AllowedHosts`. The system validates target IPs when saving the job, before starting execution, and again after DNS resolution when establishing the connection, preventing DNS rebinding bypasses.
 
-```
+## Cron Expressions and Execution Frequency
+
+Scheduled jobs use 6-field Cron expressions with seconds first (if you enter 5 fields, the system automatically prepends a seconds field):
+
+```text
 sec min hour day month dow
-0   30  3    *   *     ?     daily at 03:30
-*/5 *   *    *   *     ?     every 5 seconds
-0   0   0    L   *     ?     midnight on the last day of the month
+0   30  3    *   *     ?     Daily at 03:30
+*/5 *   *    *   *     ?     Every 5 seconds
+0   0   0    L   *     ?     Midnight on the last day of the month
 0   0   9    ?   *     5L    09:00 on the last Friday of the month
 ```
 
-`* , - / ?` are all supported. The day field also takes `L` (end of month), `L-3` (three days before it), `15W` (nearest weekday to the 15th) and `LW` (last weekday of the month); the day-of-week field takes `5L` (last Friday) and `5#3` (third Friday). A five-field expression gets a `0` seconds field prepended.
+Standard wildcards `* , - / ?` are supported. The day field supports `L` (last day of month), `L-3` (three days before end of month), `15W` (nearest weekday to the 15th), and `LW` (last weekday of the month). The day-of-week field supports `5L` (last Friday) and `5#3` (third Friday).
 
-**Day and day-of-week can't both be restricted.** Pin one and the other must be `?`, otherwise you get `47003`. That's Quartz semantics, and the reason is that "the 15th" and "every Monday" have never had an agreed-upon answer when both hold.
+::: tip Day and day-of-week cannot both be specified
+Following Quartz rules, you cannot specify concrete values for both "day" and "day-of-week". One side must be `?`, or saving returns error code `47003`.
+:::
 
-The frontend's CronEditor offers every / range / step / specific per field, with a live preview of the next five occurrences underneath. It calls `POST /api/v1/sys/job/preview-cron`, available to any signed-in user, so it needs no permission of its own.
+The admin UI includes a visual Cron editor supporting "every / range / step / specific" modes per field and a live preview of the next five fire times (via `POST /api/v1/sys/job/preview-cron`, accessible to any signed-in user without a separate permission).
 
-## Execution frequency and log retention {#second-level-precision-has-a-price}
+**Minimum frequency and log retention**:
 
-Interval jobs bottom out at 5 seconds; 4 is rejected with `47004`. A cron may put `*` in the seconds field — the preview warns but doesn't block, because a job firing every second writes 86,400 run records a day.
+- Fixed-interval jobs have a minimum interval of 5 seconds; values below 5 return error code `47004`.
+- Although Cron allows `*` in the seconds field, running every second generates roughly 86,000 log entries per day. The preview warns about this, so pick an appropriate interval.
+- Execution logs are retained for 30 days by default and can be adjusted via `sys.job.logRetentionDays` in **System → Config Center**. The built-in log cleanup job deletes expired records in batches daily at 03:30; you can view, pause, or reschedule it in the job list.
 
-Retention lives in the config center under `sys.job.logRetentionDays`, 30 days by default, and the kernel's own cleanup job deletes expired rows in batches at 03:30. It is itself a scheduled job: you can see it in the UI, pause it, change its schedule.
+## Retries, Timeouts, and Alerts
 
-### Add the log indexes when upgrading
+Failure-handling policies can be configured independently for each job:
 
-`0.7.2` adds composite indexes on `(JobId, EndTime)` and `(EndTime, StartTime)` to `sys_job_log` for serial-job checks and orphan-run recovery. Log retention and scheduling frequency stay the same.
+| Setting | Behavior |
+|---|---|
+| Retry count / retry interval | Retries automatically within the same trigger; all attempts share a `FireInstanceId` for grouping in logs |
+| Timeout (seconds) | Cancels the run via `CancellationToken` on timeout and records a timeout; timed-out or manually cancelled runs do not retry |
+| Consecutive failure threshold | Sends an alert when reached and moves the job to a panic-paused state, halting further automatic runs |
+| In-app / email alerts | In-app notices go to the job creator and super admins; when job-level email recipients are empty, falls back to `sys.job.alertEmails` in Config Center |
 
-Environments that allow CodeFirst add the indexes on startup; production also requires `TenonAdmin:Database:EnableCodeFirstInProduction`. For a MySQL database managed without schema synchronization, use the [targeted upgrade script](https://github.com/Tenon-Net/TenonAdmin/blob/main/scripts/sql/mysql/job-log-indexes.sql). The [upgrade instructions](https://github.com/Tenon-Net/TenonAdmin/blob/main/docs/upgrades/job-log-indexes.md) explain how existing equivalent indexes are recognized and how to check execution plans. Assess disk space and metadata locks as part of the database maintenance plan before creating indexes.
+Once a job enters the panic-paused state, an operator must investigate the root cause and re-enable it manually in the UI to resume scheduling, preventing nonstop errors from flooding logs. The alert fires only once when the threshold is crossed.
 
-## Three survival shapes, zero code changes
+::: warning Job handlers must use async I/O
+Pass `cancellationToken` through every async database and network call, and avoid blocking thread-pool threads with `Thread.Sleep`, `.Result`, or `.Wait()`. `TenonAdmin:Jobs:MaxConcurrentRuns` (default `8`) only caps concurrent runs and cannot prevent thread-pool starvation caused by synchronous blocking.
+:::
 
-"Jobs must not stop when the backend stops" is really three separate requirements:
+## Multi-Node Deduplication and Standalone Worker Processes
 
-**A restart doesn't lose jobs.** Trigger configuration and the next run time live in the database, so a restarted process picks up where it left off. Occurrences missed during downtime follow the job's misfire strategy: `Skip` (the default) advances to the next future time without catching up, `FireOnceNow` catches up exactly once no matter how many were missed. If the business requires every missed day to be covered, check and backfill those dates in your business logic.
+As your deployment grows, scheduled jobs adapt to three operating modes without changes to business code:
 
-**One replica dies, another takes over.** Both API replicas run a scheduler and elect a leader through a lease on `sys_job_lock`; only the leader scans. When a leader goes silent the standby takes over within 40 seconds (30s lease + 10s heartbeat). This layer needs a server database — SQLite won't hold up under two writing processes.
+### 1. Automatic Resume After Restart and Misfire Policies
 
-**Jobs must continue while the API is down.** Run the scheduler in a separate Worker process connected to the same database as the API. See `backend/samples/WorkerHost`; its minimal startup is:
+All job configurations and next run times are stored in the database, so restarting the process does not lose schedules. If downtime causes missed triggers, the scheduler applies the job's Misfire policy on startup:
+
+- `Skip` (default): Ignores missed occurrences during downtime and advances straight to the next future trigger time.
+- `FireOnceNow`: Catches up immediately with a single run (even if multiple triggers were missed). If your business requires day-by-day backfill, check for missing dates and recompute them in business code.
+
+### 2. Automatic Deduplication Across Multiple Replicas
+
+When multiple API instances share the same database, two mechanisms guarantee that each scheduled occurrence runs only once across the cluster:
+
+1. **Database lease leader election**: Nodes compete for a leader lease via `sys_job_lock`, and only the leader scans for due jobs. If the leader goes silent, a standby takes over within about 40 seconds (30s lease + 10s heartbeat). Multi-node deployments must use MySQL, PostgreSQL, or SQL Server—not SQLite.
+2. **Database optimistic-lock claim**: Before triggering a job, the scheduler performs an atomic conditional update on the job row:
+
+```sql
+UPDATE sys_job SET NextRunTime = @next
+WHERE Id = @id AND NextRunTime = @expected AND Status = 1
+```
+
+Only the node whose update affects 1 row executes the job. Even if a former leader recovers from a long stall or network hiccup and scans again, the new leader has already advanced `NextRunTime`, so the condition fails and no duplicate trigger occurs.
+
+Keep in mind that the scheduling layer guarantees "one scheduled slot is not triggered by multiple nodes simultaneously." Retries, manual re-runs, or external timeouts can still invoke business operations more than once, so jobs involving payments, SMS, or external sync should enforce idempotency using business keys.
+
+### 3. Standalone Worker Process Deployment
+
+To keep scheduled jobs running during API upgrades or isolate heavy jobs from web traffic, deploy a separate background Worker process (see `backend/samples/WorkerHost`):
 
 ```csharp
+using TenonAdmin.Services;
+
 var builder = Host.CreateApplicationBuilder(args);
+builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IAdminJob, DailyReportJob>());
 builder.Services.AddTenonAdminWorker(builder.Configuration);
+
 await builder.Build().RunAsync();
 ```
 
-When the Worker and API share a database, an unset `TenonAdmin:Id:WorkerId` claims a slot through the shared database lease; explicitly configured worker numbers must differ across all processes. Disable table creation and seeding in the Worker because the API owns the schema, and use the same timezone as the API.
+When a standalone Worker and API nodes share the same database, check these three settings:
 
-## One occurrence, one run, cluster-wide
+- **Disable scheduling on API nodes**: Set `TenonAdmin:Jobs:SchedulerEnabled` to `false` on API nodes so the Worker handles scheduling exclusively. API nodes can still view logs, edit jobs, and trigger manual runs.
+- **Schema ownership and worker ID**: Turn off auto-table creation and data seeding on the Worker so API nodes manage schema. If `TenonAdmin:Id:WorkerId` is not explicitly set, each process automatically claims a conflict-free worker ID through the shared database lease; if set manually, every process must have a unique value.
+- **Unified timezone**: The scheduler uses server local time, so keep all API nodes and Worker processes in the same timezone. Remember to set the `TZ` environment variable in container deployments (see [Docker Deployment](/guide/deployment/docker)).
 
-The lease only answers "who scans" — it's an efficiency measure. What actually prevents a duplicate run is the **claim**: an atomic compare-and-set on the job row's next run time before every fire.
+## Common Operations Switches
 
-```sql
-UPDATE sys_job SET NextRunTime=@next
-WHERE Id=@id AND NextRunTime=@expected AND Status=1
-```
+| Setting | Default | Description |
+|---|---|---|
+| `TenonAdmin:Jobs:SchedulerEnabled` | `true` | Whether this process participates in leader election and scheduling; `false` keeps management endpoints without running background scheduling |
+| `TenonAdmin:Api:DisabledModules` | `[]` | Adding `"Job"` disables job-management HTTP routes (does not stop the background scheduler; also set `SchedulerEnabled` to `false` to disable completely) |
+| `TenonAdmin:Jobs:MaxConcurrentRuns` | `8` | Maximum number of concurrent job runs per node |
+| `TenonAdmin:Jobs:Http:AllowedHosts` | `null` | Host allowlist for HTTP jobs; when empty, only the cloud metadata blocklist applies |
+| `TenonAdmin:Jobs:Sql:Enabled` | `false` | Whether SQL jobs are permitted to run |
 
-One affected row means go. An old leader that wakes from a twenty-second GC pause will scan and try to claim, but that slot has already been advanced by the new leader, `@expected` no longer matches, and it gets nothing. Under split brain, clock drift or a stalled process, a given occurrence is claimed at most once — mathematically, not probabilistically.
-
-For the multi-replica shape a container smoke test signs this off: create a 5-second job, let it run a few rounds, assert the scheduled times are pairwise distinct, then kill the leading replica and assert the job kept running and leadership moved.
-
-Claiming prevents multiple nodes from claiming the same scheduled occurrence. Retries, manual runs, and external request timeouts can still repeat business operations. Make side effects such as payments or messages idempotent using business keys.
-
-## After a job fails
-
-Failure handling is per job, four knobs:
-
-| Knob | Meaning |
-|---|---|
-| Retry count / interval | Retries within one fire; every attempt shares a fire-instance id |
-| Timeout | Cancels the run and records a timeout; neither timeouts nor cancellations retry |
-| Alert threshold | This many consecutive failures raises an alert and moves the job to a panic state, stopping the schedule |
-| Notice / email | The notice targets the job's creator and the super admin rather than broadcasting; an empty email list falls back to `sys.job.alertEmails` in the config center |
-
-Recovering from panic requires re-enabling the job by hand, deliberately: a job that has failed ten times in a row will only drown the log by failing every five minutes. The alert fires once, on the crossing.
-
-Use asynchronous I/O and observe `CancellationToken` in job handlers. Avoid blocking thread-pool threads with `Thread.Sleep`, `.Result`, or `.Wait()`. `MaxConcurrentRuns` limits concurrent runs but does not remove resource consumption caused by blocking.
-
-## Three things to settle before deploying
-
-**Every scheduling process shares one timezone.** The module works in server local time, containers default to UTC, and hosts usually aren't. The repository's `docker-compose.yml` sets `TZ`; don't forget it in your own image.
-
-**HTTP job targets go through a fence.** Only the cloud metadata range is blocked by default (`169.254.0.0/16` and its IPv6 forms), private networks are not — reaching internal services is the point of an HTTP job. Tighten it with the `TenonAdmin:Jobs:Http:AllowedHosts` allowlist. The fence checks at save time and at execution time, and re-checks the resolved IP when the connection is made, which is what catches a name that resolves publicly when saved and privately when run.
-
-**Demo mode blocks "run once".** A job can issue arbitrary HTTP requests, so letting a demo site trigger one is a hole. That's a feature; don't disable it for the sake of a demo.
-
-The whole module can be dropped: add `"Job"` to `TenonAdmin:Api:DisabledModules` and the controller's routes aren't even registered. To keep a replica out of scheduling while it still serves job queries and edits, set `TenonAdmin:Jobs:SchedulerEnabled=false`.
+In addition, enabling demo mode automatically blocks the **Run Once** action so external visitors cannot use HTTP jobs to send arbitrary requests.

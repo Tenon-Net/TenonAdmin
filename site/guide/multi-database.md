@@ -1,22 +1,27 @@
-# Configure Multiple Databases (Multi-ConfigId)
+# Configure Multiple Databases
 
-Use multiple database connections when the backend needs an existing business database, a reporting store, or a separate log database. `TenonAdmin:Database` is the main connection. Each `AdditionalDatabases` entry adds a connection, and `ConfigId` is the name used to select it in code.
+When fast-growing log tables need their own database, or when your application has to read from an existing legacy or reporting database, you can attach multiple database connections to the same backend process. `TenonAdmin:Database` always defines the primary database, and `TenonAdmin:AdditionalDatabases` mounts one or more secondary connections alongside it.
 
-This is not the same as [switching dialect](/guide/getting-started) in Quick Start. Switching dialect keeps **one** connection and changes SQLite to MySQL. Here you run **several connections in the same process**.
+Unlike switching the database provider in [Quick Start](/guide/getting-started)—which replaces the single primary database from SQLite to MySQL or PostgreSQL—multi-database configuration keeps the primary database and one or more secondary databases online at the same time in a single process.
 
-## When to use it
+## Use Cases & Boundaries
 
-| Goal | Approach |
+| Common Scenario | Recommended Approach |
 | --- | --- |
-| Audit / job history grows fast; split from sys_* | Secondary `ConfigId` + `GetConnection` writes |
-| A module must hit a legacy or reporting DB | Same; hooks default off so soft-delete/org filters are not applied by mistake |
-| Register a replica ConfigId; own the R/W policy | Configure the connection only; put routing in your code |
+| Audit logs or historical transaction records grow quickly and should live outside the system database | Add a dedicated log database and write to it by connection name |
+| Read directly from an existing legacy, ERP, or reporting database | Add a read-only or business secondary connection with filters and audit AOP left off |
+| Offload heavy reporting queries to a read replica | Register the replica connection name and explicitly query it in business services |
 
-The kernel does **not** auto-switch databases per tenant, and `IRepository<T>` does **not** route entities to a secondary. Cross-database transactions and a built-in read/write split policy are out of scope.
+Keep the framework boundaries in mind before adopting multiple connections:
 
-## Configuration
+- `IRepository<T>` and the directly injected `ISqlSugarClient` always target the **primary database** by default. The framework does not auto-switch databases by entity type or tenant.
+- The framework does not provide cross-database distributed transactions or automatic read/write splitting. Handle those patterns explicitly in your business code.
 
-### appsettings
+## Configuring Additional Databases
+
+### Via `appsettings.json`
+
+Leave the primary `Database` section as is and add entries under `TenonAdmin:AdditionalDatabases`. The example below attaches a dedicated `Audit` log database and an existing `Legacy` MySQL database:
 
 ```json
 {
@@ -37,7 +42,7 @@ The kernel does **not** auto-switch databases per tenant, and `IRepository<T>` d
       {
         "ConfigId": "Legacy",
         "DbType": "MySql",
-        "ConnectionString": "Server=...;Database=legacy;User ID=...;Password=...;",
+        "ConnectionString": "Server=127.0.0.1;Port=3306;Database=legacy;User ID=app;Password=***;",
         "ApplySoftDeleteFilter": false,
         "ApplyDataScopeFilter": false,
         "ApplyAuditAop": false
@@ -47,9 +52,11 @@ The kernel does **not** auto-switch databases per tenant, and `IRepository<T>` d
 }
 ```
 
-The main-database shape is unchanged. Secondaries are an array. Worker hosts using `AddTenonAdminWorker` bind the same `TenonAdmin` section.
+Background worker hosts calling `AddTenonAdminWorker` read the same configuration block.
 
-### Add from code
+### Via Code
+
+You can also append connections in `Program.cs` when calling `AddTenonAdmin`:
 
 ```csharp
 builder.Services.AddTenonAdmin(builder.Configuration, opt =>
@@ -64,86 +71,56 @@ builder.Services.AddTenonAdmin(builder.Configuration, opt =>
 });
 ```
 
-### Fields
+### Configuration Options
 
-| Field | Required | Default | Meaning |
+| Field | Required | Default | Description |
 | --- | --- | --- | --- |
-| `ConfigId` | yes | — | Connection name. Globally unique (case-insensitive); must **not** be `TenonAdmin` (reserved; `tenonadmin` is rejected too) |
-| `DbType` | yes | `Sqlite` | `Sqlite` / `MySql` / `SqlServer` / `PostgreSQL` |
-| `ConnectionString` | yes | — | Connection string. SQLite relative paths resolve against ContentRoot; parent directories are created |
-| `ApplySoftDeleteFilter` | no | `false` | Soft-delete filter. Legacy DBs often lack `IsDelete` |
-| `ApplyDataScopeFilter` | no | `false` | Org data-scope filter. Usually off for external DBs |
-| `ApplyAuditAop` | no | `false` | Auto-fill snowflake Id / audit fields. **When off, supply primary keys yourself** |
-| `SlowSqlMillis` | no | `0` | Slow-SQL threshold (ms); `≤0` disables. Failed-SQL Error logging is always on |
+| `ConfigId` | Yes | None | Unique connection name (duplicate check is case-insensitive). Cannot use the reserved primary name `TenonAdmin` |
+| `DbType` | Yes | `Sqlite` | Supported values: `Sqlite`, `MySql`, `SqlServer`, `PostgreSQL` |
+| `ConnectionString` | Yes | None | Database connection string. Relative SQLite paths are resolved against the application root directory and parent folders are created automatically |
+| `ApplySoftDeleteFilter` | No | `false` | Enable the global soft-delete filter. Legacy databases usually lack an `IsDelete` column, so enabling this will break queries |
+| `ApplyDataScopeFilter` | No | `false` | Enable organization data-scope filtering. External databases typically do not need it |
+| `ApplyAuditAop` | No | `false` | Auto-populate Snowflake primary keys and audit fields. When disabled, assign primary keys yourself before inserting |
+| `SlowSqlMillis` | No | `0` | Slow SQL warning threshold in milliseconds; `<= 0` disables slow SQL warnings |
 
-Secondaries have **no** `EnableCodeFirst` / `EnableSeed`. Main-DB CodeFirst and seeds still target the main connection only.
+The following invalid settings throw `InvalidOperationException` immediately during `AddTenonAdmin` startup so problems surface early:
 
-### Fail-fast validation
+- Any `null` item in `AdditionalDatabases`
+- Blank `ConfigId`, duplicate `ConfigId` (case-insensitive, such as `Audit` and `audit`), or the reserved name `TenonAdmin`
+- Blank `ConnectionString`
+- Unrecognized `DbType`
 
-These throw `InvalidOperationException` during `AddTenonAdmin`:
+## Default Behavior: Primary vs. Additional Databases
 
-- null array element  
-- blank `ConfigId`  
-- reserved name `TenonAdmin` (case-insensitive)  
-- duplicate `ConfigId` (case-insensitive, e.g. `Audit` and `audit`)  
-- blank `ConnectionString`  
-- unknown `DbType`  
+To avoid altering schemas or breaking queries on external databases, secondary connections turn off automatic table creation and global interceptors by default:
 
-## Accessing a secondary
-
-Inject `ISqlSugarClient`. The default connection is always main.
-
-```csharp
-public class AuditWriter(ISqlSugarClient db, IIdGenerator ids)
-{
-    public async Task WriteAsync(string message)
-    {
-        var audit = db.AsTenant().GetConnection("Audit");
-        // or: db.AsTenant().GetConnectionScope("Audit")
-
-        await audit.Insertable(new AuditLog
-        {
-            Id = ids.NextId(), // required when ApplyAuditAop is false
-            Message = message,
-            CreateTime = DateTime.Now,
-        }).ExecuteCommandAsync();
-    }
-}
-```
-
-| API | Hits |
-| --- | --- |
-| `IRepository<T>`, default `db.Queryable` | Main |
-| `db.AsTenant().GetConnection("Audit")` | Secondary `Audit` |
-
-If you `TryAddSingleton<ISqlSugarClient>` **before** `AddTenonAdmin`, the built-in registration is skipped and `AdditionalDatabases` has **no** effect — you own multi-DB yourself.
-
-## Hooks
-
-| Hook | Main | Secondary default |
+| Mechanism | Primary Database | Secondary Database Default |
 | --- | --- | --- |
-| Soft-delete | on | off (`ApplySoftDeleteFilter: true` to enable) |
-| Data scope | on | off |
-| Audit AOP | on | off |
-| Failed SQL log | on | on |
-| Slow SQL | `Database.SlowSqlMillis` (default 1000) | per-entry `SlowSqlMillis` (default 0) |
+| CodeFirst schema creation & seed data | Follows primary settings | **Disabled** (no `EnableCodeFirst` / `EnableSeed` switches) |
+| Global soft-delete filter | Enabled | Disabled (set `ApplySoftDeleteFilter: true` if needed) |
+| Organization data-scope filter | Enabled | Disabled (set `ApplyDataScopeFilter: true` if needed) |
+| Auto Snowflake ID & audit fields | Enabled | Disabled (set `ApplyAuditAop: true` if needed) |
+| Failed SQL error logging | Enabled | Enabled |
+| Slow SQL warning logging | Reads `Database:SlowSqlMillis` (default `1000`) | Reads the connection's own `SlowSqlMillis` (default `0`) |
 
-## Rules
+Keep four rules in mind when working with secondary databases:
 
-1. **Do not** put secondary entities in `options.ApplicationAssemblies`. Main CodeFirst will create those tables on the **main** database.  
-2. Own secondary schema: `GetConnection(...).CodeFirst.InitTables(...)` or DBA scripts.  
-3. The string in `GetConnection("…")` must match the configured `ConfigId` (uniqueness checks are case-insensitive; lookup uses the string you stored).  
-4. When secondaries are configured, startup logs an Information line about access and entity registration.
+1. **Do not include secondary-database entities in `options.ApplicationAssemblies`.** When CodeFirst is enabled on the primary database, it scans `ApplicationAssemblies` and creates tables for all discovered entities—including secondary entities would create those tables in the primary database by mistake.
+2. **Manage secondary schemas, migrations, and seed data yourself.** In development you can call `GetConnection("...").CodeFirst.InitTables(...)`; in production use DBA scripts or your team's existing migration workflow.
+3. **Pass the exact configured `ConfigId` when resolving a connection.** Startup duplicate checks are case-insensitive, but runtime `GetConnection` lookups match the exact name you configured.
+4. **Do not rely on `AdditionalDatabases` if you replaced `ISqlSugarClient`.** If you register your own `ISqlSugarClient` before `AddTenonAdmin()`, the kernel skips its built-in database setup, and you are responsible for managing multiple connections yourself.
 
-## Minimal example: split audit log
+## End-to-End Example: Splitting Business Logs into a Dedicated Database
 
-Use this log table to verify a secondary connection in development. You own its schema; use your migration process for production table creation.
+This walkthrough stores a business log table `biz_audit_log` in the `Audit` secondary database configured above.
 
-Use the `Audit` config block above.
+### 1. Define the Entity
 
-Entity (**not** in `ApplicationAssemblies`):
+Place the entity in a separate assembly or make sure it is excluded from `options.ApplicationAssemblies`:
 
 ```csharp
+using SqlSugar;
+
 [SugarTable("biz_audit_log")]
 public class AuditLog
 {
@@ -157,22 +134,55 @@ public class AuditLog
 }
 ```
 
-Create tables once, then write:
+### 2. Initialize the Table in Development
+
+During development, you can initialize the table once during application startup (switch to DBA scripts for production):
 
 ```csharp
-var audit = db.AsTenant().GetConnection("Audit");
-audit.CodeFirst.InitTables<AuditLog>();
-
-await audit.Insertable(new AuditLog
-{
-    // with ApplyAuditAop=true, Id==0 is filled with a snowflake
-    Message = "hello",
-    CreateTime = DateTime.Now,
-}).ExecuteCommandAsync();
+var auditDb = db.AsTenant().GetConnection("Audit");
+auditDb.CodeFirst.InitTables<AuditLog>();
 ```
 
-After inserting, query `biz_audit_log` through `GetConnection("Audit")` and confirm the record with `Message` equal to `hello` exists. Check that the main database did not create the same table. If it did, look for a secondary entity accidentally included in `ApplicationAssemblies`.
+### 3. Read and Write in a Business Service
 
-## Related pages
+Inject `ISqlSugarClient` and switch to the secondary connection with `db.AsTenant().GetConnection("Audit")` (or `GetConnectionScope("Audit")`).
 
-Main-DB soft-delete, audit AOP, and filters: [Data Layer & Auditing](/backend/data-layer). Org permissions: [Multi-Org Data Permissions](/backend/data-scope). Options overview: [Project Structure & Startup](/backend/structure).
+- With `ApplyAuditAop: true`, the framework automatically assigns a Snowflake ID when inserting an entity whose `Id == 0`.
+- With `ApplyAuditAop` left at its default `false`, inject `IIdGenerator` to generate the ID before inserting (or use a database identity column).
+
+```csharp
+public class AuditLogService(ISqlSugarClient db, IIdGenerator idGenerator)
+{
+    public async Task WriteAsync(string message)
+    {
+        var auditDb = db.AsTenant().GetConnection("Audit");
+
+        await auditDb.Insertable(new AuditLog
+        {
+            Id = idGenerator.NextId(), // Assign Id explicitly when ApplyAuditAop is false
+            Message = message,
+            CreateTime = DateTime.Now,
+        }).ExecuteCommandAsync();
+    }
+
+    public Task<List<AuditLog>> GetLatestAsync(int take = 20)
+    {
+        var auditDb = db.AsTenant().GetConnection("Audit");
+
+        return auditDb.Queryable<AuditLog>()
+            .OrderByDescending(x => x.Id)
+            .Take(take)
+            .ToListAsync();
+    }
+}
+```
+
+### 4. Verify the Result
+
+Call `WriteAsync("hello")` and then `GetLatestAsync()`—the newly inserted record should be returned. Check the primary database as well to confirm that `biz_audit_log` was **not** created there; if it was, verify that the entity's assembly was not accidentally added to `ApplicationAssemblies`.
+
+## Related Reading
+
+- Soft delete, audit fields, and Snowflake primary key conventions on the primary database: [Data Layer, Entities & Auditing](/backend/data-layer).
+- Multi-organization data permissions: [Multi-Org Data Permissions](/backend/data-scope).
+- Startup assembly and configuration layout: [Architecture & Project Structure](/backend/architecture).

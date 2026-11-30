@@ -1,79 +1,115 @@
-# Add a Frontend Page
+# Build a Vue Page
 
-Once the document endpoints work, add a Vue page to list titles and create, edit, and delete records. First complete [Add a Business Module](/guide/business-module), confirm its endpoints appear in OpenAPI, and make sure `web/` starts successfully.
+Once the backend `SampleDoc` endpoints are ready, you can build a complete Vue 3 + Naive UI management page that displays the document list with create, edit, delete, button-level permission control, and Chinese/English language switching.
 
-The paths and components below are for Vue and Naive UI. React projects should follow the [React structure and components](/frontend-react/structure), rather than copy `.vue` files.
+Before starting, finish [Build a Backend Module](/guide/business-module) and confirm that the backend is running, `/api/v1/sample/doc` appears in `/openapi/v1.json`, and the `web/` template starts normally.
 
-## Regenerate types from the OpenAPI contract
+> If you are using the React template (`web-react/`), jump directly to [Build a React Page](/guide/frontend-page-react).
 
-The frontend doesn't hand-write API types — it generates them from the OpenAPI contract a running backend exposes. First get the backend running (with the freshly added `sample/doc` endpoints), then in `web/`:
+## Step 1: Generate API types from OpenAPI
+
+Instead of hand-writing backend route paths and request/response shapes, generate them directly from the running backend's OpenAPI document. With the backend running, execute this in `web/`:
 
 ```bash
 npm run gen:api
 ```
 
-The script invokes `openapi-typescript` through `scripts/gen-api.mjs` and generates `src/api/schema.d.ts` from `http://localhost:5100/openapi/v1.json` by default. Set `TENON_API_TARGET` for a different backend. Search the generated file for `/api/v1/sample/doc` to confirm the new endpoints are included; generation fails if the backend is unavailable.
+The script `web/scripts/gen-api.mjs` invokes `openapi-typescript`, fetching definitions from `http://localhost:5100/openapi/v1.json` by default and writing them to `web/src/api/schema.d.ts`. If your backend runs on a different host or port, pass `TENON_API_TARGET`:
 
-::: warning Don't hand-edit `schema.d.ts`
-It's a generated artifact — whenever the backend's endpoints change, rerun `gen:api`, and any hand edits are overwritten wholesale by the next generation.
+```bash
+TENON_API_TARGET=http://localhost:5200 npm run gen:api
+```
+
+After generation finishes, search `web/src/api/schema.d.ts` for `/api/v1/sample/doc` to confirm the new endpoints are present. If the backend is not running, the command exits with an error.
+
+::: warning Do not edit `schema.d.ts` by hand
+`src/api/schema.d.ts` is auto-generated. Re-run `npm run gen:api` whenever backend endpoints change—manual edits will be overwritten on the next run.
 :::
 
-How the contract flows from backend to frontend, and how `client.ts` builds typed requests from it, are the principles covered in [Frontend API Contract](/frontend/api-contract); this chapter just uses it.
+To learn how the request client and OpenAPI contract work under the hood, see [API Contract & Error Codes](/frontend/api-contract).
 
-## Add a domain type, wrap a layer of API
+## Step 2: Define types and wrap the API
 
-::: tip Your code goes in new files
-Keep domain types, API wrappers, and translations in your module’s own files to reduce overlap with upstream edits. Import shared entry points without appending business code to them. Separate files do not guarantee conflict-free merges; check API compatibility after upgrades as described in [Syncing with Upstream](/guide/sync-fork).
+::: tip Keep business code in dedicated new files
+When adding a module, place its types, API wrappers, and locale copy in new module-specific files rather than appending to the template's built-in `src/types/api.ts`, `src/api/index.ts`, or `src/locales/zh-CN.ts`. Doing so sharply reduces merge conflicts when syncing upstream template updates. See [Syncing Upstream Updates (Fork)](/guide/sync-fork).
 :::
 
-Create `web/src/types/sample.ts` with the domain type (aligned with the backend DTO fields; the backend serializes as camelCase):
+### 1. Create domain types
+
+Create `web/src/types/sample.ts` (the backend serializes JSON in camelCase by default, and primary keys use the shared `ApiId` type to safely handle large Snowflake IDs):
 
 ```ts
-/** Sample org-isolated document (aligned with backend SampleDoc). */
+import type { ApiId } from '@/types/api'
+
+/** Sample document (maps to backend SampleDoc) */
 export interface SampleDoc {
-  id: number
+  id: ApiId
   title: string
 }
 ```
 
-Create `web/src/api/sample.ts` — one group per domain, built on the typed client from `client.ts` and unwrapping the standard envelope with `unwrap<T>`. `api/index.ts` exports the shared primitives for exactly this — `unwrap`, `ApiError`, and for paged lists `pageParams` / `toPage` — so your module never has to reach into that file:
+### 2. Wrap the business API
+
+Create `web/src/api/sample.ts`, reusing the template's exported `client` and response unwrapper `unwrap`:
 
 ```ts
 import { client } from './client'
 import { unwrap } from './index'
+import type { ApiId } from '@/types/api'
 import type { SampleDoc } from '@/types/sample'
 
 export const sampleDocApi = {
-  list: () => client.GET('/api/v1/sample/doc', {}).then((r) => unwrap<SampleDoc[]>(r)),
+  list: () =>
+    client.GET('/api/v1/sample/doc', {}).then((r) => unwrap<SampleDoc[]>(r)),
   create: (title: string) =>
-    client.POST('/api/v1/sample/doc', { body: { title } }).then((r) => unwrap<number>(r)),
-  rename: (id: number, title: string) =>
-    client.PUT('/api/v1/sample/doc/{id}', { params: { path: { id } }, body: { title } }).then((r) => unwrap<boolean>(r)),
-  remove: (id: number) =>
-    client.DELETE('/api/v1/sample/doc/{id}', { params: { path: { id } } }).then((r) => unwrap<boolean>(r)),
+    client.POST('/api/v1/sample/doc', { body: { title } }).then((r) => unwrap<ApiId>(r)),
+  rename: (id: ApiId, title: string) =>
+    client
+      .PUT('/api/v1/sample/doc/{id}', { params: { path: { id } }, body: { title } })
+      .then((r) => unwrap<boolean>(r)),
+  remove: (id: ApiId) =>
+    client
+      .DELETE('/api/v1/sample/doc/{id}', { params: { path: { id } } })
+      .then((r) => unwrap<boolean>(r)),
 }
 ```
 
-`unwrap` already handles both failure shapes (a business envelope with a `code`, and a `ProblemDetails` without one), so the view layer just `catch`es and hands the error to `translateError` — no need to duplicate that check here. For the details of envelope unwrapping and the two error shapes, see [Request & Error Handling](/frontend/request).
+`unwrap` normalizes backend responses: both business errors (`code !== 0`) and HTTP validation errors (such as `ProblemDetails`) throw an `ApiError`, which the page catches and displays via `translateError`. See [HTTP Requests & Error Handling](/frontend/request).
 
-The example’s `List` endpoint returns an array, so `unwrap` is sufficient. For pagination, return `PagedList<T>` from the backend and use `pageParams` and `toPage` to adapt parameters and results. See `userApi.page` when needed; this example does not require pagination.
+Because `list` returns a plain array here, `unwrap` is all you need. If your real endpoint returns a paginated `PagedList<T>`, reuse `pageParams` and `toPage` exported from `src/api/index.ts` (see the built-in `userApi.page` for reference).
 
-## Write the list page
+## Step 3: Build the list and create/edit dialog
 
-Start with `web/COMPONENTS.md` — the index of the frontend's shared components, a must-read before writing a page: the `FormContainer` (a combined modal/drawer form container) and `useConfirm` (confirmation + result toast) this page uses are both documented there, with conventions and pointers to example pages.
+Before writing a page, skim `web/COMPONENTS.md` to see all shared components and composables built into the template (`FormContainer`, `useConfirm`, `ProTable`, and more).
 
-`sample/doc` is an unpaged flat list, so it doesn't need `ProTable` — a bare `NDataTable` is enough, following the dictionary-item panel on the right side of `web/src/views/system/dict/index.vue` (also a bare `n-data-table` plus create/edit/delete). Create `web/src/views/sample/doc/index.vue`:
+Since `SampleDoc` is a simple unpaginated list, Naive UI's `NDataTable` paired with the built-in `FormContainer` (which supports switching between modal and drawer modes) is enough. When you need pagination and a search bar, switch to `ProTable`.
+
+Create `web/src/views/sample/doc/index.vue`:
 
 ```vue
 <script setup lang="ts">
-import { h, reactive, ref, onMounted } from 'vue'
-import { NButton, NCard, NSpace, NInput, NPopconfirm, NForm, NFormItem, NDataTable, useMessage, type DataTableColumns, type FormInst, type FormRules } from 'naive-ui'
+import { h, onMounted, reactive, ref } from 'vue'
+import {
+  NButton,
+  NCard,
+  NDataTable,
+  NForm,
+  NFormItem,
+  NInput,
+  NPopconfirm,
+  NSpace,
+  useMessage,
+  type DataTableColumns,
+  type FormInst,
+  type FormRules,
+} from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import FormContainer from '@/components/FormContainer/index.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useAuthStore } from '@/stores/auth'
 import { translateError } from '@/utils/error'
 import { sampleDocApi } from '@/api/sample'
+import type { ApiId } from '@/types/api'
 import type { SampleDoc } from '@/types/sample'
 
 const { t } = useI18n()
@@ -83,6 +119,7 @@ const authStore = useAuthStore()
 
 const rows = ref<SampleDoc[]>([])
 const loading = ref(false)
+
 async function load() {
   loading.value = true
   try {
@@ -93,6 +130,7 @@ async function load() {
     loading.value = false
   }
 }
+
 onMounted(load)
 
 const columns: DataTableColumns<SampleDoc> = [
@@ -101,10 +139,14 @@ const columns: DataTableColumns<SampleDoc> = [
     title: () => t('common.operation'),
     key: 'op',
     width: 130,
-    render: (r) =>
+    render: (row) =>
       h(NSpace, { size: 4 }, () => [
         authStore.hasPerm('PUT:/api/v1/sample/doc/{id}')
-          ? h(NButton, { size: 'small', quaternary: true, type: 'primary', onClick: () => openEdit(r) }, () => t('common.edit'))
+          ? h(
+              NButton,
+              { size: 'small', quaternary: true, type: 'primary', onClick: () => openEdit(row) },
+              () => t('common.edit'),
+            )
           : null,
         authStore.hasPerm('DELETE:/api/v1/sample/doc/{id}')
           ? h(
@@ -112,12 +154,16 @@ const columns: DataTableColumns<SampleDoc> = [
               {
                 onPositiveClick: () =>
                   run(async () => {
-                    if (!await sampleDocApi.remove(r.id)) throw new Error(t('sampleDoc.unavailable'))
-                  }, t('sampleDoc.deleted')).then((ok) => { if (ok) load() }),
+                    const ok = await sampleDocApi.remove(row.id)
+                    if (!ok) throw new Error(t('sampleDoc.unavailable'))
+                  }, t('sampleDoc.deleted')).then((ok) => {
+                    if (ok) load()
+                  }),
               },
               {
-                trigger: () => h(NButton, { size: 'small', quaternary: true, type: 'error' }, () => t('common.delete')),
-                default: () => t('sampleDoc.deleteConfirm', { title: r.title }),
+                trigger: () =>
+                  h(NButton, { size: 'small', quaternary: true, type: 'error' }, () => t('common.delete')),
+                default: () => t('sampleDoc.deleteConfirm', { title: row.title }),
               },
             )
           : null,
@@ -125,29 +171,38 @@ const columns: DataTableColumns<SampleDoc> = [
   },
 ]
 
-// ── Add/edit modal ──
 const show = ref(false)
 const formRef = ref<FormInst | null>(null)
-const editingId = ref<number | null>(null)
+const editingId = ref<ApiId | null>(null)
 const form = reactive({ title: '' })
+
 const rules: FormRules = {
-  title: { required: true, whitespace: true, message: () => t('sampleDoc.titleRequired'), trigger: ['input', 'blur'] },
+  title: {
+    required: true,
+    whitespace: true,
+    message: () => t('sampleDoc.titleRequired'),
+    trigger: ['input', 'blur'],
+  },
 }
+
 function openAdd() {
   editingId.value = null
   form.title = ''
   show.value = true
 }
-function openEdit(r: SampleDoc) {
-  editingId.value = r.id
-  form.title = r.title
+
+function openEdit(row: SampleDoc) {
+  editingId.value = row.id
+  form.title = row.title
   show.value = true
 }
+
 async function save() {
   await formRef.value?.validate()
   try {
-    if (editingId.value === null) await sampleDocApi.create(form.title)
-    else if (!await sampleDocApi.rename(editingId.value, form.title)) {
+    if (editingId.value === null) {
+      await sampleDocApi.create(form.title)
+    } else if (!(await sampleDocApi.rename(editingId.value, form.title))) {
       message.error(t('sampleDoc.unavailable'))
       return false
     }
@@ -167,7 +222,7 @@ async function save() {
         {{ t('common.add') }}
       </n-button>
     </template>
-    <n-data-table :columns="columns" :data="rows" :loading="loading" :row-key="(r: SampleDoc) => r.id" />
+    <n-data-table :columns="columns" :data="rows" :loading="loading" :row-key="(row: SampleDoc) => row.id" />
   </n-card>
 
   <FormContainer
@@ -186,19 +241,39 @@ async function save() {
 </template>
 ```
 
-A few conventions, all from `web/COMPONENTS.md`, not invented here:
+Four template conventions in this file are worth noting:
 
-- **`FormContainer` takes over loading/close via the `onConfirm` protocol** — put `validate()` as the first line of `save()`, and a validation failure rejects and blocks the close; on an API failure, `return false` (or throw) keeps the modal open so the user can fix and retry. Business code doesn't manage `saving` or the footer bar itself.
-- **`useConfirm().run` paired with `n-popconfirm`**: the popconfirm is the trigger, the post-confirm action and its success/failure toast go to `run`, and `run` returns an `ok` boolean — only reload with `load()` once something was actually deleted.
-- **Button-level permissions, both converging on the same permission code**: buttons in the template use the `v-auth` directive (its value is the route permission code `POST:/api/v1/sample/doc`; a non-match hides the button and visibility updates when permissions change); the edit/delete buttons in the operation column go through an `h()` render function where the directive can't be used, so they switch to `authStore.hasPerm(...)` to decide whether to render. Both paths share one ruling: the super admin is let through everything, buttons hide when the permission code isn't present, and a regular user is matched exactly by code. **This is only UI decluttering — the server is always the authority**: the real interception is the backend's `[RolePermission]`, and an over-privileged request still gets a 403. For the rule details, see [Frontend Permission Model](/frontend/permission).
-- **Error handling stays in the view layer**: `catch (e) { message.error(translateError(e)) }` — no UI popups in the API layer. `translateError` looks up text in the locale by the error's `msgKey` alone; it never reads the numeric `code`.
+1. **Automatic submit state and closing in `FormContainer`**: pass `:on-confirm="save"` and `FormContainer` enters loading automatically on submit—no manual `saving` ref required. Running `formRef.value?.validate()` at the top of `save()` keeps the dialog open if validation fails, an exception is thrown, or `save()` returns `false`; otherwise it closes automatically when the promise resolves.
+2. **Consistent delete confirmations via `useConfirm().run`**: `n-popconfirm` triggers confirmation while `run(action, successMsg)` executes the request, shows the success or error message, and resolves to `true` when the list should reload.
+3. **Button-level permissions**:
+   - In `<template>`, use the `v-auth` directive with the backend route permission code (e.g., `'POST:/api/v1/sample/doc'`). When unauthorized, the directive hides the button with `display: none` (keeping the DOM node in place) and updates automatically if permissions change.
+   - Inside table column `h()` render functions where directives cannot be used, check `authStore.hasPerm(...)` instead.
+   - Both follow the exact same rules (super administrators always pass, buttons stay hidden before permissions finish loading, regular users match exact permission codes). Hiding UI controls is only cosmetic; real enforcement happens on the backend via `[RolePermission]`. See [Frontend Permissions](/frontend/permission).
+4. **Keep error toasts in the page layer**: call `message.error(translateError(e))` in page-level `catch` blocks rather than inside API wrappers. Writing column titles as functions (`title: () => t('...')`) ensures headers update immediately when switching languages.
 
-## Fill in i18n text
+## Step 4: Add localized copy
 
-The page above uses a set of `sampleDoc.*` keys (the `common.*` keys are shared site-wide and already exist — no need to add them). i18n keys all have to end up in one object per locale, so there's a dedicated extension seam for it: drop a file under `web/src/locales/ext/<locale>/`, default-export the keys, and `locales/index.ts` globs it in automatically. **The filename is the top-level namespace** (`sampleDoc.ts` → `t('sampleDoc.*')`), and you register nothing:
+The page introduces a new `sampleDoc.*` message namespace (`common.*` is already provided by the template).
+
+Files dropped into `web/src/locales/ext/<locale>/` with a default object export are automatically discovered and merged by `locales/index.ts`—no manual registration needed. **The filename becomes the top-level namespace**, so `sampleDoc.ts` maps to `t('sampleDoc.*')`.
+
+Create the Chinese locale file `web/src/locales/ext/zh-CN/sampleDoc.ts`:
 
 ```ts
-// web/src/locales/ext/en-US/sampleDoc.ts
+export default {
+  title: '标题',
+  titleRequired: '请输入标题',
+  addTitle: '新增文档',
+  editTitle: '编辑文档',
+  deleteConfirm: '确认删除「{title}」？',
+  deleted: '已删除',
+  unavailable: '记录不存在或无权操作，请刷新列表后重试',
+}
+```
+
+Create the English locale file `web/src/locales/ext/en-US/sampleDoc.ts`:
+
+```ts
 export default {
   title: 'Title',
   titleRequired: 'Please enter a title',
@@ -210,65 +285,54 @@ export default {
 }
 ```
 
+If a backend endpoint returns a custom error message key (`msgKey`), such as `error.doc.titleDuplicated`, add the nested translation under `web/src/locales/ext/zh-CN/error.ts` and `en-US/error.ts` (omitting the leading `error.` prefix):
+
 ```ts
-// web/src/locales/ext/zh-CN/sampleDoc.ts
+// web/src/locales/ext/zh-CN/error.ts
 export default {
-  title: '标题',
-  titleRequired: '请输入标题',
-  addTitle: '新增文档',
-  editTitle: '编辑文档',
-  deleteConfirm: '确认删除「{title}」?',
-  deleted: '已删除',
-  unavailable: '记录不存在或无权操作，请刷新列表后重试',
+  doc: {
+    titleDuplicated: '文档标题重复',
+  },
 }
 ```
 
-This example uses boolean results and adds no error code. When maintaining the kernel, a new `ErrorCode` can use `[MsgKey]` to select its translation key. An independent business project cannot extend the kernel enum directly; its own error-response handling must provide the agreed key. Add the corresponding nested translation in `ext/<locale>/error.ts`. The following illustrates translation mapping only; it does not add an error code to this example:
+Extension locale files are deep-merged recursively: your keys merge into the built-in `error` object, and overriding a single built-in message leaves its sibling entries intact. If an error key has no translation, the frontend falls back to the backend's `message`, and finally to the generic `error._fallback` message.
 
-```ts
-// backend: [MsgKey("error.doc.titleDuplicated")] → mirror it, nested, minus the `error.` prefix
-// web/src/locales/ext/zh-CN/error.ts
-export default { doc: { titleDuplicated: '文档标题重复' } }
-```
+## Step 5: Configure the menu and verify the page
 
-The ext merge is a **deep** merge, so your keys join the built-in `error` namespace rather than replacing it — and overriding one built-in string (`{ auth: { passwordWrong: '...' } }`) leaves its siblings intact. If a code has no `[MsgKey]` annotation the backend emits `error.code.<number>`, and an entry missing from the locale falls back to the backend's own `message`, then to `error._fallback`. Write column titles in the function form `title: () => t('...')` so switching language takes effect instantly.
+You do not need to edit `src/router/` manually. After sign-in, `web/src/composables/useAuthMenu.ts` builds dynamic routes from the backend menu tree and maps each menu's `Component` field to its `.vue` file via `import.meta.glob('/src/views/**/*.vue')`.
 
-## Attach it to the menu so the page becomes visible
-
-No need to hand-edit `router/`. Dynamic routes are registered automatically after login from the menu tree — `composables/useAuthMenu.ts` uses `import.meta.glob('/src/views/**/*.vue')` to map a menu node's `Component` string to a `.vue` file, registering it as a route named `menu-${id}` mounted under `layout`. So all you do is create the `.vue`, then create a node on the **Menu Management** page:
+Sign in as an administrator, open **Menu Management**, and add a node:
 
 | Field | Value | Notes |
 |---|---|---|
-| Type | Menu | Directories are parent nodes only; buttons only carry permission codes |
-| Path | `/sample/doc` | Route address |
-| Component | `sample/doc/index` | → `/src/views/sample/doc/index.vue` (no prefix/suffix) |
-| App | Pick an app | Only meaningful on top-level directories |
+| Type | Menu | Directories group items; buttons bind action permissions |
+| Path | `/sample/doc` | Browser route path |
+| Component | `sample/doc/index` | Maps to `/src/views/sample/doc/index.vue` (no leading slash or `.vue` suffix) |
+| Application | Select target app | Top-level directories belong to an application |
 
-After saving, log back in (or refresh to trigger a route rebuild) and the page shows up in the menu. If the console reports `[menu] missing view component`, the `Component` string doesn't line up with the file path. `useAuthMenu` keeps the original menu path and renders `MissingRoute`, so the page names the missing component directly. For how the guard rebuilds these in-memory dynamic routes on a refresh or deep link, see [Dynamic Routing & Portal Guards](/frontend/routing).
+Add the create, edit, and delete button permission codes under this menu and assign them to your test role in **Role Management**. Save, refresh the page or sign in again, and the new page appears in the sidebar.
 
-The example’s update and delete endpoints return `false` when a record is unavailable or access is denied. That can still be a successful HTTP response, so check the result instead of relying on `catch`. Retry an operation on a deleted record to verify that the page does not display a success message.
+If opening the page shows a missing-component notice and the browser console logs `[menu] 缺少视图组件`, the configured `Component` path does not match the file path—double-check casing and relative path spelling. See [Routing & Dynamic Menus](/frontend/routing) for details on dynamic routes and refresh recovery.
 
-## Before committing
+::: tip Check boolean return values
+`SampleDoc`'s rename and delete endpoints return `false` with HTTP `200` to signal "record not found or access denied." Always check for `false` explicitly instead of relying only on `catch`.
+:::
+
+## Step 6: Local checks and verification checklist
+
+Run linting and type checks inside `web/`:
 
 ```bash
-npm run lint       # oxlint, lint:fix to autofix
-npm run typecheck  # vue-tsc --noEmit
+npm run lint       # Lint check (run npm run lint:fix to auto-fix)
+npm run typecheck  # TypeScript check (vue-tsc --noEmit)
 ```
 
-## End-to-end self-check
+Finish by walking through the full flow with a regular test account:
 
-As a regular user, create a record, edit its title, and delete it, checking that the list updates each time. Revoke delete permission and confirm both that the button disappears and that a direct delete request is rejected. Switch language and check titles and validation messages.
+- [ ] Create a document, rename it, and delete it as a regular user, verifying the table refreshes after each action
+- [ ] Revoke delete permission from the role in Role Management, refresh, and verify the Delete button disappears and direct delete requests return `403`
+- [ ] Switch between Chinese and English in the top-right corner and confirm table headers, dialog titles, validation messages, and delete prompts all update
+- [ ] Inspect `git diff` to confirm business types, API wrappers, and locale messages live in dedicated new files (`src/api/schema.d.ts` updating via `gen:api` is expected)
 
-**Frontend**
-- [ ] `npm run gen:api` regenerates types (backend running)
-- [ ] Domain type in a new `types/<module>.ts` + an API group in a new `api/<domain>.ts`
-- [ ] `views/<module>/<entity>/index.vue` (table + `FormContainer` form + permission gating)
-- [ ] Bilingual i18n under `locales/ext/zh-CN/` + `ext/en-US/` (add error-code translations too if there are new codes)
-- [ ] `npm run lint` + `npm run typecheck` pass
-- [ ] Review `git diff`: business types, APIs, and translations live in module files; shared-file edits have a clear reason. Changes to generated `schema.d.ts` are expected
-
-**Configure permissions (runtime)**
-- [ ] Create a node in Menu Management (`Path` / `Component` matching the file)
-- [ ] Check the grant in Role Management — only then can a regular user see and click it
-
-With the page working and the self-check passed, all that's left is shipping the whole system to a server — see the [Deployment Overview](/guide/deployment/) to pick a go-live route.
+Once both backend and frontend pass verification, continue to [Production Config & Security Baseline](/guide/deployment/) to prepare for deployment.

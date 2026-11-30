@@ -1,103 +1,147 @@
-# Deployment: Choose a Route, Then Clear the Security Baseline
+# Production Config & Security Baseline
 
-After the app runs locally, deployment requires frontend hosting, a backend service, and production configuration. The development Vite proxy is not part of the build output, so the server must route API requests to the backend explicitly. Examples below use Vue’s `web/`; React uses `web-react/`, with its build output in its own `dist/` directory.
+Moving from local development to production comes down to two tasks: choosing how to host the frontend and backend, and working through the production security settings. The Vite dev proxy used during local development is not included in the production build, so your production deployment must explicitly route `/api` requests to the backend via either the backend process itself or a reverse proxy.
 
-## Pick a hosting route
+Frontend build commands below use the Vue template (`web/`); for the React template, replace `web/` with `web-react/`. Both templates output static assets to `dist/`.
 
-The four options differ on just two points: who hosts the frontend build, and whether frontend and backend are same-origin.
+## Choose a Deployment Model
 
-| Route | Who hosts the frontend | Same-origin | When to pick it |
-|---|---|---|---|
-| [Route A: Monolithic](/guide/deployment/route-a) | The backend process itself (`UseStaticFiles`) | Yes | One process, one port — least fuss for an internal system |
-| [Route B: Reverse Proxy](/guide/deployment/route-b) | nginx / Caddy | Yes | You have a gateway already, or want Caddy to auto-issue TLS certs |
-| [Route C: True Cross-Origin (CDN)](/guide/deployment/route-c) | CDN / separate domain | No | Frontend on a CDN — the only route that needs CORS |
-| [Containers & Multi-Replica](/guide/deployment/docker) | Caddy in a container | Yes | Going to Docker / K8s, or scaling horizontally |
+The four common deployment models differ mainly in who serves the frontend static files and whether the frontend and backend share the same origin:
 
-Same-origin (A, B) is the easy path: `web/dist` requests the backend same-origin by default (`baseUrl` in `src/api/client.ts` is empty, and paths already include `/api/v1`), so no CORS. Only Route C has frontend and backend on different origins, and only then do both sides need CORS configured.
+| Deployment Model | Who Serves Frontend | Same Origin | Best Fit | Detailed Steps |
+| --- | --- | --- | --- | --- |
+| Monolith | ASP.NET Core backend process | Yes | Internal systems where one process and one port are preferred | [Traditional Deployment](/guide/deployment/traditional#monolith-deployment) |
+| Reverse proxy | nginx or Caddy | Yes | Existing reverse proxy/gateway, or centralized HTTPS certificate management | [Traditional Deployment](/guide/deployment/traditional#reverse-proxy-deployment) |
+| Split cross-origin (CDN) | CDN or separate static domain | No | Static assets hosted on a CDN with CORS enabled on the API | [Traditional Deployment](/guide/deployment/traditional#split-cross-origin-deployment) |
+| Docker & multi-replica | Containerized Caddy / external gateway | Yes | Docker, Kubernetes, or horizontal scaling | [Docker & Multi-Replica Scaling](/guide/deployment/docker) |
 
-The first step is the same for all four routes: build the frontend first:
+Both frontend templates send API requests to the same origin by default (`baseUrl` in `src/api/client.ts` is empty, and endpoint paths already start with `/api/v1`), so monolith, reverse-proxy, and standard container deployments do not require CORS. Enable CORS only when the frontend and API live on different origins.
+
+Before deploying, build the frontend static assets locally or in CI:
 
 ```bash
 cd web
 npm ci
-npm run build     # output goes to web/dist/
+npm run build     # Outputs static files to web/dist/
 ```
 
-## The security baseline you must clear before going live
+## Production Checklist & Security Baseline
 
-Choose a hosting route, then configure each item below. Missing requirements such as a JWT secret prevent startup; upload storage, proxy trust, and cache propagation also need verification through real requests.
+Verify every item below before going live. Missing a JWT secret will stop the application from starting outside the `Development` environment:
 
-| Setting | Why it must be dealt with |
-|---|---|
-| `TenonAdmin:Jwt:SecretKey` | Unset in production (any non-Development environment) **refuses to start** — it throws outright. Only the Development environment auto-generates a key to `./data/dev-jwt.key` and prints a warning. Production must configure it explicitly (a random string ≥32 bytes), and it must not enter version control — use an environment variable or a secrets manager. |
-| `TenonAdmin:Database` | Defaults to SQLite `./data/admin.db` (relative to the ContentRoot). For multiple instances or concurrent writes, switch to MySQL / SqlServer / PostgreSQL (change the two items `DbType` + `ConnectionString`). |
-| `TenonAdmin:Id:WorkerId` | The snowflake generator's machine bit. Unset, a file lock spreads processes on one machine and `sys_worker_lease` claims a free slot across a shared database. Two instances configured with the same number: the second will not boot. See [Containers & Multi-Replica](/guide/deployment/docker). |
-| `TenonAdmin:Upload:RootPath` | Defaults to `./wwwroot/upload`. Declare it as a data volume, or files are lost on redeploy; on Route A (backend also hosting the frontend) you must also move it out of `wwwroot`, or uploaded files get served anonymously by the static middleware — see [Route A's auth-bypass warning](/guide/deployment/route-a). |
-| `TenonAdmin:Api:ForwardedHeaders` | Required behind any reverse proxy / load balancer. Without it the backend always sees the proxy's single IP: every user shares one rate-limit bucket, per-IP brute-force protection drops to zero, and the audit log's IP column is void. For config details see [Route B](/guide/deployment/route-b). |
-| `TenonAdmin:Cache:Provider` | A single instance can leave it `Memory`. Multiple replicas must switch to `Redis`, or forced logout, permission revocation, and login lockouts fail to propagate between replicas — and once they fail, they fail for days. Changing this setting alone isn't enough: the host project also needs the `TenonAdmin.Caching.Redis` package installed, and a call to `AddTenonAdminRedisCache(builder.Configuration)` **before** `AddTenonAdmin()`. Miss either condition and it silently falls back to the in-process cache. See [Containers & Multi-Replica](/guide/deployment/docker) for the details. |
+| Setting | Production Requirement & Notes |
+| --- | --- |
+| `TenonAdmin:Jwt:SecretKey` | **Required.** Outside `Development`, the app refuses to start if this is missing (in development, a key is auto-generated and saved to `./data/dev-jwt.key`). Provide a random string of at least 32 bytes via environment variables or a secret manager; never commit it to source control. |
+| `TenonAdmin:Database` | Defaults to SQLite (`./data/admin.db`), which fits single-node, low-concurrency setups. For concurrent production writes or multi-replica deployments, switch `DbType` and `ConnectionString` to MySQL, SqlServer, or PostgreSQL. |
+| `TenonAdmin:Seed:AdminPassword` | Applies when built-in seed data is first written. If omitted, the app generates a random 16-character super-admin password and prints it once in the startup log—save it immediately. Set this explicitly if you want a known initial password. |
+| `TenonAdmin:Upload:RootPath` | Defaults to `./wwwroot/upload`. Mount it on persistent storage so redeployments do not wipe uploaded files. In monolith deployments (where the backend serves static files), you **must move it outside `wwwroot`** so uploaded files cannot be downloaded anonymously. |
+| `TenonAdmin:Cache:Provider` | Single-instance deployments can stay on the default `Memory` cache. Multi-replica deployments must switch to `Redis`, install `TenonAdmin.Caching.Redis`, and call `AddTenonAdminRedisCache(builder.Configuration)` before `AddTenonAdmin()`—all three steps are required. |
+| `TenonAdmin:Id:WorkerId` | Snowflake ID node number (`0`–`63`). Optional for a single node; multi-replica deployments must ensure every instance has a unique ID. See [Docker & Multi-Replica Scaling](/guide/deployment/docker). |
+| HTTPS & OpenAPI | Always enable HTTPS in production via a reverse proxy, gateway, or TLS certificates. `/openapi/v1.json` is mounted only in `Development`; returning `404` in production is expected security behavior. |
+| `TenonAdmin:Database:SlowSqlMillis` | Slow SQL warning threshold in milliseconds (default `1000`). Queries exceeding this threshold log at `Warning` level; failed SQL statements always log at `Error` level and cannot be turned off. Logs are emitted under category `TenonAdmin.Sql`. |
 
-All of the above can go through environment variables, with double underscores for nesting (common in containerized deployments):
+On Linux hosts and in containers, inject these settings using double-underscore environment variables:
 
 ```bash
-TenonAdmin__Jwt__SecretKey='...'
+TenonAdmin__Jwt__SecretKey='<replace-with-at-least-32-byte-random-secret>'
 TenonAdmin__Database__DbType='MySql'
-TenonAdmin__Database__ConnectionString='Server=db;Port=3306;Database=tenon;User ID=...;Password=...'
+TenonAdmin__Database__ConnectionString='Server=db;Port=3306;Database=tenon;User ID=app;Password=***;'
 TenonAdmin__Upload__RootPath='/data/upload'
 ```
 
-One item outside the table: `TenonAdmin:Database:SlowSqlMillis` (the slow-SQL warning threshold, default `1000` ms): any statement taking longer than that is logged at `Warning` along with its SQL and parameters; failed SQL is always logged at `Error` (with statement and parameters), unaffected by this setting and with no switch to turn it off. To observe every statement, lower it (e.g. `1`), but in production that drowns the logs. The log category is `TenonAdmin.Sql` — tune its level on its own if you want.
+## Getting the Real Client IP Behind a Reverse Proxy
 
-## The production table-creation gate: first-time creation and upgrade columns
-
-Production has a table-creation safety gate: when `ASPNETCORE_ENVIRONMENT=Production`, tables aren't created or altered automatically even with `EnableCodeFirst=true` (true by default) — a production database is usually maintained by hand by a DBA, and the app shouldn't `ALTER` it on its own. To let it through, turn this on explicitly:
+Whenever the backend sits behind a reverse proxy or load balancer (nginx, Caddy, Traefik, cloud SLB, Kubernetes Ingress, etc.), configure `TenonAdmin:Api:ForwardedHeaders`:
 
 ```json
-{ "TenonAdmin": { "Database": { "EnableCodeFirstInProduction": true } } }
+{
+  "TenonAdmin": {
+    "Api": {
+      "ForwardedHeaders": {
+        "Enabled": true,
+        "KnownProxies": [ "10.0.0.8" ],
+        "KnownNetworks": [ "172.16.0.0/12" ]
+      }
+    }
+  }
+}
 ```
 
-It defaults to false and governs two things:
-
-- **First deploy to production against an empty database**: the tables don't exist yet, so the seed has nowhere to write. Either turn this on temporarily to let it create the tables and write the seed (you can turn it off again once created), or have a DBA create the tables named in the startup error first, then start.
-- **Adding columns on a kernel-version upgrade**: a new kernel version may add columns to its own tables (adding fields is routine; dropping or narrowing columns never happens). Either turn this on for this startup to let it fill them in (CodeFirst only adds columns — never drops or narrows them — but backup and migration validation are still required), or have a DBA `ALTER TABLE ... ADD COLUMN` by hand for the tables and columns named in the error.
-
-::: tip Why evolved columns are nullable
-Columns the kernel **adds to existing tables** always use a nullable database column (`IsNullable`). SQL Server cannot `ADD` a `NOT NULL` column without a default to a table that already has rows; after a nullable add, old rows are `NULL` and the read path treats that as the default (e.g. MFA flags become false, absolute expiry falls back to session `ExpiresAt`). New properties may use `T?`, but a released public property keeps its CLR type and locks the ORM's default-value mapping with a regression test. If a DBA adds the column by hand, prefer nullable too unless you also supply a `DEFAULT` and backfill existing rows.
-:::
-
-::: warning Not letting it through fails at startup by name — this is deliberate
-Startup checks name missing tables or columns. A missing table message contains `种子要写的表在库中不存在`; a missing column message contains `库表结构落后于当前实体`. Correct the schema before restarting so the failure does not first surface during a business request.
-
-The check covers missing columns, not changes to types, lengths, or nullability. Review database migrations separately; passing startup validation does not prove full schema compatibility.
-:::
-
-On the first seed write, if `TenonAdmin:Seed:AdminPassword` isn't explicitly configured, the console prints a random super-admin password once (16 characters, shown just that once) — be sure to keep it. To fix the account and password, configure it.
-
-### How seed data is handled on upgrade
-
-Seeding is insert-only by default (existence checked by primary key), so seed rows the kernel **adds** (a new menu, a new config item) flow into your database automatically after an upgrade — nothing to do. Rows the kernel **changes** (moving a permission button under a different page, adding an icon to a built-in module) are driven by the `sys_schema_version` version gate: once the kernel bumps the seed version, the next startup refreshes the built-in rows of the two structural tables — the menu tree and modules — back to the new shape, then writes the version number back.
-
-::: warning Your edits to built-in menus get refreshed away on upgrade
-When an upgrade synchronizes built-in structural seeds, framework values can overwrite your edits to built-in menu titles, ordering, and icons. Custom menus are outside those built-in rows. Configuration, dictionaries, users, and role grants follow their own data-maintenance rules; review target-version migration notes and back up before deployment.
-:::
-
-## Post-go-live self-check
-
-First check the process, dependencies, and API routing with these requests, then sign in through the frontend to verify business access:
+Equivalent environment variables (commonly used in container deployments):
 
 ```bash
-curl https://<your-domain>/health         # Healthy: process alive
-curl https://<your-domain>/health/ready   # Healthy: DB + cache both reachable
-curl -i https://<your-domain>/api/v1/ping # 401: API routing works (this endpoint requires login)
+TenonAdmin__Api__ForwardedHeaders__Enabled='true'
+TenonAdmin__Api__ForwardedHeaders__KnownNetworks__0='172.16.0.0/12'
 ```
 
-`/health` and `/health/ready` have different semantics, so don't probe the wrong one: `/health` only checks whether the process itself is still responding (matching k8s's livenessProbe, process-level restart); `/health/ready` actually connects to the database and cache (matching readinessProbe, load-balancer node removal). To decide "can it take traffic," probe the latter.
+Why this configuration matters:
 
-Then open the frontend and log in once; getting a menu back means the JWT secret, database, and seed data all line up.
+- **What breaks if it is disabled**: every request appears to come from the proxy's IP address. All users end up sharing one per-IP rate-limit bucket, IP-based brute-force protection stops working properly, and login/audit logs record the proxy IP instead of the real client IP.
+- **Why it is off by default and requires trusted proxies**: unconditionally trusting `X-Forwarded-For` lets an attacker spoof a fresh IP on every request to bypass rate limits or forge audit trails. When `Enabled: true`, you must configure at least one entry in `KnownProxies` (exact proxy IP) or `KnownNetworks` (CIDR range for the proxy network, useful in container networks); leaving both empty fails fast at startup.
+- **Block direct access to the backend port**: trusted-proxy validation checks the immediate peer IP. If external clients or untrusted internal hosts can reach the backend port directly, they can still spoof forwarded headers. Bind the backend to a private network or loopback interface behind the proxy.
 
-One last easy false alarm: a 404 on `/openapi/v1.json` in production is expected behavior, not something missing from the deployment. It's only mounted in the Development environment as the contract source for the frontend's `npm run gen:api`, not a production endpoint.
+## Schema Upgrades & Seed Data
 
-## Rolling back
+### CodeFirst Is Disabled by Default in Production
 
-Before rollback, check whether the old version can read the current schema and data, and prepare backups of the database and uploaded files. NuGet applications need a build using the older packages; container deployments need the older image. Additive schema changes help compatibility but do not make business migrations, seed changes, or external-service changes reversible. Rehearse rollback in a test environment before production.
+When `ASPNETCORE_ENVIRONMENT=Production`, the framework will not create or alter database tables even if `EnableCodeFirst: true` is set, respecting production DBA review workflows. If you want a specific rollout to allow automatic table creation or column additions, opt in explicitly:
 
-What you genuinely can't undo is the publish step itself. Once a tag is pushed, it has already triggered `backend-release` to push a package to nuget.org — a package can be unlisted, never deleted. The full cadence is in the [changelog](/changelog) and the [release runbook](https://github.com/Tenon-Net/TenonAdmin/blob/main/docs/releasing.md). Rolling back rewinds the instance you deployed, not a package that's already out the door.
+```json
+{
+  "TenonAdmin": {
+    "Database": {
+      "EnableCodeFirstInProduction": true
+    }
+  }
+}
+```
+
+Two common rollout scenarios:
+
+- **First deployment against an empty database**: temporarily enable `EnableCodeFirstInProduction: true`, let the first boot create tables and seed data, then turn it back off—or let a DBA pre-create the missing tables reported in the startup error before starting the app.
+- **Upgrading to a newer version that adds columns**: new kernel versions may add columns to existing tables (additive only—columns are never dropped or narrowed). Either back up the database and temporarily enable `EnableCodeFirstInProduction: true`, or have a DBA run `ALTER TABLE ... ADD COLUMN` based on the missing tables and columns listed in the startup error log.
+
+::: tip Why Upgrade Columns Stay Nullable
+Whenever the framework adds a column to an existing table, it defines the column as nullable. On databases such as SQL Server, adding a `NOT NULL` column without a default value to a populated table fails. Nullable columns leave historical rows as `NULL`, and application code falls back to default behavior on read. When a DBA adds columns manually, keep them nullable as well unless a `DEFAULT` constraint is included and historical rows are backfilled.
+:::
+
+::: warning Scope of Startup Schema Validation
+If a production database is missing required tables or columns and CodeFirst is disabled, the app fails fast at startup and names the missing tables or columns rather than failing later during live traffic. However, startup validation only checks for missing tables and columns—it does not compare column types, lengths, or constraints. Always back up and review schema changes before upgrading.
+:::
+
+### Seed Data Sync on Upgrade
+
+Built-in seed data checks records by primary key and only inserts rows that do not yet exist, so newly added menus and config entries are inserted automatically on upgrade. When a new version restructures built-in menus or module definitions, the framework uses the seed version stored in `sys_schema_version` to run a one-time built-in structure sync.
+
+::: warning Built-in Menu Customizations May Be Reset on Upgrade
+During a built-in structure sync, manual edits you made to built-in menu titles, sort order, or icons may be reset by the new version. Your custom business menus are not affected. Always read the target version's [Changelog](/changelog) and back up the database before upgrading.
+:::
+
+## Post-Deployment Checks & Rollback
+
+### Quick Post-Deployment Checks
+
+Right after deploying, run these checks before signing in through the browser to test menus and core workflows:
+
+```bash
+curl https://<your-domain>/health          # Expected: Healthy (process is alive)
+curl https://<your-domain>/health/ready    # Expected: Healthy (database and cache are reachable)
+curl -i https://<your-domain>/api/v1/ping  # Expected: 401 (API routing works; endpoint requires auth)
+```
+
+Note the difference between the two health endpoints:
+
+- `/health` only checks that the application process is alive—use it for a Kubernetes `livenessProbe`.
+- `/health/ready` checks actual database and cache connectivity—use it for a `readinessProbe` or load-balancer target health check.
+
+Finally, verify that `https://<your-domain>/openapi/v1.json` returns `404` (confirming OpenAPI is disabled in production), then sign in to the admin UI and test navigation, API calls, and file uploads.
+
+### Backup & Rollback Recommendations
+
+Make three steps part of every production release: take a database snapshot, confirm the upload directory is persistent and backed up, and validate the release package in a staging environment first.
+
+If you need to roll back a release, follow this order:
+
+1. **Check database compatibility**: kernel upgrades mainly add nullable columns and are usually backward-compatible with the previous binary, but if the release included custom schema migrations, data backfills, or seed-structure changes, verify whether the previous version can safely read the current database and restore the pre-release snapshot if needed.
+2. **Revert deployment artifacts**: switch back to the previous published binary and frontend `dist/` bundle for traditional deployments, or roll back to the previous image tag in Docker / Kubernetes.
+3. **Re-verify health and core flows**: after the rollback starts, re-check `/health/ready`, login, and key write operations to confirm recovery.

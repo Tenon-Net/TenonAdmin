@@ -1,20 +1,18 @@
-# 对接后端：响应契约与错误码
+# 响应契约与错误码
 
-生成出来的每个 API 函数，最后都得把后端的响应收成一样东西：要么一个能用的值，要么一个能展示的错误。这件事全站只有一个地方在做。它得同时应付两种响应形状：业务信封带着一个数字错误码，框架的 ProblemDetails 却连码都没有。
+后端接口可能返回业务响应信封、ASP.NET 框架错误（ProblemDetails）或二进制文件流。前端在 `web/src/api/index.ts` 中通过 `unwrap` 和 `ApiError` 将这些差异收敛为统一的使用体验：调用成功直接返回强类型数据，失败统一抛出可翻译为中文或英文的错误对象。
 
-> 前置：先让[入门教程的岗位查询](/zh/frontend/getting-started#_4-再接上真实接口和类型)成功返回一次。
+## 响应解包：`unwrap` 与 `ApiError`
 
-## 先看成功和失败两种结果
-
-在网络面板打开岗位查询的响应。成功时，HTTP 200 的 JSON 外层包含 `code: 0`，页面最终拿到的是 `data` 里的分页对象。然后把浏览器切到离线模式并点击「刷新」；教程页会进入 `catch`，把 `translateError(e)` 的结果显示在红色提示中。
-
-业务组件因此只处理两条路：拿到强类型数据继续渲染，或捕获一个可翻译的错误。`unwrap` 和 `ApiError` 正是把后端多种响应形状收拢成这两条路的边界。
-
-## `unwrap` 与 `ApiError`
-
-`src/api/index.ts` 里的 API 函数是手写的。`gen:api` 只生成 `schema.d.ts` 的类型，函数得自己写。它们绝大多数最后落在 `.then(r => unwrap<T>(r))` 上。这里的 `r` 就是 `client.GET/POST(...)` 直接 resolve 出来的原始结果，形状固定是 `{ data, error, response }`，这是 openapi-fetch 自己的约定，不是 TenonAdmin 发明的。分页端点落在 `toPage`，但它内部仍旧调 `unwrap`。只有文件下载不一样，它走 `parseAs: 'blob'`，响应根本不是信封，自己判 `response.ok` 就行。`unwrap` 就是容忍后端两种响应形状的那个地方。它把两种情况都收拢成一个 `T`，或者一个抛出的 `ApiError`：
+`npm run gen:api` 只生成 `src/api/schema.d.ts` 中的类型定义，具体的业务调用函数按领域封装在 `src/api/index.ts` 中。每个接口函数调用 `client.GET/POST/PUT/DELETE(...)` 后，会得到 `openapi-fetch` 返回的 `{ data, error, response }`，再统一交给 `unwrap<T>` 解包：
 
 ```ts
+export class ApiError extends Error {
+  code: number
+  msgKey?: string
+  args?: Record<string, unknown>
+}
+
 export function unwrap<T>(res: { data?: unknown; error?: unknown; response: Response }): T {
   const { data, error, response } = res
   if (error !== undefined && error !== null) {
@@ -35,26 +33,24 @@ export function unwrap<T>(res: { data?: unknown; error?: unknown; response: Resp
 }
 ```
 
-两种响应形状，分别对应后端的两层：
+`unwrap` 会妥善处理三种响应情况：
 
-- **业务信封**：`Result<T>`，形状是 `{ code, msgKey, args, data }`。2xx 正常响应走它，缺权限（403）、令牌无效（401）这类业务级失败也走它。判据很简单：`code !== 0` 就抛出一个 `ApiError`，带上后端的数字码和 `msgKey`。
-- **ProblemDetails**：ASP.NET 框架自己的错误形状，长这样 `{ title, detail, ... }`，没有 `code` 字段。它对应的是业务代码根本没跑起来、就被框架拦下的情况，比如模型校验失败（400）、未处理异常（500）。这类会被包装成一个 `ApiError`，由 HTTP 状态码加 `title`/`detail` 拼出来。
+- **业务响应信封 `Result<T>`**：格式为 `{ code, msgKey, args, message, data }`。所有正常业务响应和业务级失败（如 401 令牌无效、403 无权限、429 限流或主动抛出的业务异常）都采用这种格式。`code === 0` 时返回 `data`，否则抛出携带 `code`、`msgKey`、`args` 的 `ApiError`。
+- **框架错误 `ProblemDetails`**：格式为 `{ title, detail, ... }`，不包含数字 `code`。通常出现在请求尚未进入业务代码就被框架拦截的场景，例如模型绑定校验失败（400）或未捕获异常（500）。`unwrap` 会用 HTTP 状态码搭配 `title`/`detail` 构造 `ApiError`。
+- **响应格式异常**：当响应体不是对象或缺少数字 `code` 时，说明实际响应偏离了接口契约，`unwrap` 会直接抛出 `Malformed API response`，尽早暴露问题，防止下游拿着 `undefined` 继续执行。
 
-还有第三种情况需要尽早暴露：响应体不是对象，或者业务信封没有数字 `code`。这说明实际响应已经偏离生成契约，`unwrap` 会抛出 `Malformed API response`，避免下游拿着 `undefined` 继续运行。
+### 文件下载响应
 
-`ApiError` 携带的信息够展示也够程序化判断：
+Excel 导出、文件下载等二进制接口返回的不是 JSON 信封，因此需要传入 `parseAs: 'blob'` 并由 `unwrapDownload` 处理。即使后端对某些导出业务失败（例如导出行数超限）返回了 HTTP 200 加 JSON 错误信封，`unwrapDownload` 也会检查 `content-type` 和响应体首字节，将其识别为 `ApiError` 抛出，避免把错误 JSON 当成文件触发下载。
 
-```ts
-export class ApiError extends Error {
-  code: number
-  msgKey?: string
-  args?: Record<string, unknown>
-}
-```
+### 视图层标准写法
 
-视图层这样接：
+在页面组件里调用 API 时，只需按常规 `try / catch` 处理并用 `translateError` 翻译错误信息：
 
 ```ts
+import { userApi } from '@/api'
+import { translateError } from '@/utils/error'
+
 try {
   await userApi.remove(id)
 } catch (err) {
@@ -62,102 +58,101 @@ try {
 }
 ```
 
-至于 `translateError` 怎么把 `err` 变成那句中文或英文提示，是下面「错误码怎么变成文案」一节的事。
+::: tip 业务项目新增 API 模块的推荐方式
+在基于模板开发的业务项目中，建议将自定义业务接口新建在独立文件里（例如 `src/api/order.ts`），从 `@/api/client` 引入 `client`，从 `@/api` 引入 `unwrap`、`ApiError`、`pageParams` 和 `toPage`。这样能避免直接改动内置的 `src/api/index.ts`，在后续同步上游模板更新时减少合并冲突。
+:::
 
-## 分页帮手：`pageParams` / `toPage`
+## 分页辅助：`pageParams` 与 `toPage`
 
-每个列表接口都要重复同样两处转换，干脆抽出来：
+为了避免在每个分页接口里重复写字段名映射，系统提供了两个分页辅助函数：
 
 ```ts
-export const pageParams = (p: { page: number; pageSize: number }) => ({ Current: p.page, Size: p.pageSize })
+export const pageParams = (p: { page: number; pageSize: number }) => ({
+  Current: p.page,
+  Size: p.pageSize,
+})
 
 export function toPage<T>(res: Parameters<typeof unwrap>[0]): { items: T[]; total: number } {
   const p = unwrap<PagedList<T>>(res)
+  if (!p || typeof p !== 'object' || !Array.isArray(p.items) || typeof p.total !== 'number') {
+    throw new ApiError(res.response.status, undefined, undefined, 'Malformed paged API response')
+  }
   return { items: p.items, total: p.total }
 }
 ```
 
-- **请求方向**：前端的 `{ page, pageSize }` 变成后端 record 的 PascalCase `{ Current, Size }` 查询参。ASP.NET 绑定对名字大小写其实不敏感，但本仓库的约定是用 Pascal。`...pageParams(p)` 展开进每个接口自己强类型的查询对象里，和各自的业务过滤条件并排放。
-- **响应方向**：后端的 `PagedList<T>`（`{ current, size, total, items }`）变成 `{ items, total }`。这正是 ProTable `fetcher` 契约要的形状。
+- **请求参数转换**：将前端常用的 `{ page, pageSize }` 转为后端分页参数约定的 PascalCase `{ Current, Size }`，通过 `...pageParams(p)` 展开到强类型的查询参数对象中，与业务筛选字段并列传递。
+- **响应结果转换**：解包后端的 `PagedList<T>` 并校验 `items` 与 `total` 的结构，返回 `{ items, total }`，直接满足 ProTable `fetcher` 的数据结构要求。
 
-## `long` 主键的两种 JSON 形状
+## 64 位整数主键：`ApiId`
 
-默认雪花布局发出的 ID 仍在 JavaScript 安全整数范围内，但接口契约不能假定每个后端 `long` 都来自默认发号器。MVC 与 SignalR 共用 `JavaScriptSafeInt64Converter`：安全范围内写成 JSON number，超出范围就写成十进制 string；读入时两种形状都接受。OpenAPI 因此把 `long` 描述为 `integer|string`，生成的路径参数和 DTO 类型也会带上这个联合类型。
+后端实体的主键类型为 `long`（64 位整数）。虽然默认雪花算法生成的 ID 通常仍在 JavaScript 安全整数范围内，但后端的 MVC 和 SignalR 统一使用 `JavaScriptSafeInt64Converter` 做兼容保护：在安全整数范围内序列化为 JSON 数字，超出范围时自动序列化为十进制字符串；反序列化时同时接受数字和字符串两种格式。因此 OpenAPI 会将 `long` 生成为 `number | string`。
 
-领域类型统一用 `ApiId = number | string`。拿到 string 后不要再调用 `Number()`、`parseInt()` 或一元 `+`，这些转换会在请求发出前就丢掉低位。传给 openapi-fetch 的路径参数时直接保留原值；拼 Vue Router 路径时也只做字符串插值。
+前端在 `src/types/api.ts` 中统一定义了 `export type ApiId = number | string`。处理主键时请遵循以下约定：
 
-URL 查询参数本来就是文本。`src/utils/id.ts` 的 `parseQueryApiId` 只接受正十进制字符串：能安全表示时还原成 number，超出安全范围时返回原 string。工作流的 `normalizeWfId` 同样保留合法 string，`workflowPathId` 再把它原样交给路径参数；如果输入已经是一个不安全的 number，校验会拒绝它，因为丢掉的精度无法恢复。
+- **不要强制转成 `number`**：拿到字符串形式的 ID 后，切勿调用 `Number()`、`parseInt()` 或一元 `+`，否则超出安全整数范围时会丢失低位精度。
+- **路径与参数原样透传**：传给 `openapi-fetch` 路径参数或拼接 Vue Router 路由时，直接原样传递。
+- **从 URL 查询参数解析 ID**：使用 `src/utils/id.ts` 提供的 `parseQueryApiId(value)`。它只接受正十进制数字字符串，能安全表示为整数时还原为 `number`，超出范围时保留原字符串，无效输入返回 `undefined`。
 
-## 错误码怎么变成文案
+## 错误码与多语言翻译
 
-`unwrap` 抛出的 `ApiError` 带着一个数字 `code` 和一个 `msgKey`，把这两样落成一句中文或英文提示，是前后端约定里最不直观的一环。
+TenonAdmin 的错误处理遵循一条核心原则：**后端只返回数字错误码和翻译键（`msgKey`），不返回翻译后的用户文案**。本地化文案统一由前端根据当前语言环境查找和渲染，使后端逻辑与前端语言切换彻底解耦。
 
-约定的根子是一句话：**后端从不下发本地化文案**。每个业务错误都是一个数字 `ErrorCode`，定义在 `backend/src/TenonAdmin.Core/ErrorCode.cs`。每个枚举成员标一个 `[MsgKey("...")]` 点分路径：
+所有业务错误码定义在 `backend/src/TenonAdmin.Core/ErrorCode.cs`，每个枚举成员通过 `[MsgKey("...")]` 标注对应的点分翻译键：
 
 ```csharp
-/// <summary>文件超过大小上限;args 可携带 maxSizeMb</summary>
+/// <summary>文件超过大小上限；args 可携带 maxSizeMb</summary>
 [MsgKey("error.file.tooLarge")]
 FileTooLarge = 44002,
 ```
 
-为什么这么设计？反过来想：要是后端直接吐一句翻译好的文案，它就得先知道这个用户有没有切成英文，这样一来错误码和语言状态就焊死在一起，谁都别想单独换。现在的做法是后端只给码，前端拿码查文案，同一个错误在中英文两套词典里各写一句，翻译因此只发生这一次、只发生在前端。
+运行时 `ErrorCodeExtensions.GetMsgKey()` 会读取该特性并缓存结果。如果某个错误码漏标了 `[MsgKey]`，会自动回退为 `error.code.{数值}`（例如 `error.code.44099`），不会导致运行期报错。
 
-`ErrorCodeExtensions.GetMsgKey()` 首次访问时反射一次，把这个键取出来，结果缓存进 `FrozenDictionary`。**没标 `[MsgKey]` 的码会回退成 `error.code.{数值}`**。比如一个没映射的 `44099`，产出的就是 `error.code.44099`。这个兜底有什么用？漏标注时不会抛异常，只会退化成一个还能定位问题的字符串。
-
-前端的 `error.*` i18n 命名空间和这些点分路径逐一对应：
+前端在 `src/locales/zh-CN.ts` 与 `src/locales/en-US.ts` 的 `error` 命名空间下维护对应的多语言文案：
 
 ```ts
 // src/locales/zh-CN.ts
 error: {
-  _fallback: '操作失败,请稍后重试',
+  _fallback: '操作失败，请稍后重试',
   file: {
     tooLarge: '文件超出大小限制',
-    // ...
   },
 }
 ```
 
-`src/utils/error.ts` 是两边真正碰头的地方：
+最终的翻译由 `web/src/utils/error.ts` 中的 `translateError(err)` 完成，它会按以下优先级依次尝试匹配（均为纯本地查找，不发网络请求）：
 
-```ts
-export function translateError(err: unknown): string {
-  if (err instanceof ApiError) {
-    if (err.msgKey && i18n.global.te(err.msgKey)) return t(err.msgKey)
-    if (err.message) return err.message
-  }
-  if (err instanceof Error && err.message) return err.message
-  return t('error._fallback')
-}
-```
+1. **传入纯数字错误码**（如 Excel 导入预览中的单元格错误 `CellError.code`）：查询内置映射表 `CODE_MSG_KEY` 对应的语言键。
+2. **传入 `ApiError`**：
+   - 优先检查 `err.args?.reason` 对应的细分业务键（例如工作流设计器、监控、详情中的节点错误，并支持带参数插值）；
+   - 其次检查 `err.msgKey` 在当前语言包中是否存在（`i18n.global.te(err.msgKey)`），命中则返回对应译文；
+   - 若缺失 `msgKey`，则按 `err.code` 查找 `CODE_MSG_KEY` 兜底；
+   - 仍未命中时退回 `err.message`。
+3. **普通 `Error` 实例**：直接返回 `err.message`。
+4. **最终兜底**：返回 `t('error._fallback')`（即「操作失败，请稍后重试」）。
 
-`i18n.global.te(key)` 只检查当前语言里存不存在这个键。它是纯本地判断，不发网络请求。所以一个 `FileTooLarge`（44002）的完整链路是这样：
+以 `FileTooLarge`（`44002`）为例，完整链路为：后端抛出 `AdminException(ErrorCode.FileTooLarge)` → 响应信封携带 `code: 44002`、`msgKey: "error.file.tooLarge"` → 前端 `unwrap` 抛出 `ApiError` → `translateError` 命中 `zh-CN.ts` 中的 `error.file.tooLarge` → 界面提示「文件超出大小限制」。
 
-1. 后端抛 `AdminException(ErrorCode.FileTooLarge)`。
-2. 响应信封携带 `code: 44002`、`msgKey: "error.file.tooLarge"`，外加一段非本地化的 `message`（仅作调试兜底）。
-3. `translateError` 判断 `i18n.global.te('error.file.tooLarge')` → `true` → 渲染 `t('error.file.tooLarge')` → `"文件超出大小限制"` / `"File too large"`。
-
-错误键本身怎么加、命名空间怎么组织，都和普通文案键没区别。那是 [国际化](/zh/frontend/i18n) 的事。
-
-::: warning 加错误码是一次改动的两半
-假设后端新加一个错误码 `[MsgKey("error.file.duplicateHash")] FileDuplicateHash = 44007`，但没人在 `zh-CN.ts` / `en-US.ts` 补上 `error.file.duplicateHash`。会发生什么？`i18n.global.te(...)` 返回 `false`，`translateError` 退到 `err.message`。而 `err.message` 默认就等于 msgKey 本身，因为 `Result.Message = message ?? code.GetMsgKey()`。于是用户界面上直接弹出的，是 `error.file.duplicateHash` 这串原始键。**加一个后端 `ErrorCode`，和加对应的前端 `error.xxx.yyy` 键，是同一次改动的两半**。这还不只是运行期难看。`ErrorCodeLocaleConsistencyTests` 会校验每个 `[MsgKey]` 的叶子段在两份语言包里都存在。漏配会让**后端测试**直接变红，可人往往跑去前端找原因。
+::: warning 新增错误码必须前后端同步补齐
+在后端 `ErrorCode.cs` 中新增带 `[MsgKey]` 的错误码后，必须同步在前端的 `zh-CN.ts` 和 `en-US.ts` 中添加对应的翻译键。如果漏配，运行期界面会直接把原始 `msgKey` 字符串弹给用户，同时后端的 `ErrorCodeLocaleConsistencyTests` 自动化测试也会直接失败。
 :::
 
-## 重新生成契约
+## 同步后端接口契约
 
-`src/api/schema.d.ts` 不是手写的。它是从一个**正在运行的**后端实例，抓 `/openapi/v1.json` 生成出来的类型。改了后端接口或 DTO，重新生成一遍：
+修改后端接口路径、查询参数或 DTO 后，先启动后端服务，再在仓库根目录执行：
 
 ```bash
-npm run gen:api
+npm --prefix web run gen:api
 ```
 
-关键就在「正在运行」四个字。`gen:api` 走的是 openapi-typescript 在线抓取，不是离线扫代码。所以跑之前后端得先起着，确认 `http://localhost:5100/openapi/v1.json` 能访问，`gen:api` 才有契约可抓。起后端可以用 `dotnet run --project backend/samples/MinimalHost`，或者 `dev.bat` 一键起前后端。后端没启动，这个端点就访问不到，命令也拿不到数据。
+该命令由 Node 进程执行 `web/scripts/gen-api.mjs`，直接从 `${TENON_API_TARGET}/openapi/v1.json`（默认 `http://localhost:5100/openapi/v1.json`）拉取最新 OpenAPI 文档并覆盖生成 `web/src/api/schema.d.ts`。由于拉取发生在 Node 进程中，不受浏览器 CORS 限制；若后端运行在其他端口或主机上，直接设置 `TENON_API_TARGET` 环境变量即可。
 
-::: warning
-`schema.d.ts` 是生成产物，不要手改。改了它，下次一跑 `gen:api` 就被覆盖。要调整类型，去改后端的接口或 DTO，再重新生成。
-:::
+同步完成后，运行类型检查即可立刻定位需要适配的调用方：
 
-## 怎样确认契约改动完整
+```bash
+npm --prefix web run typecheck
+```
 
-一次后端接口改动完成后，应当同时看到三件事：重新生成的 `schema.d.ts` 反映了新路径或 DTO，调用处通过类型检查，真实请求返回的仍是带数字 `code` 的信封。再触发一次业务错误，界面应显示翻译后的提示，而不是裸 `msgKey` 或 `Malformed API response`。前两项证明编译期契约一致，后一项证明运行期信封与错误文案也接通了。
+确认一次接口联调完整的标准是：生成的 `schema.d.ts` 已包含最新契约、前端 `typecheck` 全部通过、正常请求返回带 `code: 0` 的信封且能正确解包、触发一次业务错误时界面展示的是翻译后的提示而非原始 `msgKey` 或 `Malformed API response`。
 
-信封本身在后端怎么拼出来，归 [请求管线](/zh/backend/request-pipeline) 那页：认证、`[RolePermission]`、数据范围过滤，还有这页 `unwrap` 消费的 `Result<T>` 到底在哪一步套上。
+关于多语言词典的组织方式，请看 [国际化](/zh/frontend/i18n)；关于后端如何组装统一响应信封与执行请求管线，请看 [请求管线](/zh/backend/request-pipeline)。

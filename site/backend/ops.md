@@ -1,20 +1,44 @@
-# Ops Endpoints
+# Health Checks and Operations Monitoring
 
-Once the system's running, an admin keeps needing to answer three questions: is this machine still healthy, what was that 500 a minute ago, and does the cache need clearing. The kernel gives each question its own small endpoint. What they share is that they're **read-only diagnostics or a single targeted action, not business features** — so all three can be switched off as a group via `Api.DisabledModules` without touching anything else.
+Once a service is live, orchestrators need to know whether each instance is alive and ready, and administrators need quick ways to inspect runtime resources, diagnose 500 errors, and flush stale cache entries. TenonAdmin ships anonymous health check probes alongside role-protected endpoints for server monitoring, exception logs, and cache flushing.
 
-## Where to start when something goes wrong
+## Quick Troubleshooting Guide
 
-| Symptom | Start with | What to decide next |
+| Scenario | Endpoint or feature | How to diagnose |
 | --- | --- | --- |
-| Pages are broadly slow and resources may be exhausted | Server monitor | Inspect one CPU, memory, and disk snapshot; move to an external monitor for trends |
-| A request returns 500 | Exception log | Use `TraceId` to join the record to application logs from the same request |
-| A direct database edit does not appear in the UI | Cache management | Clear the matching type; if the symptom remains, inspect the database and application logs |
+| Container orchestrator or load balancer probing instance status | `/health`, `/health/ready` | Use the liveness probe for process responsiveness and the readiness probe for database and cache connectivity |
+| Pages feel broadly slow and resources may be strained | Server monitor | Take a one-shot CPU, memory, and disk snapshot; leave long-term trends to an external monitoring system |
+| An API endpoint returns 500 | Exception logs | Copy the record's `TraceId` and search application logs to reconstruct the full request timeline |
+| UI still shows stale data after a manual database edit | Cache flushing | Flush the matching cache category; if stale data persists, inspect the database and application logs |
 
-These endpoints do not replace alerts, metrics collection, or a logging platform. They provide the first diagnostic evidence after an administrator has already noticed a problem.
+These built-in operational endpoints provide first-line diagnostic evidence and are not meant to replace dedicated observability stacks such as Prometheus, Grafana, or ELK.
 
-## Server monitor
+## Health Check Probes
 
-`GET /api/v1/sys/monitor/server` returns a one-shot snapshot of the process and host: CPU, memory, disk, runtime info. All of it comes straight from the BCL (`Process`/`GC`/`DriveInfo`/`RuntimeInformation`) — zero dependencies, nothing written to the database. It's a **snapshot**, not a time series; historical trends are out of scope for the kernel.
+`MapTenonAdmin()` automatically maps two anonymous health check endpoints that require no bearer token and can be wired directly into Kubernetes, Docker Compose, or a reverse proxy:
+
+| Endpoint | Purpose | Checks performed | Unhealthy status |
+| --- | --- | --- | --- |
+| `GET /health` | Liveness probe | Confirms the process responds to HTTP without checking external dependencies | No response or non-200 |
+| `GET /health/ready` | Readiness probe | Runs dependency checks tagged `ready`, including `db` and `cache` | Returns `503` if any dependency fails |
+
+The readiness probe executes two live dependency checks:
+
+- **`db` (`DatabaseHealthCheck`)**: Executes a lightweight `select 1` query against the primary database; returns `Unhealthy` on connection error or timeout.
+- **`cache` (`CacheHealthCheck`)**: Writes and reads back the probe key `health:ready:probe` (5-second TTL) through the active `ICacheProvider` to verify cache read/write connectivity; when backed by Redis, this directly checks Redis availability.
+
+Quick CLI verification:
+
+```bash
+curl -i http://localhost:5100/health
+curl -i http://localhost:5100/health/ready
+```
+
+Both endpoints return `200 OK` with `Healthy` under normal operation. For probe configuration in production environments, see [Docker Deployment](/guide/deployment/docker) and [Traditional Deployment](/guide/deployment/traditional).
+
+## Server Runtime Monitoring
+
+`GET /api/v1/sys/monitor/server` (controller `MonitorController`, module `Monitor`, protected by `[RolePermission]`) returns a live snapshot of the current process and host, including CPU usage, memory consumption, disk space, and .NET runtime details. All metrics are read directly from the runtime environment—nothing is persisted to the database and no historical time series is kept.
 
 ```csharp
 public class MonitorService(TimeProvider time, ILogger<MonitorService> logger) : IMonitorService
@@ -23,60 +47,87 @@ public class MonitorService(TimeProvider time, ILogger<MonitorService> logger) :
 
     public virtual async Task<ServerInfoOutput> GetServerInfoAsync(CancellationToken cancellationToken = default)
     {
-        // ...MachineName / OsDescription / ProcessorCount read directly
-        ProcessCpuPercent = await SampleCpuPercentAsync(proc, cancellationToken),
-        // ...
+        // Read host, memory, and disk info, then take a single process CPU sample
+        // ProcessCpuPercent = await SampleCpuPercentAsync(proc, cancellationToken)
     }
 }
 ```
 
-CPU usage isn't a number the OS hands over directly — it's **computed from a sample**. Take `Process.TotalProcessorTime` once, wait 500 ms, take it again, then divide the delta by elapsed wall-clock time and core count to get a 0–100 percentage. That 500 ms window is `CpuSampleWindow`: a longer window smooths the number but drags out every request, and 500 ms is the tradeoff a manual-refresh click can tolerate.
+CPU usage is not a static counter handed over by the OS; it is calculated by sampling `Process.TotalProcessorTime` before and after `CpuSampleWindow` (500 ms by default), dividing the delta by the elapsed window and logical core count to produce a 0–100 percentage.
 
-The frontend page (`views/system/monitor`) has a single manual-refresh button and **doesn't poll**, for exactly the reason above: polling would mean the backend samples CPU every 500 ms continuously, and a tool for watching CPU usage that eats its own slice of CPU isn't worth it. For actual continuous monitoring, wire up an external observability stack — Prometheus/Grafana or similar — that's the right tool for that job. This endpoint's only job is "admin clicks once, sees the current state."
+For that reason, the frontend monitor page (`views/system/monitor` in both the Vue and React templates) provides only a manual refresh button with no automatic polling, avoiding continuous sampling overhead. If CPU or memory looks abnormally high, check your deployment's application logs to pinpoint slow requests or hot endpoints; for continuous metrics curves and threshold alerts, connect an external monitoring stack.
 
-When the numbers look off, this endpoint won't page anyone — there's no threshold logic behind it. If CPU or memory looks high, the next step is `docker compose logs app` (or whatever your deployment's log sink is) to find which request is the culprit. This endpoint only gives you the first glance that decides whether it's worth digging further.
+## Exception Logs
 
-## Exception log
+Exception logs are stored in `sys_exception_log` and share `SysLogController` (module `Log`) with operation logs and login logs, exposing two endpoints:
 
-`sys_exception_log` is the third log table, sharing a controller (`SysLogController`, `GET /exception/page` + `DELETE /exception`) with the operation log and login log — but it's written differently. The first two are recorded deliberately by business code; this one is caught automatically by the global exception filter `ExceptionLogFilter` when an **unhandled exception** bubbles up.
+- `GET /api/v1/sys/log/exception/page`: Queries exception logs in reverse chronological order with pagination.
+- `DELETE /api/v1/sys/log/exception`: Clears all exception logs (a physical, irreversible delete; the clear action itself is recorded in the operation log).
+
+Unlike operation logs written explicitly by business code, exception logs are captured automatically by the global `ExceptionLogFilter` whenever an unhandled exception occurs:
 
 ```csharp
 internal sealed class ExceptionLogFilter(ILogService logService) : IAsyncExceptionFilter
 {
     public async Task OnExceptionAsync(ExceptionContext context)
     {
-        if (context.Exception is AdminException) return;   // business exceptions never enter this table
+        if (context.Exception is AdminException) return; // Business exceptions are not written to the exception log table
 
-        await logService.RecordExceptionAsync(new ExceptionLogEntry { /* method/path/trace id/type/message/stack */ });
-        // deliberately doesn't set ExceptionHandled — the exception still bubbles to the framework's 500, response and stack behavior unchanged
+        await logService.RecordExceptionAsync(new ExceptionLogEntry { /* method, path, TraceId, exception type, message, stack trace */ });
+        // ExceptionHandled is intentionally left false so the framework still returns 500 normally
     }
 }
 ```
 
-Two deliberate boundaries that are easy to miss reading the code:
+Key behaviors to keep in mind when working with exception logs:
 
-- **`AdminException` is explicitly skipped.** A business exception is an expected branch — its envelope already carries an `ErrorCode`; it's not a defect. Letting it into the exception table would just drown real crashes in noise.
-- **The filter never swallows the exception.** It doesn't set `ExceptionHandled` — the request still 500s, the stack still bubbles the same way it always did. This layer only leaves a trace on the side; it doesn't change the existing exception-handling flow. Writing the log is itself best-effort: `RecordExceptionAsync` swallows its own internal failures, so a logging failure on the way to handling a crash can never mask the original exception.
+- **Expected business exceptions are skipped**: Deliberately thrown `AdminException` instances represent normal business branches (already carrying an explicit `ErrorCode` in the response) and are excluded so they do not drown out genuine crashes.
+- **Original error handling is preserved**: The filter does not set `ExceptionHandled`, so requests still follow standard 500 error handling. Persisting the log record is itself fault-tolerant and never masks the original exception if the write fails.
+- **Length truncation and sensitive-data protection**: Messages are truncated to 2000 characters and stack traces to 8000 characters. **Request and response bodies are never recorded**, preventing plaintext passwords, tokens, or other secrets from landing in the database.
+- **Correlation with application logs**: Every record stores `TraceId` (matching `HttpContext.TraceIdentifier`). Searching that ID in your application logs reconstructs the complete request context before and after the failure.
 
-Persisted fields are length-truncated — 2000 characters for the message, 8000 for the stack trace — and **only the exception itself is recorded, never the request or response body** (a response body can carry a plaintext password or token, a line the kernel guards just as hard elsewhere, same as the login log). Clearing is a hard delete, unrecoverable, and the action itself gets written to the operation log — who cleared the exception table and when leaves its own trace.
+## Cache Flushing
 
-When triaging one exception record, start with its trace ID (`TraceId`, i.e. `HttpContext.TraceIdentifier`). It's shared with that same request's application logs, so searching it there strings together everything the front and back end actually did around the crash, instead of guessing from the stack trace alone.
+`CacheController` (route prefix `/api/v1/sys/cache`, module `Cache`) provides four targeted flush endpoints, all protected by `[RolePermission]` and audited via `[OperationLog]`:
 
-## Cache management
+| Endpoint | Effect | Return value |
+| --- | --- | --- |
+| `POST /api/v1/sys/cache/flush-auth` | Clears permission and data-scope caches for all users | Number of users cleared |
+| `POST /api/v1/sys/cache/flush-dict` | Clears all dictionary item caches | Number of dictionary types cleared |
+| `POST /api/v1/sys/cache/flush-config` | Clears all system configuration caches | Number of config keys cleared |
+| `POST /api/v1/sys/cache/rebuild-portal` | Increments the menu cache version so all users' portal menu and module caches become invalid immediately | New incremented version number |
 
-All four `CacheController` endpoints **clear**, they don't **inspect**: flush every user's permission/data-scope cache, flush the dict cache, flush the config cache, and bump the portal-menu generation (old cache entries stop being read and get reclaimed by TTL). There's no key-browsing endpoint and no value-reading endpoint — that's a deliberate gap, not something left unfinished:
-
-- The default `MemoryCacheProvider` wraps `IMemoryCache`, which has no supported way to enumerate keys in the first place — key browsing would always be empty on a zero-config deployment anyway.
-- Cache keys and values are both off-limits to touch. Keys embed PII like phone numbers and IPs; values can be plaintext verification codes or one-time tokens. Listing keys is already a leak, and reading values would hand an admin a backdoor around the normal flow for viewing an OTP.
+Here is how portal cache invalidation bumps the version counter:
 
 ```csharp
 public virtual Task<long> RebuildPortalAsync(CancellationToken cancellationToken = default) =>
-    // bump the generation counter — old portal:* keys stop being read and get reclaimed by TTL, same mechanism RbacService uses on authorization changes
+    // Increment the menu cache version; older keys are no longer read and expire naturally by TTL
     cache.IncrementAsync(CacheKeys.PortalGeneration, cancellationToken: cancellationToken);
 ```
 
-Normal authorization, dictionary, and configuration writes invalidate their caches automatically. These four actions mainly cover out-of-band changes such as direct database edits. Each frontend button requires confirmation and reports the number of cleared entries. If the page is still stale after clearing the matching type, continue with the database and application logs; the cache is unlikely to be the cause.
+Normal changes made through the admin UI or built-in services invalidate their caches automatically. These endpoints are intended for forced refreshes after manual database edits or during troubleshooting. If the UI still displays stale data after flushing the relevant cache, the cause is usually outside the cache—check the database and application logs next.
 
-::: tip The kernel has no field-level change log (a DiffLog)
-The kernel records request-level operation logs and row-level audit fields, but it does not retain complete before-and-after field snapshots. Applications that require field-level auditing can wire up SqlSugar's `Aop.OnDiffLogEvent` and decide which entities, fields, and retention period belong in that log.
+The cache module supports flushing only and deliberately omits key-listing or value-reading endpoints for two reasons:
+
+- The default in-memory cache (`IMemoryCache`) does not support safely enumerating all keys.
+- Cache keys can embed sensitive identifiers such as phone numbers or IP addresses, and cache values can contain plaintext verification codes or one-time tokens; exposing read endpoints would introduce security risks (see [Security Hardening](/backend/security-hardening)).
+
+## Disabling Ops Modules as Needed
+
+Server monitoring, cache flushing, and log management are independent auxiliary modules. If you prefer not to expose some of them in production, disable them by name under `TenonAdmin:Api:DisabledModules`:
+
+```json
+{
+  "TenonAdmin": {
+    "Api": {
+      "DisabledModules": ["Monitor", "Cache"]
+    }
+  }
+}
+```
+
+The `/health` and `/health/ready` probes are mapped independently and remain unaffected by `DisabledModules`.
+
+::: tip No built-in field-level change log (DiffLog)
+The kernel provides request-level operation logs and row-level audit fields, not automatic before-and-after snapshots of every column. If compliance requires field-level change tracking, hook into SqlSugar's `Aop.OnDiffLogEvent` and define the audited entities, fields, and retention policy for your application.
 :::

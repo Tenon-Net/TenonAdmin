@@ -1,22 +1,10 @@
-# Talking to the backend: response contract and error codes
+# Response Contract and Error Codes
 
-A backend response arrives in one of two shapes, but a caller only ever wants one outcome: a usable value, or an error it can catch. The one function that reconciles them is `unwrap` — it resolves every response into a `T`, or throws an `ApiError`.
+Backend responses follow either the structured business envelope or standard ASP.NET Core `ProblemDetails`. In `src/api/index.ts`, `web-react/` exports four helpers—`unwrap`, `ApiError`, `pageParams`, and `toPage`—that normalize every HTTP response into one of two outcomes: ready-to-use typed data, or an `ApiError` that can be translated into a localized message.
 
-How a request goes out with its types and token belongs to the [request layer](/frontend-react/request); this picks up the moment a response lands back in your hands.
+## Unwrapping Responses: `unwrap` and `ApiError`
 
-> Prerequisite: make the [position request in the tutorial](/frontend-react/getting-started#_4-add-the-real-endpoint-and-its-types) succeed once.
-
-## Observe one success and one failure
-
-Open the position response in the network panel. On success, the HTTP 200 JSON envelope contains `code: 0`, while the component receives the paged object inside `data`. Switch the browser network panel to Offline and click Refresh; the page enters `catch` and gives the result of `translateError(e)` to `Alert`.
-
-The business component handles only two paths: render typed data, or catch a displayable error. `unwrap` and `ApiError` reduce the raw response shapes to those outcomes.
-
-## `unwrap` and `ApiError`
-
-The API functions in `web-react/src/api/index.ts` are hand-written. `gen:api` only produces the types in `schema.d.ts`; the bodies you write yourself, and almost all of them end in `.then(r => unwrap<T>(r))`. Here `r` is the raw result `client.GET/POST(...)` resolves to, always shaped `{ data, error, response }` — that is openapi-fetch's own convention, not something TenonAdmin invented. Paged endpoints end in `toPage`, which still calls `unwrap` internally. Only file downloads differ: they use `parseAs: 'blob'`, so the response is not an envelope at all and a plain `response.ok` check is enough.
-
-`unwrap` is the single place that tolerates both response shapes. It collapses both into one `T`, or one thrown `ApiError`:
+Every `openapi-fetch` call resolves to `{ data, error, response }`. Most API functions in `web-react/src/api/index.ts` end with `.then((r) => unwrap<T>(r))`:
 
 ```ts
 export function unwrap<T>(res: { data?: unknown; error?: unknown; response: Response }): T {
@@ -39,14 +27,15 @@ export function unwrap<T>(res: { data?: unknown; error?: unknown; response: Resp
 }
 ```
 
-The two shapes map onto the two backend layers:
+`unwrap` handles both backend response formats:
 
-- **Business envelope**: `Result<T>`, shaped `{ code, msgKey, args, data }`. A 2xx normal response uses it, and so do business-level failures like missing permission (403) or an invalid token (401). The test is simple: `code !== 0` throws an `ApiError` carrying the backend's numeric code and `msgKey`.
-- **ProblemDetails**: ASP.NET's own error shape, `{ title, detail, ... }`, with no `code` field. It stands for the cases where business code never ran and the framework cut the request off first — model validation failure (400), an unhandled exception (500). These get wrapped into an `ApiError` built from the HTTP status plus `title`/`detail`.
+- **Business envelope (`Result<T>`)**: shaped as `{ code, msgKey, args, message, data }`. Both 2xx responses and business-level rejections such as 401, 403, and 429 use this format. When `code === 0`, `unwrap` returns `env.data`; otherwise it throws an `ApiError` carrying `code`, `msgKey`, and `args`.
+- **Framework `ProblemDetails`**: shaped as `{ title, detail, ... }` without a numeric `code`, typically returned on model validation failures (400) or unhandled server exceptions (500). `unwrap` wraps the HTTP status code and `title`/`detail` into an `ApiError`.
+- **Malformed contract guard**: if the body is not an object or lacks a numeric `code`, `unwrap` throws `Malformed API response` so invalid payloads are never passed to a view as data.
 
-Both the Vue and React templates expose a broken contract at this boundary. When the body is not an object, or the envelope's `code` is not a number, `unwrap` throws `Malformed API response` instead of returning an ill-shaped value as `data`.
+File downloads (such as Excel exports) return binary streams rather than JSON envelopes, so they bypass `unwrap` and use `parseAs: 'blob'` paired with the internal `unwrapDownload` helper. If the backend instead responds with a JSON error envelope (for example, when exported row counts exceed the limit), `unwrapDownload` parses it and throws an `ApiError` instead of saving the error JSON as an `.xlsx` file.
 
-`ApiError` carries enough to both display and branch on programmatically:
+### `ApiError` Shape and Handling in Views
 
 ```ts
 export class ApiError extends Error {
@@ -63,24 +52,34 @@ export class ApiError extends Error {
 }
 ```
 
-The view catches it like this:
+Standard pattern for catching and displaying API errors in a page component:
 
 ```tsx
-try {
-  await userApi.remove(id)
-} catch (e) {
-  message.error(translateError(e))
+import { App } from 'antd'
+import { userApi } from '@/api'
+import { translateError } from '@/utils/error'
+
+const { message } = App.useApp()
+
+async function handleRemove(id: ApiId) {
+  try {
+    await userApi.remove(id)
+    message.success(t('common.deleteSuccess'))
+  } catch (e) {
+    message.error(translateError(e))
+  }
 }
 ```
 
-How `translateError` turns `e` into that Chinese or English line is the subject of "Turning an error code into text" below.
+## Pagination Helpers and Custom Module APIs
 
-## Paging helpers: `pageParams` / `toPage`
-
-Every list endpoint repeats the same two conversions, so they are factored out:
+To keep paginated table queries consistent across pages, `web-react/src/api/index.ts` exports two pagination helpers:
 
 ```ts
-export const pageParams = (p: { page: number; pageSize: number }) => ({ Current: p.page, Size: p.pageSize })
+export const pageParams = (p: { page: number; pageSize: number }) => ({
+  Current: p.page,
+  Size: p.pageSize,
+})
 
 export function toPage<T>(res: Parameters<typeof unwrap>[0]): { items: T[]; total: number } {
   const p = unwrap<PagedList<T>>(res)
@@ -91,36 +90,62 @@ export function toPage<T>(res: Parameters<typeof unwrap>[0]): { items: T[]; tota
 }
 ```
 
-- **Request direction**: the frontend's `{ page, pageSize }` becomes the backend record's PascalCase `{ Current, Size }`. ASP.NET binding is actually case-insensitive on names, but this repo's convention is Pascal. `...pageParams(p)` spreads into each endpoint's own strongly-typed query object, sitting next to that endpoint's business filters.
-- **Response direction**: the backend's `PagedList<T>` (`{ current, size, total, items }`) becomes `{ items, total }` — exactly the shape `DataTable`'s `request` expects (the layer that isolates pro-components). Along the way `toPage` checks that `items` is an array and `total` a number, throwing `Malformed paged API response` if not.
+- **Request parameters**: `pageParams` converts the frontend `{ page, pageSize }` convention into the backend `{ Current, Size }` query fields so you can spread it directly into query params.
+- **Paged response**: `toPage` unwraps the response, validates the types of `items` and `total`, and returns `{ items, total }`, matching the `fetcher` contract expected by `<DataTable>`.
 
-`unwrap`, `ApiError`, `pageParams`, and `toPage` are all exported together as the seam left for consumers. A consumer writing `api/<domain>.ts` imports from here instead of stuffing endpoints into `index.ts`. `index.ts` is upstream's territory: touch it and you resolve a conflict on every upstream merge. That is why these four exports stay even with no in-repo caller — don't strip them as unused.
+### Writing API Files for Your Own Modules
 
-## The two JSON shapes of a `long` ID
+`src/api/index.ts` holds endpoints for built-in system modules and is updated with upstream releases. When adding your own business module, create a dedicated file under `src/api/` (for example, `src/api/order.ts`) and reuse the client and helpers exported from `@/api`:
 
-IDs from the default snowflake layout still fit within JavaScript's safe-integer range, but an API contract cannot assume that every backend `long` came from that generator. MVC and SignalR share `JavaScriptSafeInt64Converter`: a safe value is written as a JSON number, while an out-of-range value is written as a decimal string; both shapes are accepted on input. OpenAPI therefore describes `long` as `integer|string`, and generated DTO and path-parameter types carry the same union.
+```ts
+import { client } from '@/api/client'
+import { pageParams, toPage, unwrap } from '@/api'
 
-The domain type is `ApiId = number | string`. Do not pass a string ID through `Number()`, `parseInt()`, or unary `+`; those conversions can discard low-order digits before the request is sent. Pass the original value directly as an openapi-fetch path parameter, and use string interpolation only when building a React Router path.
+export interface OrderItem {
+  id: string | number
+  orderNo: string
+  status: number
+}
 
-Values read from `URLSearchParams` already arrive as strings. In `web-react/src/workflow/id.ts`, `normalizeWfId` preserves a valid positive decimal string, `workflowPathId` passes it unchanged to a path parameter, and `wfInstanceDetailPath` uses that same value to build the detail route. An already-unsafe number is rejected because its lost precision cannot be recovered.
+export const orderApi = {
+  page: (p: { page: number; pageSize: number; keyword?: string }) =>
+    client
+      .GET('/api/v1/order/page', {
+        params: { query: { ...pageParams(p), Keyword: p.keyword } },
+      })
+      .then((r) => toPage<OrderItem>(r)),
 
-## Turning an error code into text
+  remove: (id: string | number) =>
+    client
+      .DELETE('/api/v1/order/{id}', { params: { path: { id } } })
+      .then((r) => unwrap<void>(r)),
+}
+```
 
-The `ApiError` that `unwrap` throws carries a numeric `code` and a `msgKey`. Turning those two into a Chinese or English message is the least obvious link in the whole frontend/backend contract.
+## Handling 64-Bit Integer IDs (`ApiId`)
 
-It all rests on one rule: **the backend never ships localized text**. Every business error is a numeric `ErrorCode` defined in `backend/src/TenonAdmin.Core/ErrorCode.cs`, and each enum member is tagged with a `[MsgKey("...")]` dotted path:
+Backend primary keys use C# `long`. To handle values outside JavaScript's safe integer range (`Number.MAX_SAFE_INTEGER`), the backend serializer writes safe values as JSON numbers and out-of-range values as decimal strings, while accepting both formats on input.
+
+In `web-react/`, all primary keys share the `ApiId = number | string` type defined in `src/types/api.ts`. Follow these rules in business code:
+
+- **Never coerce to `number`**: do not call `Number(id)`, `parseInt(id)`, or unary `+id` on a string ID; values beyond the safe integer range will silently lose precision.
+- **Pass through unchanged**: pass `ApiId` values directly to `openapi-fetch` path, query, or body parameters, and use string interpolation when building route paths (such as `/system/user/${id}/detail`).
+- **Read directly from URLs**: values returned by `useParams()` and `URLSearchParams` are already strings and can be used directly as `ApiId`.
+
+## Mapping Error Codes to Localized Messages
+
+TenonAdmin draws a strict line between backend and frontend: **the backend only returns numeric error codes and translation keys, never localized text**. All user-facing error messages are resolved on the frontend.
+
+The backend defines business error codes in `backend/src/TenonAdmin.Core/ErrorCode.cs` and tags them with a dotted `[MsgKey("...")]` path:
 
 ```csharp
-/// <summary>文件超过大小上限;args 可携带 maxSizeMb</summary>
 [MsgKey("error.file.tooLarge")]
 FileTooLarge = 44002,
 ```
 
-Why this way? If the backend returned a translated string, it would first have to know whether this user had switched to English, welding the error code to the language state so neither could change on its own. Instead the backend only gives the code, the frontend looks up the text, and the same error is written once in each of the two dictionaries — translation happens exactly once, and only on the frontend.
+Any enum member without `[MsgKey]` automatically falls back to `error.code.{number}` (for example, `error.code.44099`).
 
-`GetMsgKey()` reflects once on first access and caches the keys into a `FrozenDictionary`. **A code with no `[MsgKey]` falls back to `error.code.{number}`** — an unmapped `44099` yields `error.code.44099`. The point of that fallback is that a missing annotation throws nothing; it just degrades to a string you can still trace.
-
-The frontend's `error.*` namespace maps one-to-one onto those dotted paths, living in `web-react/src/locales/zh-CN.ts` and `en-US.ts`:
+The frontend maintains matching copy under the `error` namespace in `web-react/src/locales/zh-CN.ts` and `en-US.ts`. Project-specific error codes can live in `src/locales/ext/<locale>/error.ts` without modifying the built-in files:
 
 ```ts
 // src/locales/en-US.ts
@@ -128,58 +153,37 @@ error: {
   _fallback: 'Operation failed, please try again',
   file: {
     tooLarge: 'File too large',
-    // ...
   },
 }
 ```
 
-The two sides actually meet in `web-react/src/utils/error.ts`:
+### How `translateError(err)` Resolves Messages
 
-```ts
-export function translateError(err: unknown): string {
-  if (err instanceof ApiError) {
-    if (err.msgKey && te(err.msgKey)) return t(err.msgKey)
-    if (err.message) return err.message
-  }
-  if (err instanceof Error && err.message) return err.message
-  return t('error._fallback')
-}
-```
+`translateError` in `web-react/src/utils/error.ts` converts any error value into a displayable string:
 
-The `te` here is not i18next's built-in `i18n.exists()`; it is a helper in `web-react/src/locales/index.ts`. The difference appears for **subtree keys**. `i18n.exists('error.auth')` returns true for the whole object, after which `t('error.auth')` produces the debug text `key 'error.auth' returned an object instead of string.` The helper additionally requires the resolved value to be a string, so a subtree returns false and error display falls back to backend text. vue-i18n's `te` already has this behavior; the React template supplies it explicitly.
+1. If given a plain numeric error code (such as a cell validation error during Excel import), it looks up the matching translation key in the internal `CODE_MSG_KEY` table.
+2. If given an `ApiError`:
+   - First checks specialized keys that include `args.reason` (such as workflow errors);
+   - Next checks `err.msgKey` and returns `t(err.msgKey)` when `te(err.msgKey)` is true;
+   - If `msgKey` is absent or unmatched but `err.code` exists in `CODE_MSG_KEY`, translates via the numeric code;
+   - Otherwise falls back to the raw `err.message` returned by the backend.
+3. If given a standard `Error` instance, returns `err.message`.
+4. If none of the above matches, returns the generic fallback `t('error._fallback')`.
 
-The full path of a `FileTooLarge` (44002) therefore runs:
+`te(key)` is a helper exported from `web-react/src/locales/index.ts`. In addition to checking key existence, it verifies that the resolved value is a string rather than a nested object, preventing a namespace prefix (such as `error.auth`) from exposing an i18next debug string to users.
 
-1. The backend throws `AdminException(ErrorCode.FileTooLarge)`.
-2. The envelope carries `code: 44002`, `msgKey: "error.file.tooLarge"`, plus a non-localized `message` (a debug fallback only).
-3. `translateError` finds `te('error.file.tooLarge')` → `true` → renders `t('error.file.tooLarge')` → `"文件超出大小限制"` / `"File too large"`.
-
-How an error key is added and how the namespace is organized is no different from any other text key — that is [i18n](/frontend-react/i18n)'s job. A consumer adding text for its own error codes should not edit `zh-CN.ts` either; it drops keys under `locales/ext/<locale>/error.ts`, which deep-merge into the built-in namespace, again conflict-free.
-
-::: warning Adding an error code is one change with two halves
-Say the backend adds `[MsgKey("error.file.duplicateHash")] FileDuplicateHash = 44007`, but nobody adds `error.file.duplicateHash` to `zh-CN.ts` / `en-US.ts`. `te(...)` returns `false`, `translateError` falls back to `err.message`. And `err.message` defaults to the msgKey itself, because the backend sets `Result.Message = message ?? code.GetMsgKey()` and the `ApiError` constructor in turn uses `message ?? msgKey`. So the raw key `error.file.duplicateHash` is what pops on screen.
-
-**Adding a backend `ErrorCode` and adding the matching frontend `error.xxx.yyy` key are two halves of the same change.**
-
-Here is one difference from the Vue side that has to be spelled out: the backend's `ErrorCodeLocaleConsistencyTests` only scans `web/src/locales` — it does **not** cover `web-react/`. Miss a key and no test turns red for the React template; the only symptom is a bare msgKey on screen at runtime. The discipline is tighter on the React side precisely because no safety net catches it for you.
+::: warning Keep frontend translations in sync when adding backend error codes
+When you add a new `ErrorCode` tagged with `[MsgKey("error.order.closed")]` on the backend, forgetting to add `error.order.closed` to both frontend dictionaries causes `translateError` to display the raw `error.order.closed` key. Treat adding the backend error code and updating the frontend translation keys as a single task, and trigger the error once during integration testing to verify the displayed message.
 :::
 
-## Regenerating the contract
+## Syncing the Latest Backend Contract
 
-`web-react/src/api/schema.d.ts` is not hand-written. It is the type set generated from a **running** backend instance by pulling `/openapi/v1.json`. Change a backend endpoint or DTO, and regenerate:
+After adding or modifying backend endpoints or DTOs, keep the backend server running and run this command in `web-react/`:
 
 ```bash
 npm run gen:api
 ```
 
-The word "running" is the whole point. `gen:api` fetches online through openapi-typescript; it does not scan code offline. So the backend has to be up first, with `http://localhost:5100/openapi/v1.json` reachable, before the command has a contract to pull. Start the backend with `dotnet run --project backend/samples/MinimalHost`, or bring up both ends with `dev.bat`.
+`web-react/scripts/gen-api.mjs` fetches the OpenAPI document from `http://localhost:5100/openapi/v1.json` by default and overwrites `src/api/schema.d.ts`. If the backend runs at a different URL, set `TENON_API_TARGET`. Because Node performs the request directly, browser CORS rules do not apply.
 
-::: warning
-`schema.d.ts` is a generated artifact — don't hand-edit it. Any change is overwritten the next time `gen:api` runs. To adjust a type, change the backend endpoint or DTO and regenerate.
-:::
-
-## How to verify a contract change
-
-A complete backend API change produces three observable results: regenerated `schema.d.ts` contains the new path or DTO, its callers pass type checking, and a real request still returns an envelope with a numeric `code`. Trigger one business error as well; the UI should show localized text rather than a raw msgKey or `Malformed API response`. The backend consistency test does not cover React's error keys, so this runtime check is required on this template.
-
-How the envelope itself is assembled on the backend, and where the `Result<T>` that `unwrap` consumes gets wrapped on, belong to the [request pipeline](/backend/request-pipeline) page. `web-react/` and the Vue template talk to the same backend and the same `ErrorCode` set, so this contract layer is isomorphic across both; for why each template keeps its own copy instead of sharing a layer, see [frontend templates](/guide/frontend-templates).
+Run `npm run typecheck` right after regeneration to catch any frontend type mismatches caused by backend schema changes. For how the backend constructs envelopes and handles exceptions, see [Backend Architecture](/backend/architecture) and [Request Pipeline](/backend/request-pipeline).

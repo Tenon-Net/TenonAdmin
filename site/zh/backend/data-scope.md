@@ -1,99 +1,86 @@
 # 多组织数据权限
 
-同一个客户列表，区域负责人可以看到本区域，业务员只能看到自己创建的记录。业务查询不需要为每个角色改写 SQL；内核先把用户的多个角色合并成**生效机构集**，再由全局过滤器裁剪结果。要获得这层保护，业务实体必须带有数据范围锚点，写操作也应走内置仓储。
+同一个客户列表接口，销售员只能看到自己录入的客户，部门主管能看到本部门及下属团队的客户，跨区经理能同时查看华南和华北两个分部。TenonAdmin 通过全局查询过滤器与仓储写路径检查自动完成数据裁剪，业务查询无需按角色手写过滤分支。
 
-## 五种数据范围
+## 五种数据范围与合并规则
 
-这五种类型说的是角色能看到哪些机构的数据，存库时是个 `int`。定义在 `Core/Security/DataScopeType.cs`。
+数据范围配置在角色上（对应表 `sys_role_data_scope`），枚举 `DataScopeType`（`Core/Security/DataScopeType.cs`）定义了五种范围：
 
-| 值 | 类型 | 含义 |
+| 值 | 枚举名 | 业务含义 |
 | --- | --- | --- |
-| 1 | `All` | 全部数据，不受机构约束 |
-| 2 | `Org` | 本机构，仅用户主属机构 |
-| 3 | `OrgAndChildren` | 本机构及以下，主属机构 + 其所有子孙机构 |
-| 4 | `Self` | 仅本人，只看自己创建的数据 |
-| 5 | `Custom` | 自定义机构，显式指定的机构集合 |
+| 1 | `All` | 全部数据，不受机构限制 |
+| 2 | `Org` | 本机构，仅限用户当前主属机构 |
+| 3 | `OrgAndChildren` | 本机构及以下，包含主属机构及其所有子孙机构 |
+| 4 | `Self` | 仅本人，仅限当前用户自己创建的数据 |
+| 5 | `Custom` | 自定义机构，显式指定一组机构 ID |
 
-范围是挂在**角色**上的，表是 `sys_role_data_scope`。一个用户可以有多个角色。多个角色的范围怎么合并成一个？规则是**取最宽**：
+一个用户可以同时拥有多个角色，生效范围按**取并集（取最宽）**的规则合并：
 
-- 任一角色是 `All`，整体就不受限，看全部。
-- 否则把各角色的机构集合并起来。本机构取主属机构，本机构及以下取主属机构加子孙，自定义取指定集合。
-- 任一角色是 `Self`，再附加一个「仅本人」维度，和机构集合取并集，自己创建的数据也能看。
+- 只要任一启用角色是 `All`，该用户就不受机构限制，可查看全部数据。
+- 否则汇总各角色对应的机构 ID 集合：`Org` 加入主属机构，`OrgAndChildren` 展开主属机构及全部下级机构，`Custom` 加入配置的机构集合。
+- 若任一启用角色是 `Self`，再附加「本人创建」维度，与上面的机构集合取并集。
 
-比如某用户身兼两个角色：一个是 `Org`（主属机构是「华东分部」），另一个是 `Custom`（机构集是「华南分部」和「华北分部」）。两个角色都不是 `All`，合并结果就是这三家机构的并集，查询只按这三家机构过滤。这个用户没有 `Self` 角色，看不到「仅自己创建」这层补充数据。
+举例说明不同角色访问同一张客户表时的结果：
 
-## 解析：多角色合并成一个结果
+- **销售员工**：仅拥有 `Self` 角色，只能看到 `CreateUserId` 等于自己的客户。
+- **部门主管**：拥有 `OrgAndChildren` 角色，能看到本部门及其所有下级团队创建的客户。
+- **跨区经理**：身兼两个角色，一个是 `Org`（主属「华东分部」），另一个是 `Custom`（指定「华南分部」与「华北分部」）。合并后的可见范围是这三个分部的并集；由于未分配 `Self` 角色，不包含「仅本人创建」这一补充条件。
 
-`IDataScopeProvider.ResolveAsync(userId)` 把一个用户名下多个角色的范围合并成一个 `DataScopeResult`，这个结果是不可变的。默认实现是 `DataScopeProvider`，它按用户缓存这个结果，授权或机构一变就失效。只有缓存没命中，才会真的聚合查库。
-
-```csharp
-protected virtual async Task<DataScopeResult> ComputeAsync(long userId)
-{
-    // 取用户启用角色
-    var roleIds = ...;
-    if (roleIds.Count == 0) return DataScopeResult.Restricted([], includeSelf: true, userId); // 无角色 → 仅本人
-
-    var scopes = ...;   // 各角色的数据范围配置
-    if (scopes.Any(s => s.ScopeType == DataScopeType.All)) return DataScopeResult.Unrestricted; // 最宽
-    if (scopes.Count == 0) return DataScopeResult.Restricted([], includeSelf: true, userId);    // 有角色未配 → 仅本人
-
-    // 逐角色累加机构集:Org 加主属机构;OrgAndChildren 展开子孙;Self 置 includeSelf;Custom 并入指定集合
-    return DataScopeResult.Restricted(orgSet, includeSelf, userId);
-}
-```
-
-::: tip 安全默认
-没有角色，或者有角色但一个范围都没配，都收敛成「仅本人」，为的是不放大可见面。要是两样都空，机构集是空的、也不含本人，那就是「看不到任何数据」。这是默认拒绝，不是默认放行。
+::: tip 未配置范围时的默认策略
+如果用户没有任何启用角色，或角色未配置任何数据范围，内核会默认收敛为「仅本人」（机构集为空、`IncludeSelf = true`），而不是放开全部数据，避免权限遗漏造成数据泄露。
 :::
 
-`DataScopeResult`（`Core/Security/DataScopeResult.cs`）是不可变值对象，可安全放进缓存跨请求复用：
+## 业务实体如何接入
+
+让一张业务表受多组织数据权限保护，只需两步：
+
+### 第一步：继承带机构归属字段的基类
+
+需要机构隔离且支持软删除的业务表继承 `DataEntity`，需要机构隔离且走物理删除的表继承 `OrgAuditEntity`。两个基类都实现了 `IOrgScoped` 接口并包含归属机构字段 `CreateOrgId`：
 
 ```csharp
-public sealed record DataScopeResult
+[SugarTable("biz_customer")]
+public class Customer : DataEntity
 {
-    public bool IsUnrestricted { get; init; }                       // 不受限:看全部
-    public IReadOnlyCollection<long> OrgIds { get; init; } = [];    // 允许可见的机构 Id 集(按 CreateOrgId 匹配)
-    public bool IncludeSelf { get; init; }                          // 是否附加「仅本人」
-    public long UserId { get; init; }                              // IncludeSelf 为真时比对 CreateUserId
-
-    public static readonly DataScopeResult Unrestricted = new() { IsUnrestricted = true };
-    public static DataScopeResult Restricted(IReadOnlyCollection<long> orgIds, bool includeSelf, long userId) => ...;
+    public string Name { get; set; } = "";
+    public string Phone { get; set; } = "";
 }
 ```
 
-它为什么用 `record` 加 `init` 属性，还让参数名和属性名对齐？为了能被 `System.Text.Json` 正常往返。换成 Redis 缓存做多实例部署的时候，这个结果得先序列化进缓存，再反序列化回来。
+不需要机构隔离的全局表（如字典、系统配置、机构树自身）继续继承 `BaseEntity`，不会受到数据范围过滤器影响。
 
-## 锚点字段：`CreateOrgId`
+### 第二步：通过 `IRepository<T>` 编写普通查询
 
-数据范围过滤是挂在实体的 `CreateOrgId` 字段上的，这个字段记的是**创建者当时所属的机构**。业务表只要继承 `DataEntity` 就有这个字段。类在 `SqlSugar/Entities/DataEntity.cs`。
+业务服务无需手写任何机构判断，正常查询即可：
 
 ```csharp
-public abstract class DataEntity : BaseEntity, IOrgScoped
+public class CustomerService(IRepository<Customer> repo) : ICustomerService
 {
-    [SugarColumn(IsNullable = true, ColumnDescription = "归属机构 Id(数据范围锚点)")]
-    public long? CreateOrgId { get; set; }
+    public Task<List<Customer>> ListActiveAsync() =>
+        repo.AsQueryable()
+            .Where(c => c.Status == 1)
+            .OrderByDescending(c => c.CreateTime)
+            .ToListAsync();
 }
 ```
 
-有些表不需要机构隔离，比如全局字典、机构树自身。它们继续用 `BaseEntity`，不带这个字段，也就不被数据范围过滤。
+请求到达后，内核会自动按当前用户的生效范围在最终 SQL 中追加过滤条件（如 `AND (CreateOrgId IN (...) OR CreateUserId = ...)`）。参考项目 [tenon-example](https://github.com/Tenon-Net/tenon-example) 中的客户列表采用了相同写法，可直接对照实体定义与查询代码。
 
-`CreateOrgId` **不用业务代码赋值**。插入时，审计 AOP 会从当前用户的 `org` claim 自动把它填上。这段在 `SqlSugarSetup.cs` 里。
+### 归属字段 `CreateOrgId` 的自动填充
 
-```csharp
-// CreateOrgId 未指定 → 填当前用户归属机构(数据范围锚点)
-else if (info is { PropertyName: nameof(DataEntity.CreateOrgId),
-                   EntityValue: DataEntity { CreateOrgId: null } }
-         && currentUser.OrgId is { } insOrgId)
-    info.SetValue(insOrgId);
-```
+`CreateOrgId` 记录数据创建时操作人所属的机构，业务代码插入数据时无需手动赋值。`SqlSugarSetup` 中的审计 AOP 会自动从 `ICurrentUser.OrgId`（来自访问令牌的 `org` 声明）读取并填充。
 
-::: warning 锚点不填 = 查不到自己刚插的行
-`CreateOrgId` 要是没被填上，比如绕过了内核的令牌流程、或者用户没有 org claim，这行数据的机构维度可见性就是空的。机构范围的用户于是查不到它。所以审计 AOP 的自动填充，是数据范围能工作的前提。
+::: warning `CreateOrgId` 为空时的可见性
+如果绕过了令牌流程或创建者账号本身未归属任何机构，新插入记录的 `CreateOrgId` 会是 `null`。对于按机构范围（`Org`、`OrgAndChildren`、`Custom`）查询的用户，这类记录不会命中机构集合，因而不可见。请确保需要机构隔离的业务账号均已分配归属机构。
 :::
 
-## 全局过滤器：业务代码零过滤条件
+## 双重保护：查询过滤与写路径守卫
 
-过滤器对所有实现 `IOrgScoped` 接口的实体一次性挂上，也就是 `DataEntity` 及其子类，对所有查询都生效。挂载的位置在 `SqlSugarSetup.cs`。
+数据权限同时覆盖读和写两条路径，避免出现「列表看不见，但拼主键就能改删」的越权漏洞。
+
+### 查询全局过滤器
+
+`SqlSugarSetup` 为所有实现 `IOrgScoped` 接口的实体统一挂载了表过滤器：
 
 ```csharp
 client.QueryFilter.AddTableFilter<IOrgScoped>(e =>
@@ -102,57 +89,67 @@ client.QueryFilter.AddTableFilter<IOrgScoped>(e =>
     || (scope.Current.IncludeSelf == true && e.CreateUserId == scope.Current.UserId));
 ```
 
-三个分支对应三种可见性。不受限时整体恒真，等于不过滤。否则就看 `CreateOrgId` 在不在机构集里。要是启用了「仅本人」，再放行 `CreateUserId == 当前用户` 的行。
+三个分支分别对应不受限、按机构集合匹配、以及按本人创建匹配。
 
-::: details 两个实现细节
-**按接口匹配，不按基类**：SqlSugar 的 `AddTableFilter<T>` 只认接口或精确类型，不认基类。所以锚点字段是通过 `IOrgScoped` 接口暴露的。软删过滤器 `AddTableFilter<ISoftDelete>` 也是一个道理。
-
-**布尔标记写成 `== true`**：`scope.Current` 的三个属性都和实体参数无关。SqlSugar 会先把它们在本地求值成常量，机构集渲染成 SQL 的 `IN`，再拼进 `WHERE`。两个布尔为什么写成 `== true`，不写裸布尔？因为 SqlServer 的谓词上下文不接受裸标量，必须是个比较式。
+::: details 过滤器实现说明
+- **按接口匹配**：SqlSugar 的 `AddTableFilter<T>` 只识别接口或精确实体类型，不按基类匹配，因此框架通过 `IOrgScoped` 接口统一覆盖 `DataEntity` 与 `OrgAuditEntity`。
+- **布尔比较写法**：`scope.Current` 的属性会在本地求值为常量再拼入 SQL。表达式中显式写成 `== true` 是为了兼容 SQL Server，因为 SQL Server 的 `WHERE` 条件不接受孤立的布尔标量。
 :::
 
-有了它，业务代码写最朴素的查询就已经受机构隔离约束：
+### 仓储写路径守卫
+
+SqlSugar 的全局表过滤器只作用于查询（`SELECT`），不会自动作用于按主键执行的更新或删除。为此，`SqlSugarRepository<TEntity>` 在 `UpdateAsync`、`DeleteAsync` 与 `HardDeleteAsync` 执行前内置了写路径范围检查：
+
+1. 针对实现 `IOrgScoped` 的实体，写入前会先执行一次带全局过滤器的存在性查询，确认目标行在当前用户的数据范围内。
+2. 如果目标记录属于其他机构，写入会被直接拒绝并返回 0 行受影响记录。
+
+建议业务服务在修改或删除前仍先调用一次 `repo.GetByIdAsync(id)`，当记录不存在或不在权限范围内时返回明确的业务错误提示。
+
+::: warning 绕过仓储直接写库必须自行校验归属
+如果业务代码没有经过 `IRepository<T>`，而是直接调用 `Db.Updateable`、`Db.Deleteable` 或执行原生 SQL，仓储的写路径守卫不会生效。这类写操作必须先校验目标记录是否属于当前用户的数据范围。
+:::
+
+## 解析缓存与请求上下文
+
+### 范围解析与缓存
+
+`IDataScopeProvider.ResolveAsync(userId)` 负责查询用户角色与机构树，合并生成不可变的 `DataScopeResult` 对象并按用户缓存：
 
 ```csharp
-// 业务服务里:不写任何机构过滤条件
-var orders = await orderRepo.AsQueryable()
-    .Where(o => o.Status == OrderStatus.Pending)
-    .ToListAsync();
-// 实际执行的 SQL 已自动追加:AND (CreateOrgId IN (...) OR CreateUserId = ...)
+public sealed record DataScopeResult
+{
+    public bool IsUnrestricted { get; init; }
+    public IReadOnlyCollection<long> OrgIds { get; init; } = [];
+    public bool IncludeSelf { get; init; }
+    public long UserId { get; init; }
+
+    public static readonly DataScopeResult Unrestricted = new() { IsUnrestricted = true };
+    public static DataScopeResult Restricted(IReadOnlyCollection<long> orgIds, bool includeSelf, long userId) => ...;
+}
 ```
 
-还是这段代码。`All` 范围的用户看到全部待处理订单，`Org` 范围的用户只看到本机构的，`Self` 用户只看到自己建的。差异全都来自请求早期解析出的那个 `DataScopeResult`，业务逻辑一个字都不用改。
+当角色权限、用户角色或机构结构发生变化时，对应缓存会自动失效。`DataScopeResult` 使用 `record` 与 `init` 属性定义，可直接通过 `System.Text.Json` 序列化存入 Redis，在多实例部署下跨节点复用。
 
-参考应用 [tenon-example](https://github.com/Tenon-Net/tenon-example) 的客户列表采用同一写法，可以对照实体基类、查询和角色范围配置查看完整调用路径。
+### 请求内上下文传递
 
-::: warning 写路径守卫
-全局过滤器只管**查询（SELECT）**，不管按主键的 `Updateable` / `Deleteable`。所以仓储 `SqlSugarRepository` 给 `IOrgScoped` 实体的 `UpdateAsync` / `DeleteAsync` 内置了一道写路径守卫。写之前，它先用带范围过滤器的查询确认目标行在当前范围内，越权改删别的机构的行会被拒，返回 0 行。要是绕过仓储、直接走 `Db.Updateable/Deleteable` 这个逃生舱口，这道守卫就管不着了，得自己校验归属。
+生效范围通过 `IDataScopeContext` 传递给全局查询过滤器，不同运行环境使用不同实现：
+
+- **HTTP 请求（`HttpContextDataScopeContext`）**：将 `DataScopeResult` 存储在 `HttpContext.Items` 中。这是因为数据范围是在授权过滤器里解析写入的，如果改用 `AsyncLocal`，在异步过滤器 `await` 之后设置的值无法回传到外层管道，后续控制器与服务查询将读不到该范围；挂载在 `HttpContext.Items` 上则整个请求管道都能稳定读取。
+- **非 HTTP 场景（`DataScopeContext`）**：后台定时任务、启动初始化与种子写入等无 `HttpContext` 的场景回退到基于 `AsyncLocal` 的实现。未显式设置范围时，`Current` 默认返回 `DataScopeResult.Unrestricted`。
+
+::: warning 自定义业务接口勿只挂 `[Authorize]`
+HTTP 请求的数据范围由 `[RolePermission]` 与 `[ActiveSession]` 在授权阶段解析并写入 `IDataScopeContext`。如果自定义业务接口只挂了原生的 `[Authorize]`，不会触发范围写入，查询将落入不受限状态。
 :::
 
-## 如何确认数据范围生效
+## 排查数据范围未生效
 
-用两个范围不同的普通账号请求同一个列表接口，返回数量或记录集合应当不同；超管或 `All` 范围账号应看到完整集合。若结果始终相同，按这三个位置检查：
+用两个数据范围不同的普通账号访问同一列表接口，返回结果应当存在差异；超级管理员或 `All` 范围账号应看到完整数据。如果结果始终一致，请按以下顺序检查：
 
-1. 业务实体是否继承 `DataEntity` 或实现 `IOrgScoped`。
-2. 新增记录的 `CreateOrgId` 是否由审计 AOP 填上。
-3. 端点是否经过 `[RolePermission]`，从而在查询前写入当前请求的 `IDataScopeContext`。
+1. 业务实体是否继承了 `DataEntity` 或 `OrgAuditEntity`（即实现了 `IOrgScoped`）。
+2. 数据库中对应记录的 `CreateOrgId` 是否已正确填充，而非全部为 `null`。
+3. 接口是否挂载了 `[RolePermission]` 或 `[ActiveSession]`，确保请求进入控制器前已写入 `IDataScopeContext`。
+4. 如果列表过滤正常、但更新或删除仍可越权，检查写操作是否绕过 `IRepository<T>` 直接调用了 `Db.Updateable`、`Db.Deleteable` 或原生 SQL。
 
-若查询正确而更新、删除仍能越权，再检查写操作是否绕过了仓储，直接调用 `Db.Updateable` 或 `Db.Deleteable`。
+## 扩展与替换
 
-## 上下文载体：为什么不是 `AsyncLocal`
-
-生效范围通过 `IDataScopeContext` 在请求内传递。`Current` 永远不是 null，**没有显式设置就是不受限**。这个口子是留给系统和可信上下文的，比如启动、种子、自检。认证请求不一样，它必须在查询之前显式解析、写入，这一步由授权管道保证。
-
-内核为它提供了两个实现，取决于是否有 HTTP 上下文：
-
-- **`HttpContextDataScopeContext`**（AspNetCore 层，HTTP 路径）：用 `HttpContext.Items` 存当前请求的范围。
-- **`DataScopeContext`**（SqlSugar 层，非 HTTP 回退）：基于 `AsyncLocal`，供后台/自检等无 HTTP 的场景使用。
-
-HTTP 路径**刻意不用 `AsyncLocal`**，原因写在 `HttpContextDataScopeContext.cs`：
-
-> 授权过滤器是 MVC 管道的被调用方，其内部 `await` 之后设置的 `AsyncLocal` 不会回流到管道上游（经典陷阱），动作里的查询将读不到。`HttpContext.Items` 挂在请求对象上、全管道稳定可见，无此问题。
-
-翻成大白话：范围写入的地方是授权过滤器，读取的地方是更靠后的业务动作，`AsyncLocal` 只顺着执行流往下走，写在过滤器这层的值，传不到后面的动作里。`HttpContext.Items` 不吃这一套，它挂在请求对象本身上，写一次，全管道随时读得到同一份，所以这里必须选 `Items`，不能用 `AsyncLocal`。
-
-## 扩展点
-
-`IDataScopeProvider` 是替换点。默认实现聚合的是 `sys_role_data_scope`。典型的替换是换一个隔离维度，比如按租户隔离。`ResolveAsync` 和内部的 `ComputeAsync` 都是 `virtual`，只覆写其中一步也行。按内核的可替换性约定，消费方在 `AddTenonAdmin()` 之前注册自己的 `IDataScopeProvider` 就能接管，不用 fork。
+如果业务需要按其他维度隔离（例如多租户字段或项目组），可以替换 `IDataScopeProvider` 的默认实现。`DataScopeProvider` 的 `ResolveAsync` 与 `ComputeAsync` 均为 `virtual` 方法，既可以继承它只覆写计算逻辑，也可以完全重新实现，并在 `AddTenonAdmin()` 之前注册接管，详见[服务替换](/zh/backend/replaceability)。

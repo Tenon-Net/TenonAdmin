@@ -1,98 +1,205 @@
 # IconPicker
 
-> `tenon-naive-iconify-picker` — an offline-first icon picker and renderer for Vue 3 + Naive UI, built on [Iconify](https://iconify.design). tenon publishes it as a standalone npm package and consumes it through just three thin wrappers in the template (current version `^0.1.3`).
+`IconPicker` (`tenon-naive-iconify-picker`) is an offline-first icon picker and renderer for Vue 3 + Naive UI, built on [Iconify](https://iconify.design). It unifies multiple Iconify collections and local SVGs into a single string value and renders registered icons directly from bundled application assets without external network access.
 
 <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0">
   <a href="https://www.npmjs.com/package/tenon-naive-iconify-picker"><img src="https://img.shields.io/npm/v/tenon-naive-iconify-picker?color=cb3837&logo=npm" alt="npm"></a>
   <a href="https://github.com/Tenon-Net/tenon-naive-iconify-picker"><img src="https://img.shields.io/github/stars/Tenon-Net/tenon-naive-iconify-picker?logo=github" alt="GitHub"></a>
 </div>
 
-The menu table has an `icon` field: put a string in it and the sidebar, breadcrumb, and buttons can draw the matching icon. Picking an icon, storing it, and rendering it — tenon hands all three to this package. It's offline-first: icons render from local data bundled into the app, with no requests to Iconify's online API. This page is about the package itself — its value contract, how to add icon sets, how to drop in local SVGs, and how to translate its copy. How icons are registered app-wide in tenon and how `AppIcon` renders them across the site belongs to the [Appearance & Icons](/frontend/appearance) page; the integration conventions aren't repeated here.
+## Installation and Environment Requirements
 
-## Picking an icon in menu management
+TenonAdmin's `web/` template comes with this package pre-installed along with i18n and startup wrappers, ready to use out of the box. To install it in another Vue 3 + Naive UI project:
 
-Only three files in the template touch this package, all under `web/src`:
-
-- `setupIcons()` in `lib/icons.ts`, called once in `main.ts`, registers the offline icon sets and local SVGs globally;
-- `components/IconPicker/index.vue` is the picker, used on the menu `icon` field under **System → Menu Management**;
-- `components/AppIcon.vue` is the renderer — every icon drawn across the site goes through it.
-
-The menu-management page (`web/src/views/system/menu/index.vue`) ties the two ends together: pick with the picker in the form, display with the renderer in a table column.
-
-```vue
-<!-- form: pick an icon and store it in form.icon -->
-<IconPicker :model-value="form.icon ?? ''" @update:model-value="(v: string) => (form.icon = v)" />
-
-<!-- table column: draw the stored string -->
-<AppIcon :icon="row.icon" :size="18" />
+```bash
+npm i tenon-naive-iconify-picker
 ```
 
-The `v-model` value (written here as `model-value`) is just **a string**, shaped like `ph:house-duotone` — i.e. `prefix:icon-name`; a local SVG is `local:icon-name`. That string goes into the database's `icon` field as-is, and handing it back to `AppIcon` renders it. The whole contract is this one line: one field stores one string, and both the picker and the renderer understand it.
+Environment and dependency requirements:
 
-tenon's picker wrapper doesn't pass `collections` again — `setupIcons()` already registered them globally, so it just reuses them; it does only one thing the package itself doesn't handle: computing vue-i18n copy into `labels` and injecting it (see below).
+- **Peer dependencies**: `vue ^3.3`, `naive-ui ^2.34`, `@iconify/vue ^4 || ^5`.
+- **Styles**: injected automatically by the package—no manual CSS import required.
+- **Mount position**: place the picker inside Naive UI's `<n-config-provider>` so it inherits light/dark themes and accent tokens properly.
+- **Runtime environment**: relies on browser APIs and renders on the client side only.
 
-## What offline-first means
+## Value Format and Basic Usage
 
-"Offline-first" doesn't mean the component runs offline — it means **the icon sets you register render only from the local data bundled into your build, and never touch `api.iconify.design`**. Each set (`@iconify-json/<prefix>`) is a separate lazy-loaded chunk in your build, pulled in only the first time you open its tab or first render an icon from it.
+Both the picker and renderer share a single-string contract, so database columns and form fields only store one string:
 
-The cost is size: every set you register adds a chunk, and big sets aren't cheap (Phosphor ≈ 946 KB gz, Lucide ≈ 85 KB gz), so register on demand rather than dumping them all in at once. In return, in a deployment with no internet or restricted egress, icons behave exactly as they do online. The package also keeps one online fallback: type an unregistered Iconify name by hand and it loads online temporarily when connected — that's for emergencies, not the norm.
+| Source | Format | Examples |
+| --- | --- | --- |
+| Iconify collection | `prefix:icon-name` | `lucide:home`, `ph:house-duotone`, `ep:setting`, `ant-design:home-outlined` |
+| Local custom SVG | `local:filename` | `local:star` (maps to `src/assets/svg/star.svg`) |
 
-## Registering more icon sets
+### Using in the TenonAdmin Template
 
-`setupIconPicker` is the package's single configuration entry point — configure every set at once. tenon's `setupIcons()` is one wrapper around it (`web/src/lib/icons.ts`):
+The template provides two lightweight wrappers under `web/src/`:
+
+- `@/components/IconPicker/index.vue`: reuses the globally registered icon collections and wires in `vue-i18n` labels automatically.
+- `@/components/AppIcon.vue`: renders the common icon subset synchronously and delegates all other icons and local SVGs to the package's `OfflineIcon`.
+
+Picking an icon in a form and rendering it in a table or view looks like this (see `web/src/views/system/menu/index.vue`):
+
+```vue
+<script setup lang="ts">
+import { ref } from 'vue'
+import IconPicker from '@/components/IconPicker/index.vue'
+import AppIcon from '@/components/AppIcon.vue'
+
+const icon = ref('lucide:layout-dashboard')
+</script>
+
+<template>
+  <!-- Pick an icon in a form -->
+  <IconPicker v-model="icon" />
+
+  <!-- Render the icon in a page or table column -->
+  <AppIcon :icon="icon" :size="18" />
+</template>
+```
+
+### Using in a Standalone Project
+
+In standalone projects, import `IconPicker` and `OfflineIcon` directly from the package:
+
+```vue
+<script setup lang="ts">
+import { ref } from 'vue'
+import { IconPicker, OfflineIcon } from 'tenon-naive-iconify-picker'
+
+const icon = ref('lucide:home')
+</script>
+
+<template>
+  <IconPicker v-model="icon" />
+  <OfflineIcon :icon="icon" :size="18" />
+</template>
+```
+
+## Registering Built-in Icon Sets
+
+Without any manual registration, the package includes and enables the `lucide` collection by default so it works immediately after installation. To enable multiple collections or choose a default tab, register them once at startup (for example, in `main.ts`).
+
+### Standalone Registration Example
 
 ```ts
 import { setupIconPicker } from 'tenon-naive-iconify-picker'
 
 setupIconPicker({
   collections: [
-    { prefix: 'ph', name: 'Phosphor', loader: () => import('@iconify-json/ph/icons.json').then((m) => m.default) },
     { prefix: 'lucide', name: 'Lucide', loader: () => import('@iconify-json/lucide/icons.json').then((m) => m.default) },
-    // one more set: first npm i @iconify-json/<prefix>, then add a loader line with the same prefix
+    { prefix: 'ph', name: 'Phosphor', loader: () => import('@iconify-json/ph/icons.json').then((m) => m.default) },
   ],
-  preloadPrefix: 'ph', // warm this set on first paint so icons are there the moment the menu opens, no waiting on lazy-load
+  preloadPrefix: 'lucide', // Preload the default collection at startup so the picker opens immediately
 })
 ```
 
-Each collection is a tab in the picker, and the first in `collections` is the one open by default (`ph` in tenon). Browse the sets you want at [icon-sets.iconify.design](https://icon-sets.iconify.design), note the `prefix`, and install the matching `@iconify-json/<prefix>`. Stored values carry the prefix (`ant-design:home-outlined`), so no matter which tab you originally picked from, `AppIcon` can always match it.
+### Registration in the TenonAdmin Template
 
-If you **never call** `setupIconPicker` at all, the package ships one Lucide set as a fallback (it lists `@iconify-json/lucide` as a runtime dependency), usable on import — tenon doesn't take that default path, instead explicitly registering four sets: ph / lucide / ep / ant-design.
+In `web/src/lib/icons.ts`, `setupIcons()` registers four collections through `registerCollections`, with `lucide` first as the default open tab in the picker:
 
-## Dropping in your own SVGs
+```ts
+import { lucideCollection, registerCollections, type IconCollection, type IconifyJSON } from 'tenon-naive-iconify-picker'
 
-When a design's icon isn't in any Iconify set, register it as a local SVG. Under Vite, use a glob to read a directory as raw strings; the filename (minus `.svg`) becomes the icon name:
+const collections: IconCollection[] = [
+  lucideCollection,
+  { prefix: 'ph', name: 'Phosphor', loader: () => import('@iconify-json/ph/icons.json').then((m) => m.default as IconifyJSON) },
+  { prefix: 'ep', name: 'Element Plus', loader: () => import('@iconify-json/ep/icons.json').then((m) => m.default as IconifyJSON) },
+  { prefix: 'ant-design', name: 'Ant Design', loader: () => import('@iconify-json/ant-design/icons.json').then((m) => m.default as IconifyJSON) },
+]
+
+registerCollections(collections)
+```
+
+To add or remove an icon collection:
+
+1. Find the collection's `prefix` on [icon-sets.iconify.design](https://icon-sets.iconify.design).
+2. Run `npm i -D @iconify-json/<prefix>` to install its data package (or uninstall it when removing).
+3. Add or remove the matching `{ prefix, name, loader }` entry in `collections`.
+
+Each collection is bundled into its own lazy-loaded chunk and loaded only when the user opens its tab or renders an icon from it for the first time. Because large sets add noticeable bundle size (for example, Phosphor is ~946 KB gzipped and Lucide is ~85 KB gzipped), register only the sets your project actually uses.
+
+## Adding Local SVG Icons
+
+Custom designer SVGs can be registered as local icons. Use Vite's `import.meta.glob` to load raw SVG strings in bulk and pass them to `registerLocalIcons`:
 
 ```ts
 import { registerLocalIcons } from 'tenon-naive-iconify-picker'
 
 registerLocalIcons(
-  import.meta.glob('/src/assets/svg/*.svg', { query: '?raw', import: 'default', eager: true }),
+  import.meta.glob('/src/assets/svg/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>,
 )
-// src/assets/svg/star.svg  ->  stored as local:star
 ```
 
-tenon folds this step into `setupIcons()`'s `localIcons` option, scanning `web/src/assets/svg/*.svg` — drop an SVG into that directory, restart dev, and it shows up on the picker's "Local" tab.
+- The filename without `.svg` becomes the icon name—for example, `src/assets/svg/star.svg` registers as `local:star`.
+- In the TenonAdmin template, `setupIcons()` scans `web/src/assets/svg/*.svg` automatically. Drop a new SVG into that directory and restart the dev server to see it in the picker's "Local" tab.
 
-## Copy and localization
+## Offline and Air-Gapped Environments
 
-The package carries **no i18n framework of its own**: every visible label in the picker comes from a single `labels` object (English by default), and you override just the keys you need. tenon's picker wrapper computes vue-i18n copy into `labels` and passes it in (`web/src/components/IconPicker/index.vue`); wrapped in a `computed`, the picker's copy switches along with the language:
+All registered Iconify collections and local SVGs are bundled into your app's static assets and render completely offline without contacting `api.iconify.design` or any other external host.
+
+The TenonAdmin template adds two extra optimizations for intranet deployments (see `web/src/lib/icons.ts`):
+
+1. **Block external fallback requests for unregistered icons**: at startup, `_api.setFetch(() => Promise.resolve(new Response('', { status: 404 })))` intercepts misses so air-gapped environments never wait on external network timeouts.
+2. **Pre-bundle the common first-paint icon subset**: `npm run dev` and `npm run build` automatically run `npm run gen:icons`, scanning source files and `web/scripts/icon-manifest.json` to generate `src/assets/icons.generated.json` and register it synchronously on startup. Menus render immediately without loading a full icon set upfront. If you add new icons in backend menu seed data, list them in `web/scripts/icon-manifest.json` as well.
+
+::: warning Do not rely on the "Online" tab for production menus
+The picker's "Online" tab lets you enter an unregistered Iconify name manually for temporary use. Those icons are not bundled locally and will fail to render in offline or air-gapped environments. For production menus, always pick from registered icon sets or the "Local" tab.
+:::
+
+## Label Overrides and Internationalization
+
+The package has no dependency on any i18n library and displays English labels by default. Pass a custom `:labels` object to override UI text:
 
 ```vue
-<IconPicker v-model="icon" :labels="{ placeholder: 'Choose an icon', title: 'Icon' }" />
+<IconPicker
+  v-model="icon"
+  :labels="{
+    placeholder: 'Select an icon',
+    title: 'Pick Icon',
+    search: 'Search icon names',
+  }"
+/>
 ```
 
-Overridable keys: `placeholder` / `title` / `search` / `local` / `online` / `onlinePlaceholder` / `use` / `offlineHint` / `loading` / `empty` / `more` (which carries a `{n}` placeholder, replaced with the count at render time).
+All supported label keys:
 
-## Using it outside tenon
+- `placeholder`: input placeholder text
+- `title`: modal title
+- `search`: search input placeholder
+- `local`: "Local" tab label
+- `online`: "Online" tab label
+- `onlinePlaceholder`: online-input placeholder
+- `use`: "Use" button label
+- `offlineHint`: offline-mode hint text
+- `loading`: collection loading text
+- `empty`: empty search result message
+- `more`: overflow notice; must include the `{n}` placeholder, which the component replaces with the remaining count at render time
 
-It's a standalone package, so it also installs into any other Vue 3 + Naive UI project. It doesn't bundle Vue or Naive UI, providing them as peer dependencies: `vue ^3.3`, `naive-ui ^2.34`, `@iconify/vue ^4 || ^5`; styles are injected by the component automatically, with no separate CSS import. Browser-only (it uses `navigator.onLine` and `v-html`), and the picker must sit inside the app's `<n-config-provider>` for the theme variables to resolve.
+In the TenonAdmin template (`web/src/components/IconPicker/index.vue`), a `computed` maps `vue-i18n` messages into `labels` so copy updates immediately on locale switch. Pass `'{n}'` literally for `more` so `vue-i18n` does not consume the placeholder early:
 
-```bash
-npm i tenon-naive-iconify-picker
+```ts
+const labels = computed(() => ({
+  placeholder: props.placeholder || t('iconPicker.placeholder'),
+  title: t('iconPicker.title'),
+  search: t('iconPicker.search'),
+  local: t('iconPicker.local'),
+  online: t('iconPicker.online'),
+  onlinePlaceholder: t('iconPicker.onlinePlaceholder'),
+  use: t('iconPicker.use'),
+  offlineHint: t('iconPicker.offlineHint'),
+  loading: t('common.loading'),
+  empty: t('iconPicker.empty'),
+  more: t('iconPicker.more', { n: '{n}' }),
+}))
 ```
 
-## Checks after integration
+## Verification and Full API
 
-Pick a built-in icon in the menu form and save it; the sidebar and table preview should render the same stored string. Then add `src/assets/svg/check.svg`, restart the dev server, and confirm that `local:check` appears. Finally, switch the browser network panel to offline and reload. Registered icons and local SVGs should still render; only an unregistered online-fallback icon may fail. These checks cover the storage contract, local SVG registration, and the offline boundary.
+Verify integration with three quick checks:
 
-For the full props list (`collections` / `localIcons` / `cap` / `clearable`, etc.), the `OfflineIcon` API, and SSR/Nuxt notes, see the [package README](https://github.com/Tenon-Net/tenon-naive-iconify-picker/blob/main/README.zh-CN.md).
+1. Pick a built-in icon in the menu form and save; confirm the sidebar, table, and form all display the same stored string consistently.
+2. Add an `.svg` file under `src/assets/svg/` and restart the dev server; confirm `local:<filename>` appears in the "Local" tab.
+3. Switch browser DevTools to Offline mode and reload; confirm registered icons and local SVGs still render cleanly.
+
+For how icons integrate with the template's theme and layout, see [Theme, Icons & Built-in Components](/frontend/appearance). For the complete props reference (`collections`, `localIcons`, `cap`, `clearable`, and more) and `OfflineIcon` API, see the [tenon-naive-iconify-picker README](https://github.com/Tenon-Net/tenon-naive-iconify-picker/blob/main/README.zh-CN.md).

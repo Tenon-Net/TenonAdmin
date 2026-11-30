@@ -1,122 +1,134 @@
-# 架构分层与包依赖
+# 架构分层与项目结构
 
-大多数项目只需要安装 `TenonAdmin` 元包，再调用 `AddTenonAdmin()`。只有准备单独使用数据层、接入可选能力，或者排查依赖冲突时，才需要关心各个包如何分层。五个核心包只向下依赖；Redis、Excel 和四个登录包组成六个仅依赖 `Core` 的轻量扩展。Workflow 与 Integration 会添加控制器并复用宿主管线，因此都依赖 `AspNetCore`。元包不会自动引入这些可选能力。
+大多数业务项目只需安装 `TenonAdmin` 元包，再调用 `AddTenonAdmin()` 和 `MapTenonAdmin()` 就能跑起完整后台。只有在单独复用数据层、按需接入可选扩展包，或阅读内核源码时，才需要关心各个包的依赖方向与目录布局。
 
-## 核心链条：五个包
+## 包分层与依赖方向
 
-```text
-TenonAdmin.Core        纯契约:接口(I*Provider、I*Service)、Options、Result<T>、ErrorCode、AdminException。
-   ↑                   无 SqlSugar、无 ASP.NET。
-TenonAdmin.SqlSugar    数据层:ISqlSugarClient 单例(SqlSugarScope)、IRepository<>、实体基类、
-   ↑                   CodeFirst DatabaseInitializer、种子运行器。
-TenonAdmin.Services    领域层:实体(Sys*)、*Service 实现、RBAC / 数据范围提供者、事件总线。
-   ↑                   实体定义在这一层,不在 SqlSugar 层。
-TenonAdmin.AspNetCore  宿主集成:AddTenonAdmin / MapTenonAdmin、JWT、[RolePermission] / [ActiveSession]
-                       过滤器、内置控制器、信封 / 异常 / 操作日志过滤器。
-
-TenonAdmin             元包:只引用 AspNetCore。消费方装这一个,即传递引入整条栈。
-```
-
-六个轻量扩展包只依赖 `Core`，核心链不会反向引用它们：
+TenonAdmin 由 5 个核心包和 8 个可选扩展包组成。核心包采用严格的单向依赖，底层不反向引用上层：
 
 ```text
-TenonAdmin.Caching.Redis   可选包:RedisCacheProvider(基于 StackExchange.Redis 的 ICacheProvider 实现),
-                            消费方在 AddTenonAdmin() *之前* 调用 AddTenonAdminRedisCache(configuration) 即可启用。
-TenonAdmin.Auth.WeCom      可选包:企业微信扫码登录的 IExternalAuthProvider 实现。
-TenonAdmin.Auth.DingTalk   可选包:钉钉扫码登录的 IExternalAuthProvider 实现。
-TenonAdmin.Auth.GitHub     可选包:GitHub OAuth App 登录的 IExternalAuthProvider 实现。
-TenonAdmin.Auth.WeChat     可选包:微信开放平台登录的 IExternalAuthProvider 实现。
-TenonAdmin.Excel           可选包:xlsx 读写与带下拉的模板生成,消费方在 AddTenonAdmin() *之前*
-                            调用 AddTenonAdminExcel() 即可启用。
+TenonAdmin.Core        纯契约层：接口、Options、Result<T>、ErrorCode、AdminException
+   ↑                   不依赖 SqlSugar 或 ASP.NET Core
+TenonAdmin.SqlSugar    数据访问层：SqlSugarScope 单例、IRepository<>、实体基类、建表与种子运行器
    ↑
-TenonAdmin.Core
+TenonAdmin.Services    领域服务层：Sys* 系统实体、业务服务实现、RBAC、数据范围与事件总线
+   ↑
+TenonAdmin.AspNetCore  宿主集成层：AddTenonAdmin / MapTenonAdmin、JWT、授权过滤器、内置控制器
+   ↑
+TenonAdmin             元包：只引用 AspNetCore，安装这一个即可传递引入整条核心栈
 ```
 
-上面的六个轻量扩展都只依赖 `Core`。四个登录包只使用 Microsoft.*，不引入厂商 SDK；Redis 和 Excel 只增加各自能力所需的库。`TenonAdmin.Workflow` 与 `TenonAdmin.Integration` 属于宿主级可选包，两者都引用 `TenonAdmin.AspNetCore` 来添加控制器并复用请求管线，并且都要完成各自的注册与 `Use*()` 调用后才会启用。
+可选扩展包不会由元包自动引入，按依赖层级分为两类：
 
-各层职责与依赖方向：
+- **轻量扩展包（仅依赖 `TenonAdmin.Core`）**：`TenonAdmin.Caching.Redis`、`TenonAdmin.Excel`，以及四个第三方登录包（`TenonAdmin.Auth.WeCom`、`TenonAdmin.Auth.DingTalk`、`TenonAdmin.Auth.GitHub`、`TenonAdmin.Auth.WeChat`）。它们不引入完整宿主栈，其中四个登录包仅依赖 `Microsoft.*`，通过标准 `HttpClient` 对接平台接口。
+- **宿主级功能包（依赖 `TenonAdmin.AspNetCore`）**：`TenonAdmin.Workflow`（审批工作流）与 `TenonAdmin.Integration`（系统集成与开放接口）。两者都会注册自己的业务控制器并复用宿主管线，需要完成服务注册并在配置回调中显式启用。
 
-| 包 | 职责 | 依赖 | 第三方运行时依赖 |
+各包职责与运行时依赖汇总如下：
+
+| 包 | 职责定位 | 依赖的内核包 | 第三方运行时依赖 |
 | --- | --- | --- | --- |
-| `TenonAdmin.Core` | 契约、Options、`Result<T>`、`ErrorCode`、`AdminException`、`IIdGenerator` | 无 | 仅 Microsoft.* |
-| `TenonAdmin.SqlSugar` | `SqlSugarScope` 单例、`IRepository<>`、`BaseEntity`/`DataEntity`、CodeFirst、种子 | Core | SqlSugarCore |
-| `TenonAdmin.Services` | `Sys*` 实体、服务实现、RBAC、数据范围、[事件总线](/zh/backend/event-bus) | SqlSugar、Core | SqlSugarCore |
-| `TenonAdmin.AspNetCore` | JWT、授权过滤器、内置控制器、全局过滤器、`AddTenonAdmin` | Services、SqlSugar、Core | Microsoft.AspNetCore.* |
-| `TenonAdmin`（元包） | 聚合入口 | AspNetCore |——|
-| `TenonAdmin.Caching.Redis`（可选） | `RedisCacheProvider`：Redis 版 `ICacheProvider` | 仅 Core | StackExchange.Redis |
-| `TenonAdmin.Auth.WeCom`（可选） | 企业微信扫码登录的 `IExternalAuthProvider` | 仅 Core | 仅 Microsoft.* |
-| `TenonAdmin.Auth.DingTalk`（可选） | 钉钉扫码登录的 `IExternalAuthProvider` | 仅 Core | 仅 Microsoft.* |
-| `TenonAdmin.Auth.GitHub`（可选） | GitHub OAuth App 登录的 `IExternalAuthProvider` | 仅 Core | 仅 Microsoft.* |
-| `TenonAdmin.Auth.WeChat`（可选） | 微信开放平台登录的 `IExternalAuthProvider` | 仅 Core | 仅 Microsoft.* |
-| `TenonAdmin.Excel`（可选） | xlsx 读写与模板生成的 `IExcelReader`/`IExcelWriter`/`IExcelTemplateBuilder` | 仅 Core | MiniExcel、DocumentFormat.OpenXml |
-| `TenonAdmin.Workflow`（可选） | 审批定义、引擎、待办与设计器 API | AspNetCore | Microsoft.AspNetCore.* |
-| `TenonAdmin.Integration`（可选） | 应用凭据、开放接口、出站调用与可靠投递 | AspNetCore | Microsoft.AspNetCore.* |
+| `TenonAdmin.Core` | 接口契约、配置选项、`Result<T>`、`ErrorCode`、`AdminException`、`IIdGenerator` | 无 | 仅 `Microsoft.*` |
+| `TenonAdmin.SqlSugar` | `SqlSugarScope` 单例、`IRepository<>`、`BaseEntity`、`DataEntity`、CodeFirst 建表与幂等种子 | `Core` | `SqlSugarCore` |
+| `TenonAdmin.Services` | `Sys*` 系统实体、业务服务、RBAC 权限、数据范围与[事件总线](/zh/backend/event-bus) | `SqlSugar`、`Core` | `SqlSugarCore` |
+| `TenonAdmin.AspNetCore` | 一键装配入口、JWT 认证、授权与响应过滤器、内置控制器 | `Services`、`SqlSugar`、`Core` | `Microsoft.AspNetCore.*` |
+| `TenonAdmin`（元包） | 聚合入口，引入完整核心栈 | `AspNetCore` | 无 |
+| `TenonAdmin.Caching.Redis`（可选） | 基于 `StackExchange.Redis` 的分布式 `ICacheProvider` | 仅 `Core` | `StackExchange.Redis` |
+| `TenonAdmin.Excel`（可选） | Excel 读写与带下拉选项的模板生成 | 仅 `Core` | `MiniExcel`、`DocumentFormat.OpenXml` |
+| `TenonAdmin.Auth.WeCom`（可选） | 企业微信扫码与网页登录 | 仅 `Core` | 仅 `Microsoft.*` |
+| `TenonAdmin.Auth.DingTalk`（可选） | 钉钉扫码与网页登录 | 仅 `Core` | 仅 `Microsoft.*` |
+| `TenonAdmin.Auth.GitHub`（可选） | GitHub OAuth App 登录 | 仅 `Core` | 仅 `Microsoft.*` |
+| `TenonAdmin.Auth.WeChat`（可选） | 微信开放平台网站应用登录 | 仅 `Core` | 仅 `Microsoft.*` |
+| `TenonAdmin.Workflow`（可选） | 审批流程定义、执行引擎、待办与设计器接口 | `AspNetCore` | `Microsoft.AspNetCore.*` |
+| `TenonAdmin.Integration`（可选） | 应用凭据、开放接口、外部调用与可靠投递 | `AspNetCore` | `Microsoft.AspNetCore.*` |
 
-系统集成使用独立的 `TenonAdmin.Integration` 可选包，依赖 `AspNetCore`，不由元包自动引入。安装包含该模块的发行版本后，在 `AddTenonAdmin` 前调用 `AddTenonAdminIntegration()`，并在内核的配置回调中调用 `UseIntegration()`。应用、凭据和发送任务的操作见[系统集成](/zh/guide/integration)。
-
-## 按使用场景选入口
-
-- **开发完整管理后台**：安装 `TenonAdmin`。它会传递引入完整核心链条，也是快速开始和业务模块示例采用的方式。
-- **只要数据访问能力**：直接安装 `TenonAdmin.SqlSugar`，调用 `AddTenonAdminSqlSugar()`。此时不会注册 JWT、控制器和宿主过滤器。
-- **接入 Redis、外部登录或 Excel**：保留元包，再安装对应可选包，并调用它的注册方法。依赖 `TryAdd` 接管内置接口的注册应放在 `AddTenonAdmin()` 之前。
-- **启用工作流**：额外安装 `TenonAdmin.Workflow`，注册 `AddTenonAdminWorkflow()` 并在 `AddTenonAdmin` 的配置回调中调用 `UseWorkflow()`。元包不会默认启用它。
-
-判断是否选对很直接：完整宿主应能解析内置控制器；只装数据层的容器应能解析 `ISqlSugarClient` 和 `IRepository<>`，却不会出现认证或 MVC 服务。
-
-`TenonAdmin.Caching.Redis` 没有引入新机制，就是把内核那套 `TryAdd` 可替换性套用在缓存提供者上。消费方在 `AddTenonAdmin()` 之前调用 `AddTenonAdminRedisCache(configuration)`。它内部用 `TryAddSingleton` 注册 `RedisCacheProvider`，抢先赢下注册，替换掉内核默认的进程内 `MemoryCacheProvider`。不调用这个方法，或者没把 `TenonAdmin:Cache:Provider` 配成 `Redis`，内核的进程内默认实现照常工作，不受影响。
-
-`TenonAdmin.Excel` 走同一条路：未安装可选包时，三个默认 codec 都会抛 `ErrorCode.ExcelProviderMissing`（`46001`）。安装包并在 `AddTenonAdmin()` 之前调用 `AddTenonAdminExcel()` 后，真实实现才会进入容器。未使用导入导出的项目不需要携带它的运行时依赖。接法见[给自己的实体接导入导出](/zh/guide/import-export)。
-
-::: tip 实体住在 Services，不在 SqlSugar
-数据层只提供 `IRepository<>` 和实体基类，具体的 `Sys*` 业务实体定义在 `TenonAdmin.Services`。原因是依赖方向：实体需要引用领域概念，而数据层不能反过来依赖领域层。
+::: tip 为什么系统实体放在 `TenonAdmin.Services`？
+数据层 `TenonAdmin.SqlSugar` 只负责通用的仓储、实体基类和数据库初始化；具体的 `Sys*` 业务实体需要依赖领域约定，放在 `TenonAdmin.Services` 可以保持数据层的独立性和清晰的单向依赖。
 :::
 
-::: warning 运行时依赖红线
-核心包的第三方运行时依赖只有 SqlSugarCore + Microsoft.*。日志、雪花 ID 这些通常靠三方库（Serilog、Yitter.IdGenerator）的能力，内核都自带了单文件实现（`FileLoggerProvider`、`SnowflakeIdGenerator`），就是为了守住这条线。
+::: warning 核心包依赖约束
+核心包的第三方运行时依赖严格限制为 `SqlSugarCore` 与 `Microsoft.*`。文件日志（`FileLoggerProvider`）和雪花算法发号器（`SnowflakeIdGenerator`）均由内核直接提供轻量实现，避免为消费方引入额外的第三方依赖冲突。
 :::
 
-## 每层一个 `*Setup.cs`
+### 按使用场景选包
 
-每层的 DI 装配是一个静态扩展方法，命名一一对应：
+- **开发完整管理后台**：安装 `TenonAdmin` 元包即可。
+- **仅复用数据访问能力**：安装 `TenonAdmin.SqlSugar` 并调用 `AddTenonAdminSqlSugar()`，不会引入 JWT、MVC 控制器等 Web 组件。
+- **接入 Redis 缓存、Excel 导入导出或第三方登录**：保留 `TenonAdmin` 元包，再安装对应扩展包，并在 `AddTenonAdmin()` **之前**调用对应的注册方法（例如 `AddTenonAdminRedisCache`、`AddTenonAdminExcel`）。具体接入方式见[给自己的实体接导入导出](/zh/guide/import-export)与[外部登录（SSO）](/zh/backend/external-login)。
+- **启用工作流或系统集成**：分别安装 `TenonAdmin.Workflow` 或 `TenonAdmin.Integration`，在 `AddTenonAdmin()` 之前注册对应服务，并在配置回调中调用 `UseWorkflow()` 或 `UseIntegration()`。详情见[系统集成](/zh/guide/integration)。
 
-- `SqlSugarSetup.AddTenonAdminSqlSugar()`：`backend/src/TenonAdmin.SqlSugar/SqlSugarSetup.cs`
-- `ServicesSetup.AddTenonAdminServices()`：`backend/src/TenonAdmin.Services/ServicesSetup.cs`
-- `TenonAdminSetup.AddTenonAdmin()`：`backend/src/TenonAdmin.AspNetCore/TenonAdminSetup.cs`
+## 解决方案目录结构
 
-`AddTenonAdmin` 是完整宿主的组合根：它先绑定配置，再逐层向下调用。普通业务项目只需要这个入口，不必分别调用下层的 Setup。
+`backend/TenonAdmin.slnx` 将后端工程划分为三个目录：
+
+| 目录 | 包含项目 | 说明 |
+| --- | --- | --- |
+| `samples/` | `MinimalHost` | 零配置示例宿主，用于本地快速启动与手工验证 |
+| `src/` | 全部核心包与可选扩展包 | 正式发布到 NuGet 的类库源码 |
+| `tests/` | `TenonAdmin.TestHost`、`TenonAdmin.Tests` | `TestHost` 模拟真实业务宿主，`Tests` 为 xUnit 自动化测试套件 |
+
+如果是初次阅读仓库代码，可以按目标快速定位：
+
+| 目标 | 建议先看 | 说明 |
+| --- | --- | --- |
+| 本地跑起完整后端 API | `backend/samples/MinimalHost/Program.cs` | 查看最小注册与路由映射代码 |
+| 了解业务实体与控制器接入方式 | `backend/tests/TenonAdmin.TestHost` | 演示如何通过 `ApplicationAssemblies` 接入业务模块 |
+| 查看或修改某一层的内置实现 | `backend/src/` 对应包目录 | 按包分层定位契约、数据、领域或 Web 代码 |
+| 运行自动化回归测试 | `backend/tests/TenonAdmin.Tests` | 覆盖鉴权、数据范围、可替换性与多库测试 |
+
+仓库根目录下的构建配置文件统一管理全局设置：
+
+- `backend/Directory.Packages.props`：开启集中式包版本管理（`ManagePackageVersionsCentrally=true`），各项目的 `.csproj` 只需声明包名，版本号统一在此维护。
+- `backend/Directory.Build.props`：统一设定 `.NET 10` 目标框架、可空引用类型、XML 文档注释生成及 SourceLink 符号包配置，方便消费方调试时直接步进查看内核源码；同时默认将 `IsPackable` 设为 `false`，仅 `src/` 下的正式包显式开启打包。
+
+准备参与源码修改或运行完整多数据库测试矩阵时，请查阅[贡献指南](/zh/community/contributing)。
+
+## 启动装配顺序
+
+内核每一层都提供一个对应的 `*Setup.cs` 静态扩展入口：
+
+- `SqlSugarSetup.AddTenonAdminSqlSugar()`（`backend/src/TenonAdmin.SqlSugar/SqlSugarSetup.cs`）
+- `ServicesSetup.AddTenonAdminServices()`（`backend/src/TenonAdmin.Services/ServicesSetup.cs`）
+- `TenonAdminSetup.AddTenonAdmin()`（`backend/src/TenonAdmin.AspNetCore/TenonAdminSetup.cs`）
+
+普通业务项目只需在 `Program.cs` 中调用顶层的 `AddTenonAdmin()` 与 `MapTenonAdmin()`，无需分别调用下层方法：
 
 ```csharp
-// backend/samples/MinimalHost/Program.cs —— 三行零配置起全站
+// backend/samples/MinimalHost/Program.cs
 var builder = WebApplication.CreateBuilder(args);
+
+// 可选：启用 Redis 缓存时必须放在 AddTenonAdmin() 之前；
+// 若配置中的 Cache:Provider 不是 Redis，此调用不会产生额外开销。
+builder.Services.AddTenonAdminRedisCache(builder.Configuration);
+
 builder.Services.AddTenonAdmin(builder.Configuration);
+
 var app = builder.Build();
 app.MapTenonAdmin();
 app.Run();
 ```
 
-## 组合根如何逐层向下
+### `AddTenonAdmin` 内部的装配步骤
 
-`AddTenonAdmin` 的装配次序（见 `TenonAdminSetup.cs`）：
+调用 `AddTenonAdmin` 后，框架会按固定顺序完成服务装配：
 
-1. **绑定配置**。先 `configuration.GetSection("TenonAdmin").Bind(options)`，再跑一遍可选的 `configure` 回调做覆写。最后把 `TenonAdminOptions` 及其各子节（`Database` / `Cache` / `Jwt` / `Security` / `Upload` / `Api` / `Id` / `Logging`）作为单例入容器。缺省即默认值，所以零配置可跑。
-2. **雪花机器号**。未配 `TenonAdmin:Id:WorkerId` 时同机抢文件锁、共享库在 `sys_worker_lease` 领空闲槽。两个实例写成同一个号，后到的起不来。为什么同号会撞主键，[数据层与审计](./data-layer.md)里雪花 ID 的位运算讲得更细。
-3. **当前用户 + 数据范围环境**。HTTP 侧实现 `HttpContextCurrentUser`、`HttpContextDataScopeContext` 在此先 `TryAdd` 注册，压过 SqlSugar 层的 `AsyncLocal` 兜底实现。
-4. **调用下层**。`AddTenonAdminSqlSugar(options.Database, entityAssemblies, options.AdditionalDatabases)` 装数据层（主库 + 可选副库），`AddTenonAdminServices()` 装领域服务。
-5. **宿主集成**。JWT 密钥解析、认证/授权、MVC 控制器 + 全局过滤器、CORS、限流、OpenAPI、健康检查。
+1. **绑定配置与注册选项**：从 `appsettings.json` 读取 `TenonAdmin` 配置节并执行可选的代码配置回调，随后将 `TenonAdminOptions` 及其各子配置对象注册为单例。未做任何配置时全部使用默认值，因此可以零配置直接启动。
+2. **分配雪花节点编号与配置文件日志**：如果未显式指定 `TenonAdmin:Id:WorkerId`，框架会自动通过本机文件锁与数据库租约表 `sys_worker_lease` 分配唯一节点号，避免多实例生成重复主键（详细算法见[数据层与审计](./data-layer.md)）。若开启了内置文件日志，框架还会校验日志路径不能落入 `wwwroot` 等静态资源目录，防止日志文件被匿名访问。
+3. **注册 HTTP 上下文实现**：预先通过 `TryAddSingleton` 注册基于 `HttpContext` 的 `HttpContextCurrentUser` 与 `HttpContextDataScopeContext`，替代数据层基于 `AsyncLocal` 的默认实现，确保请求生命周期内当前用户与数据范围准确传递。
+4. **装配数据层与领域服务**：合并内置 `Services` 程序集与业务方登记的 `ApplicationAssemblies`，调用 `AddTenonAdminSqlSugar` 完成主库、副库及实体建表准备；若启用了实时通知（`TenonAdmin:Realtime:Enabled`），在此注册 SignalR 与实时推送实现；最后调用 `AddTenonAdminServices` 注册全部内置领域服务。
+5. **装配 ASP.NET Core 宿主能力**：依次完成 JWT 签名密钥解析、认证授权配置、内置 OIDC 外部登录注册、MVC 控制器与全局过滤器挂载、CORS 策略、反向代理转发头校验、IP 固定窗口限流、OpenAPI 文档生成与健康检查探针注册。
 
-```csharp
-// TenonAdminSetup.AddTenonAdmin 内,向下装配数据层与领域层
-var entityAssemblies = new List<Assembly> { typeof(ServicesSetup).Assembly };
-entityAssemblies.AddRange(options.ApplicationAssemblies);
-services.AddTenonAdminSqlSugar(options.Database, [.. entityAssemblies.Distinct()], options.AdditionalDatabases);
-services.AddTenonAdminServices();
-```
+### `MapTenonAdmin` 映射的端点
 
-每层都能独立装配。只需要数据访问时，可以在容器上直接调用 `AddTenonAdminSqlSugar`，不注册 JWT、控制器等宿主能力。数据层因此用 `GetService` 获取可选依赖；没有日志工厂时只是不输出日志，不会阻止数据层启动。
+`app.MapTenonAdmin()` 会一次性映射以下端点：
 
-## 消费方的实体和控制器如何挂进来
+- **业务与系统控制器**：通过 `MapControllers().RequireAuthorization()` 映射，所有接口默认要求登录认证，仅显式标记 `[AllowAnonymous]` 的接口允许匿名访问。
+- **实时通知 Hub**：当 `TenonAdmin:Realtime:Enabled` 为 `true` 时，自动映射 SignalR Hub（默认路径为配置的 `HubPath`）。
+- **OpenAPI 文档**：仅在开发环境匿名暴露 `/openapi/v1.json`，方便前端生成类型定义，生产环境默认关闭。
+- **健康检查探针**：匿名暴露 `/health`（仅检查进程存活）与 `/health/ready`（检查数据库和缓存就绪状态），可直接用于容器编排探针。
 
-消费方的业务程序集通过 `options.ApplicationAssemblies` 登记。这是代码侧设置，不从配置绑定：
+## 接入自己的业务程序集
+
+在业务项目中新增的实体和控制器，通过 `options.ApplicationAssemblies` 注册到内核中。该属性属于代码侧配置，不从 JSON 文件绑定：
 
 ```csharp
 builder.Services.AddTenonAdmin(builder.Configuration, options =>
@@ -125,23 +137,100 @@ builder.Services.AddTenonAdmin(builder.Configuration, options =>
 });
 ```
 
-登记后，这个程序集在组合根里走两条路：
+登记后，框架会自动完成两件事：
 
-- **实体参与 CodeFirst 建表**。组合根把内置 Services 程序集和消费方程序集合并成一份实体扫描源，传给 `AddTenonAdminSqlSugar`。消费方实体因此一并被 `DatabaseInitializer` 建表。
-- **控制器挂入同一 MVC 管道**。组合根对每个消费方程序集做 `mvc.AddApplicationPart(assembly)`，消费方控制器与内置控制器走同一套过滤器（异常信封、操作日志、裸返回包装）、同一套认证授权。
+- **自动参与建表**：业务程序集中的实体会与内置实体一起交给 `DatabaseInitializer`，在启用 CodeFirst 时自动建表。
+- **进入同一条 MVC 管道**：业务程序集通过 `AddApplicationPart` 挂载到 MVC 中，控制器自动享有内置的认证授权、统一响应包装、异常处理与操作日志能力。
 
-```csharp
-// 控制器:内置 + 消费方,同一 MVC 管道
-var mvc = services.AddControllers(o => { /* 全局过滤器 */ })
-    .AddApplicationPart(typeof(TenonAdminSetup).Assembly);   // 内置控制器
-foreach (var assembly in options.ApplicationAssemblies.Distinct())
-    mvc.AddApplicationPart(assembly);                        // 消费方控制器
+完整的新建模块示例见[搭建业务模块](/zh/guide/business-module)。
+
+## `appsettings.json` 核心配置总览
+
+所有部署期配置都归口在 `appsettings.json` 的 `TenonAdmin` 节下，对应 `TenonAdminOptions` 类（`backend/src/TenonAdmin.Core/Options/TenonAdminOptions.cs`）。下面是一个常见配置的完整结构示意：
+
+```jsonc
+{
+  "TenonAdmin": {
+    "Database": {
+      "DbType": "Sqlite",
+      "ConnectionString": "Data Source=./data/admin.db",
+      "EnableCodeFirst": true
+    },
+    "Cache": {
+      "Provider": "Memory",
+      "KeyPrefix": "tenon:",
+      "PermissionMinutes": 20
+    },
+    "Seed": {
+      "AdminAccount": "superAdmin",
+      "AdminPassword": ""
+    },
+    "Jwt": {
+      "SecretKey": "replace-with-a-secret-key-at-least-32-bytes",
+      "Issuer": "TenonAdmin",
+      "ExpireMinutes": 120,
+      "RefreshExpireMinutes": 10080
+    },
+    "Security": {
+      "Session": {
+        "Mode": "Multi",
+        "MaxConcurrent": 0,
+        "CookieMode": false
+      },
+      "LoginLock": {
+        "MaxFailCount": 5,
+        "LockMinutes": 10
+      },
+      "Captcha": {
+        "Enabled": false,
+        "Type": "char"
+      },
+      "RateLimit": {
+        "Enabled": true,
+        "WindowSeconds": 60,
+        "PermitPerWindow": 300,
+        "AuthPermitPerWindow": 20
+      }
+    },
+    "Upload": {
+      "RootPath": "uploads"
+    },
+    "Api": {
+      "DisabledModules": []
+    },
+    "DemoMode": false,
+    "Id": {
+      "WorkerId": null
+    },
+    "Logging": {
+      "File": {
+        "Enabled": false,
+        "Path": "logs"
+      }
+    }
+  }
+}
 ```
 
-::: warning 改这条路径要当心
-在 `TenonAdminSetup` 里动实体扫描或控制器注册时，务必保住这两条挂载路径。一旦漏掉，消费方模块会静默失效：表建不出来，控制器 404，而且不报错。
-:::
+各顶层配置节的用途与默认值说明如下：
 
-## 元包只是一个聚合入口
+| 配置节 | 对应选项类 | 说明与默认值 |
+| --- | --- | --- |
+| `Database` | `AdminDatabaseOptions` | 主库类型与连接串，默认使用本地 SQLite 并开启 CodeFirst |
+| `AdditionalDatabases` | `List<AdminDatabaseConnectionOptions>` | 副库多连接列表，默认空；用法见[配置多数据库](/zh/guide/multi-database) |
+| `Cache` | `AdminCacheOptions` | 缓存提供者与键前缀，默认 `Memory` 内存缓存、前缀 `tenon:` |
+| `Seed` | `AdminSeedOptions` | 首次启动初始化的超级管理员账号与密码；密码留空时自动生成并在日志打印一次 |
+| `Jwt` | `AdminJwtOptions` | JWT 签名密钥、签发者与令牌有效期；生产环境必须配置 `SecretKey` |
+| `Security` | `AdminSecurityOptions` | 会话模式、登录锁定、验证码、限流、短信验证、TOTP 与数据保护密钥 |
+| `Upload` | `AdminUploadOptions` | 文件上传目录（按 `ContentRootPath` 解析）、大小上限与后缀白名单 |
+| `Excel` | `AdminExcelOptions` | 导入导出的最大行数与文件大小限制 |
+| `Email` | `AdminEmailOptions` | SMTP 邮件服务器配置；未填 `Host` 时仅输出开发日志 |
+| `ExternalAuth` | `AdminExternalAuthOptions` | 回调基址、前端结果页路径与内置 OIDC 列表 |
+| `Api` | `AdminApiOptions` | 禁用的内置模块列表、CORS 跨域策略与反向代理转发头配置 |
+| `Realtime` | `AdminRealtimeOptions` | SignalR 实时推送开关与 Hub 路径，默认关闭 |
+| `Jobs` | `AdminJobsOptions` | 定时任务调度开关、节点心跳租约与出站校验规则 |
+| `DemoMode` | `bool` | 演示只读模式开关，默认 `false`；开启后拦截非认证写请求 |
+| `Id` | `AdminIdOptions` | 雪花算法节点号，默认 `null`（自动分配）；手动指定范围为 `0` 至 `63` |
+| `Logging` | `AdminLoggingOptions` | 内置文件日志开关、目录与保留天数，默认关闭 |
 
-`TenonAdmin.csproj` 本身没有代码，只有一条 `ProjectReference` 指向 `TenonAdmin.AspNetCore`。消费方只装元包这一个，依赖传递就会拉起 AspNetCore → Services → SqlSugar → Core 整条栈。想要更细粒度的控制，比如只要数据层，直接装下层包也行。
+想了解一次 HTTP 请求如何经过认证、权限、数据范围和响应包装，继续阅读[请求处理流程](/zh/backend/request-pipeline)；需要上线配置清单时，请查阅[部署指南](/zh/guide/deployment/)。

@@ -1,40 +1,29 @@
 # Routing & Dynamic Menus
 
-You add a menu in menu administration, fill in the component path, hit save — and it becomes a real, clickable page, with no routing table you wrote by hand anywhere in between. The frontend's routes come from two unrelated sources: a **static shell** frozen at build time, and **dynamic routes** rebuilt at runtime from the current app's menu tree after login.
+Business pages in TenonAdmin do not require hand-written route entries. Frontend routes come from two sources: **static routes** fixed at build time, and **dynamic routes** registered at runtime from the active application's menu tree after login. Different users, roles, and applications each receive a route table generated from their own authorized menu tree.
 
-How the portal decides which app to enter, and how the guards stitch the two sides together, aren't covered here — that's the job of [Multi-App Portal & Router Guards](/frontend/portal-guards).
+For multi-app selection and per-navigation guard checks, see [Multi-App Portal & Router Guards](/frontend/portal-guards).
 
 ```text
-staticRoutes (router/routes.ts)         buildRoutesForModule (useAuthMenu.ts)
-  ├─ /login                               fetch personalApi.menu(moduleId)
-  ├─ /oauth/callback                      flatten the menu tree
-  ├─ /mfa/bind                            for each Menu-type node:
-  ├─ /module  (app chooser)
-  ├─ /initialization-error (retry page)
-  └─ /  → layout (default.vue)
-        ├─ /personal/profile                component string → /src/views/**/*.vue
-        ├─ /personal/password               router.addRoute('layout', { name: 'menu-{id}', ... })
+staticRoutes (router/routes.ts)            buildRoutesForModule (useAuthMenu.ts)
+  ├─ /login                                  Fetch personalApi.menu(moduleId)
+  ├─ /oauth/callback                         Flatten the menu tree
+  ├─ /mfa/bind                               For each Menu-type node:
+  ├─ /module (app chooser)                     component string → /src/views/**/*.vue
+  ├─ /initialization-error (retry page)        router.addRoute('layout', { name: 'menu-{id}', ... })
+  └─ / → layout (layouts/default.vue)        Then call registerDetailRoutes() for detail.vue
+        ├─ /personal (PersonalLayout)
+        │    ├─ profile / password / security
+        │    └─ sessions / bindings
         ├─ /personal/notice
-        ├─ /personal/sessions
-        └─ /:pathMatch(.*)*  (404)
+        └─ /:pathMatch(.*)* (404)
 
-Frozen at build time, unchanged          Rebuilt once each on login / app switch /
-between deploys.                          hard refresh.
+Fixed at build time                          Rebuilt on login, app switch, and page reload
 ```
-
-The static side never changes between deploys. The dynamic side is driven entirely by the menu tree the currently-selected app returns — different users, different roles, different apps all end up with a different set of routes hanging off `layout`.
-
-> Prerequisite: complete the [menu step in the tutorial](/frontend/getting-started#_3-turn-the-file-into-a-route-with-a-menu).
-
-## Verify one dynamic route first
-
-Open Position Preview, copy `/example/position-preview` from the address bar, and reload. Returning to the same page proves that the app fetched the menu tree again and mapped its component path back to `src/views/example/position-preview/index.vue`. In Menu Management, confirm that the stored component omits both the `src/views/` prefix and the `.vue` suffix.
-
-That one observation contains all three inputs to a dynamic route: the menu supplies the URL, the component path locates the file, and the current application decides whether the menu enters the route table. The sections below separate the static shell, dynamic registration, and caching.
 
 ## Static routes
 
-`router/routes.ts` defines top-level entry pages for login, OAuth callbacks, MFA, app selection, and initialization errors, then mounts the layout shell. This excerpt keeps the structure relevant to dynamic-route recovery:
+`web/src/router/routes.ts` defines module-independent pages: authentication, app selection, the initialization retry screen, the personal center, and the 404 fallback:
 
 ```ts
 export const staticRoutes: RouteRecordRaw[] = [
@@ -48,7 +37,13 @@ export const staticRoutes: RouteRecordRaw[] = [
     name: 'layout',
     component: () => import('@/layouts/default.vue'),
     children: [
-      { path: '/personal', name: 'personal', component: () => import('@/layouts/PersonalLayout.vue'), children: [/* ... */] },
+      {
+        path: '/personal',
+        name: 'personal',
+        component: () => import('@/layouts/PersonalLayout.vue'),
+        redirect: '/personal/profile',
+        children: [/* profile, password, security, sessions, bindings */],
+      },
       { path: '/personal/notice', name: 'personal-notice', component: namedPage('personal-notice', () => import('@/views/personal/notice.vue')) },
       { path: '/:pathMatch(.*)*', name: 'not-found', component: namedPage('not-found', () => import('@/views/error/404.vue')), meta: { public: true } },
     ],
@@ -56,21 +51,25 @@ export const staticRoutes: RouteRecordRaw[] = [
 ]
 ```
 
-Several choices here are deliberate:
+Four design choices stand out here:
 
-- **`/` has no static `redirect`.** A `redirect` is evaluated at route-resolve time, which runs *before* the global guard — and at that point the menu tree usually isn't built yet, so any landing spot computed there is guaranteed wrong. Where `/` actually lands is decided by the guard in `router.beforeEach` (see [Multi-App Portal & Router Guards](/frontend/portal-guards)).
-- **`/initialization-error` is a static retry page.** It can display startup failures before the menu tree and dynamic routes have been restored. The guard admits it only for an authenticated session.
-- **The 404 is nested inside the shell, not at the top level.** Mistype a URL and the sidebar, tab bar, and logout button are all still there — the user isn't flung out onto a bare page.
-- **`/personal/notice` and `/personal/sessions` are static routes, not menu items.** Both are guarded on the backend by `[ActiveSession]` (any logged-in user can read them, no specific permission code needed) — making them menus would mean seeding them and then granting them to every role, pure busywork. Their entry points are the "view all" link on the header's notification bell and the header user dropdown.
+- **No static `redirect` on `/`**: A route-level `redirect` runs during route matching, before the global `beforeEach` guard executes. At that point the menu tree has not loaded yet, so the current application's home path is unknown. Instead, `beforeEach` handles `/` and redirects to `auth.homePath`.
+- **`/initialization-error` lives outside the menu tree**: If fetching modules or permissions hits a network error or 5xx on reload or deep-link entry, the frontend preserves the authenticated session and shows this static retry page rather than logging the user out.
+- **404 is nested under `layout`, not at the top level**: Navigating to an invalid path still keeps the sidebar, tab bar, and logout menu visible instead of stranding the user on a bare screen. `afterEach` also skips `not-found` so it never creates a tab entry.
+- **Personal center and `/personal/notice` are static routes**: Profile, password, security, active sessions, account bindings, and personal notifications are available to every signed-in user and enforced by active-session checks on the backend, so they do not need to be duplicated as menu items for every role.
 
-## Dynamic routes: menu tree → real routes
+## Dynamic routes: from menu tree to page components
 
-Everything under `layout` other than the static personal pages and the 404 fallback comes from `buildRoutesForModule` in `useAuthMenu.ts`:
+All business pages under `layout` are built by `buildRoutesForModule(moduleId)` in `web/src/composables/useAuthMenu.ts`:
 
 ```ts
-const views = import.meta.glob('/src/views/**/*.vue') as Record<string, () => Promise<Component>>
+const views = import.meta.glob([
+  '/src/views/**/*.vue',
+  '!/src/views/**/components/**',
+]) as Record<string, () => Promise<Component>>
+const viewKeys = new Set(Object.keys(views))
 
-export async function buildRoutesForModule(moduleId: number): Promise<void> {
+export async function buildRoutesForModule(moduleId: ApiId): Promise<void> {
   const auth = useAuthStore()
   const tree = await personalApi.menu(moduleId)
   auth.menuTree = tree
@@ -118,40 +117,44 @@ export async function buildRoutesForModule(moduleId: number): Promise<void> {
 }
 ```
 
-The whole chain: fetch the current app's menu tree (`personalApi.menu(moduleId)`), flatten it into a one-dimensional array, and for every node whose `type` is `MenuType.Menu` (a `Catalog` has no page and a `Button` isn't a route — both are skipped) take its `component` string and look it up against the map built by `import.meta.glob('/src/views/**/*.vue')`. The convention is direct: a menu's `component` field is the file path relative to `src/views`, minus the `.vue` extension — so `system/user/index` maps to `/src/views/system/user/index.vue`.
+The mapping follows four clear rules:
 
-**A missing component keeps the original menu path.** If `node.component` doesn't match any key in the glob map, `buildRoutesForModule` logs one `console.warn` and materializes the route as `MissingRoute`. Following the menu link then shows the missing component path directly instead of an unexplained 404. `useAuthMenu.ts` also exports `viewComponentPaths`, converting every valid glob key back into the `component` string consumed by the menu form. Choosing from that dropdown normally prevents the diagnostic branch from being needed.
+1. **Discovering page components**: At build time, `import.meta.glob` scans `/src/views/**/*.vue` while excluding `components/**` subdirectories inside feature folders.
+2. **Resolving menu nodes**: `describeMenuRoute()` (in `composables/authMenuRoute.ts`) processes only `MenuType.Menu` nodes—directories (`Catalog`) and actions (`Button`) do not become routes. A menu's `component` field is a path relative to `src/views/` without the `.vue` suffix; for example, `system/user/index` maps to `/src/views/system/user/index.vue`.
+3. **Graceful handling of missing components**: If `component` does not match any key in `views`, the menu is neither silently dropped nor sent to a generic 404. Its original path is preserved, a warning is logged to the console, and `views/error/MissingRoute.vue` renders a diagnostic view showing the missing component path. `useAuthMenu.ts` also exports `viewComponentPaths` to populate the component selector dropdown in Menu Management, preventing typos.
+4. **Tracking and teardown**: Every dynamic route is named `menu-{id}` and tracked via `registerDynamic()`. On app switch or logout, `resetRouter()` removes only the tracked dynamic routes while leaving static routes intact.
 
-Each registered route carries `name: 'menu-{id}'` and `meta.keepAlive: true`, and is hung under the `layout` parent via `router.addRoute('layout', ...)`. Every name added this way is tracked through `registerDynamic(name)`, so it can be torn down precisely on logout or app switch (see `resetRouter` in `router/index.ts`).
+## External links and embedded pages
 
-## Initialization failures and deep-link retry
+`MenuType` has only three values: `Catalog`, `Menu`, and `Button`. External links and embedded iframes do not introduce extra menu types; instead, they reuse the existing `Path` and `Component` fields, with `isHttpUrl()` checking whether a value starts with `http://` or `https://`:
 
-On a hard refresh or a direct visit to a dynamic deep link, the guard calls `useModule().enterInitial()`. One `Promise.all` fetches the module list, permission codes, and personal profile. Startup state is committed only after all three succeed, after which the selected application's menu is fetched and its dynamic routes are registered. A failed startup request is never treated as a successful initialization with empty permissions.
-
-The destination after a failure depends on whether the session is still valid. A 401 or failed token refresh is handled by the request layer, which clears the session and lets the guard return to login. For a network error, 5xx response, or temporarily unavailable startup endpoint, `resolveInitializationFailure()` keeps the authenticated session, stores the error and the original `to.fullPath` in the auth store, and redirects to the static `/initialization-error` page. A transient startup failure therefore does not masquerade as a logout.
-
-The retry button runs `router.replace(target)` with that saved address. Because `routesReady` remains `false`, the guard runs the full initialization again. On success it resolves the original deep link against the updated matcher and re-enters it by its real dynamic-route name. The original query string and hash remain intact, so the user does not have to find the interrupted page again from the home screen.
-
-## External links and embedded pages: no new menu type
-
-`MenuType` still has only `Catalog`/`Menu`/`Button`. External links and iframe embeds reuse the existing `Path` and `Component` fields, with `isHttpUrl()` deciding whether a value starts with `http(s)://`.
-
-| Effect you want | How to configure it | Runtime behavior |
+| Desired behavior | Menu configuration | Runtime handling |
 | --- | --- | --- |
-| External-link menu | Put the full URL in `Path`; leave `Component` empty | `buildRoutesForModule` builds no route. The sidebar and search open the URL with `window.open` |
-| Embedded iframe menu | Put an internal path in `Path`; put the full URL in `Component` | Registers the shared `views/embed/iframe.vue` route and stores the URL in `route.meta.iframeSrc` |
+| Open external link in a new window | Put the full URL in `Path`, leave `Component` empty | `describeMenuRoute()` skips route registration; clicking the menu in the sidebar or global search opens it via `window.open` |
+| Embed page inside an iframe | Put an internal route path in `Path`, put the full URL in `Component` | Registers the shared `views/embed/iframe.vue` component and stores the URL in `route.meta.iframeSrc` |
 
-The iframe view snapshots `route.meta.iframeSrc` during setup instead of reacting to every route change. A cached iframe instance therefore keeps its own URL when the user switches tabs; it cannot be recomputed to `undefined` or to another embedded page.
+`views/embed/iframe.vue` reads `useRoute().meta.iframeSrc` once during `setup` and keeps it as a constant rather than binding reactively to the global route. Because embedded views are cached inside `keep-alive`, reacting to route changes would cause a cached iframe to recompute its `src` to `undefined` or another page's URL when switching tabs, blanking or reloading the frame in the background.
 
 ## Convention-based detail routes
 
-Dropping a `detail.vue` anywhere under `views` adds a `/<module path>/:id/detail` route without editing `routes.ts`. `registerDetailRoutes()` in `router/detailRoutes.ts` scans the detail files and runs beside menu-route registration, so login, app switching, and hard-refresh reconstruction restore both sets together.
+Alongside menu-driven list pages, TenonAdmin supports zero-config detail routes implemented by `registerDetailRoutes()` in `web/src/router/detailRoutes.ts`.
 
-Detail routes default to `meta.noCache: true` and start with the shared detail title. Once the record loads, `useTabTitle()` may replace the current tab title with the record name. The parameter name is fixed to `:id`; use an explicit static route when a page needs another parameter shape or several detail routes in one directory.
+Placing a `detail.vue` file inside any feature directory under `web/src/views/`—for example, `src/views/system/user/detail.vue`—automatically registers it during dynamic route setup as:
 
-## Page caching & named components
+- Path: `/system/user/:id/detail`
+- Route name: `detail-system-user`
+- Meta: `meta: { title: 'common.detail', noCache: true }`
 
-`layouts/default.vue` caches pages like this:
+Because `registerDetailRoutes()` runs at the end of `buildRoutesForModule()` alongside menu routes, detail routes are restored automatically on login, app switch, and F5 deep-link reload, avoiding cases where the list page works but refreshing a detail page hits 404.
+
+Keep two points in mind when using convention-based detail routes:
+
+- Detail pages are uncached by default (`meta.noCache: true`) so each visit fetches fresh record data. The tab starts with a generic "Detail" title, and once the record loads you can call `useTabTitle()` to update it to the specific record name (such as a username or ticket number). Only call `useTabTitle()` on standalone detail tabs—never inside an inline detail view expanded on a list page, or it will overwrite the list page's tab title.
+- The convention always uses `:id` as the route parameter. If a page needs multiple path parameters or custom parameter names, declare an explicit static route in `router/routes.ts` instead.
+
+## Page caching and named wrappers
+
+Multi-tab caching is configured in `web/src/layouts/default.vue`:
 
 ```vue
 <keep-alive :include="tabs.cachedNames" :exclude="tabs.excludeName">
@@ -159,7 +162,7 @@ Detail routes default to `meta.noCache: true` and start with the shared detail t
 </keep-alive>
 ```
 
-`keep-alive`'s `:include` matches by the rendered component's **`name`**. For a `<script setup>` single-file component, Vue infers that `name` from the filename — and with dozens of identically-named `index.vue` files across `src/views/**`, those inferred names collide with each other and don't line up with the route's own name (`menu-{id}`). `router/namedPage.ts` plugs that hole:
+`<keep-alive>` matches `:include` against each rendered component's `name`. For `<script setup>` components, Vue infers `name` from the filename. With dozens of `index.vue` files across the project, inferred names collide with one another and never match dynamic route names like `menu-{id}`. `web/src/router/namedPage.ts` resolves this with a wrapper helper:
 
 ```ts
 export function namedPage(name: string, loader: AsyncComponentLoader) {
@@ -173,16 +176,25 @@ export function namedPage(name: string, loader: AsyncComponentLoader) {
 }
 ```
 
-Static or dynamic, every page component is wrapped through `namedPage`, giving it an explicit `name` equal to the route name — which is precisely what lets `:include="tabs.cachedNames"` (really an array of `TabItem.name`, i.e. route names) match it. The wrapper is memoized in a `Map` keyed by name and rebuilt only when the underlying **loader reference** changes: `import.meta.glob` returns the same stable function per file, so editing an unrelated menu and triggering a full `buildRoutesForModule` rebuild still reuses the same component object for routes whose `component` path didn't change — their `keep-alive` cache entries are left untouched, not forced to remount. It also wraps the lazy component in a single `<div class="page-view">` root node, because `default.vue`'s `<transition mode="out-in">` requires a single element root, while plenty of page templates are themselves multi-root (a main body plus a few side-by-side modals).
+`namedPage` solves three problems at once:
 
-`stores/tabs.ts` adds a safety net on top of this: its `cachedNames` getter filters the tab list down to those where `router.hasRoute(n)` is true, so during the brief window after a menu rebuild — when an old tab's route hasn't been re-registered yet — `keep-alive` is never asked to match a name that doesn't exist. `refreshTab(name)` forces a genuine remount (bypassing the cache) by setting `excludeName` and bumping `reloadKey`; `default.vue` watches `reloadKey` and briefly `v-if`-unmounts the router outlet before restoring it.
+1. **Aligns component names with route names**: The outer wrapper component's `name` matches the route name exactly, allowing `tabs.cachedNames` (a list of tab route names) to target `<keep-alive>` accurately.
+2. **Preserves caches across menu rebuilds**: Wrapper components are memoized in a `Map` by route name and recreated only if the underlying `loader` reference changes. Because `import.meta.glob` returns a stable `loader` function per file, editing an unrelated menu and rerunning `buildRoutesForModule()` keeps existing component references intact so open tabs are not forced to remount.
+3. **Guarantees a single-element root for transitions**: Wrapping the lazy component inside `<div class="page-view">` with an immediate loading placeholder (`delay: 0`) ensures `<transition mode="out-in">` works safely even when a business page template has multiple root elements (such as main content alongside sibling modals).
 
-::: tip Navigation feedback and document title
-Route start, completion, and failure drive `lib/loadingBar`, providing feedback during lazy loading and F5 route reconstruction. The document title does not follow navigation; `App.vue` sets it on mount and the site-config page updates it when configuration changes.
+Together with `stores/tabs.ts`, tab caching has two additional safeguards:
+
+- The `cachedNames` getter excludes `noCache` tabs and filters out stale route names where `router.hasRoute(name)` is `false`, preventing invalid cache targets during menu rebuilds.
+- Refreshing the active tab via `refreshTab(name)` writes the route name to `excludeName` and increments `reloadKey`. The layout watches this change and briefly unmounts and remounts the view with `v-if`, bypassing `<keep-alive>` cleanly.
+
+::: tip Navigation loading bar and browser title
+Every navigation start, completion, and failure drives `lib/loadingBar` automatically, giving visual feedback during lazy chunk loads and F5 route rebuilds. `document.title` does not change on route transitions; it is updated only on app mount and when site settings change.
 :::
 
-## Checks for a newly connected page
+## Common troubleshooting
 
-After assigning a menu to a new view, enter it from the sidebar, then copy its URL and reload. Both paths should reach the same page, proving that the menu path, component path, and deep-link rebuild agree. Temporarily use a bad component path and confirm that the diagnostic page shows the missing path instead of a context-free 404. Finally, enter an unsaved filter value, switch tabs, and return: a normal menu page should retain it, while a `noCache` detail page should load fresh.
+- **Clicking a menu shows "Missing view component"**: Check that the menu's component path omits both `src/views/` and `.vue`, and that the target file is not inside a `components/` subdirectory.
+- **Refreshing a page lands on 404**: Verify that the user's role has permission for that menu and that the menu belongs to the active application. If startup API calls fail, the app should stay on `/initialization-error` rather than 404.
+- **Filter state resets after switching tabs**: Confirm that the route is not a detail page marked `meta.noCache: true`, and that no two menus share the same route path.
 
-To walk this whole pipeline from scratch — create the view component, seed a menu, get the component path right — see [Add a Frontend Page](/guide/frontend-page).
+To build a business page from scratch with menus and permissions configured end to end, see [Add a Vue Business Page](/guide/frontend-page).

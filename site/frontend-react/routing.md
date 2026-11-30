@@ -1,148 +1,158 @@
-# Routing & Dynamic Menus
+# Routing and Dynamic Menus
 
-web-react's route table is a plain array derived from the menu tree and handed to `useRoutes`. Change the menu tree and React re-renders and re-matches the routes on its own — no imperative `addRoute`, and none of the current-URL re-resolution the Vue version needs. Routes come from two sources: a static shell fixed at build time, and dynamic routes derived from the menu tree after login.
-
-How the portal decides which app to enter, and how the guards stitch the two sides together, both belong to [Multi-App Portal & Guards](/frontend-react/portal-guards); this doesn't touch them.
+The route table in `web-react/` combines a static shell with dynamic menus and passes the result directly to React Router's `useRoutes`. Whenever `menuTree` updates in Zustand after signing in, switching applications, or refreshing the page, `useRoutes` automatically recomputes and matches the current URL without maintaining a manual business route table.
 
 ```text
-static routes (App.tsx / Protected.tsx)     dynamic routes (buildRoutes ← menuTree)
-  ├─ /login  /oauth/callback  public         useRoutes([ ...buildRoutes(menuTree) ])
-  └─ /*  → <Protected>                        for each Menu node:
-        ├─ /module  chooser, outside shell      component string → /src/views/**/*.tsx
-        └─ <LayoutShell>                          menuToRouteDescriptors  decide which
-              ├─ ...buildRoutes(menuTree)          buildRoutes             emit RouteObject
-              ├─ /personal/*  5 static pages
-              ├─ /  → <Navigate to={home}>
-              └─ *  → <NotFoundPage>
-
-fixed at build time, unchanged between deploys.   re-derived whenever menuTree changes
-                                                  (login / switch app / F5).
+Top-level routes (App.tsx)
+  ├─ /login              Login page (public)
+  ├─ /oauth/callback     Third-party OAuth callback (public)
+  ├─ /mfa/bind           MFA binding page (public)
+  └─ /*  → <Protected>
+        ├─ /module       App chooser (full-screen, outside layout shell)
+        └─ <LayoutShell>
+              ├─ ...buildRoutes(menuTree)   Dynamic routes derived from menus
+              ├─ ...buildDetailRoutes()     Convention-based detail routes
+              ├─ <PersonalLayout>           Personal center layout (5 sub-pages)
+              ├─ /personal/notice           Notifications page
+              ├─ /  → <Navigate to={home}>  App home redirect
+              └─ *  → <NotFoundPage>        In-shell 404
 ```
 
-"Derived" is the load-bearing word. The Vue side hangs each dynamic route with an imperative `router.addRoute`, and after a rebuild it has to re-resolve the current URL by hand. Here the routes are a pure function of `menuTree`, and `useRoutes(routes)` re-matches automatically as `menuTree` changes — there's no window where "the route is mounted but the current URL hasn't re-matched."
+## Static Route Structure
 
-> Prerequisite: complete the [menu step in the tutorial](/frontend-react/getting-started#_3-turn-the-file-into-a-route-with-a-menu).
-
-## Verify one dynamic route first
-
-Open Position Preview, copy `/example/position-preview`, and reload. Returning to the same page proves that `menuTree` returned after session restoration and `useRoutes` derived the route again. In Menu Management, confirm that the component path corresponds exactly to `src/views/example/position-preview/index.tsx` while omitting the prefix and suffix.
-
-That observation contains all three route inputs: the menu supplies the URL, the component path locates the file, and the current application supplies the menu tree. The sections below explain how the static shell, descriptors, and `RouteObject` construction divide the work.
-
-## Static routes
-
-Static routes come in two tiers. The outer tier lives in `App.tsx`: `/login` and `/oauth/callback` are public pages, everything else under `/*` goes to `<Protected>`. Inside the protected area sits a second tier:
+Public routes live in `web-react/src/App.tsx`, while static routes inside the protected area live in `DynamicRoutes` within `web-react/src/router/Protected.tsx`:
 
 ```tsx
-useRoutes([
-  // chooser is full-screen, outside the layout shell
-  { path: '/module', element: <ModuleChooser /> },
-  {
-    element: <LayoutShell />,
-    children: [
-      ...buildRoutes(menuTree),            // dynamic routes derived from the menu
-      { path: '/personal/profile',  element: <ProfilePage /> },
-      { path: '/personal/password', element: <PasswordPage /> },
-      { path: '/personal/notice',   element: <NoticePage /> },
-      { path: '/personal/sessions', element: <SessionsPage /> },
-      { path: '/personal/bindings', element: <BindingsPage /> },
-      { path: '/', element: <Navigate to={home} replace /> },   // home derives from menuTree
-      { path: '*', element: <NotFoundPage /> },
-    ],
-  },
-])
+const routes = useMemo(
+  () => [
+    { path: '/module', element: <ModuleChooser /> },
+    {
+      element: <LayoutShell />,
+      children: [
+        ...buildRoutes(menuTree),
+        ...buildDetailRoutes(),
+        {
+          element: lazyEl(PersonalLayout),
+          children: [
+            { path: '/personal', element: <Navigate to="/personal/profile" replace /> },
+            { path: '/personal/profile', element: lazyEl(ProfilePage) },
+            { path: '/personal/password', element: lazyEl(PasswordPage) },
+            { path: '/personal/security', element: lazyEl(SecurityPage) },
+            { path: '/personal/sessions', element: lazyEl(SessionsPage) },
+            { path: '/personal/bindings', element: lazyEl(BindingsPage) },
+          ],
+        },
+        { path: '/personal/notice', element: lazyEl(NoticePage) },
+        { path: '/', element: <Navigate to={home} replace /> },
+        { path: '*', element: lazyEl(NotFoundPage) },
+      ],
+    },
+  ],
+  [menuTree, home],
+)
+return useRoutes(routes)
 ```
 
-A few of these choices are deliberate:
+Key conventions:
 
-- **`/` has no hard-coded redirect target.** The landing point is `<Navigate to={home}>`, where `home` is computed by `homePath(authStore)` through a `useMemo` that depends on `menuTree`. Before the menu tree is ready `home` falls back to `/module`; once it's ready it points at the current app's home. A static `redirect` would resolve to the wrong target while the menu tree is still empty.
-- **404 sits inside the shell.** `*` is a child of `<LayoutShell>`, so a mistyped URL still shows the sidebar, tab bar, and logout button instead of dumping the user onto a bare page outside the app.
-- **`/module` beating the dynamic `*` is not about array order.** react-router ranks by route specificity: the static segment `/module` is inherently more specific than the wildcard `*`, and it still wins even moved to the end of the array (verified). Putting it first is only for readability.
-- **The five personal pages are static routes, not menu items.** They all go through `[ActiveSession]` on the backend — any logged-in user may read them, no specific permission code required. Turning them into menu items would mean seeding each one and granting it per role, pure busywork. Their entry points are the header user dropdown and the notification bell, not the sidebar menu.
+- **Dynamic redirect on `/`**: `home` is computed by `homePath()` from the active application and `menuTree`. While menus are still loading or if an application has no menus configured, it falls back to `/module`; once menus arrive, it redirects to the application's home page.
+- **404 stays inside the layout shell**: The catch-all `*` route sits beneath `<LayoutShell>`, so visiting an unknown path preserves the header, sidebar, and tab bar for easy navigation back.
+- **Static `/module` beats wildcard `*`**: React Router ranks matches by route specificity, so the exact path `/module` always wins over `*` and never falls through to the shell's 404 page.
+- **Personal center bypasses menu configuration**: The six personal pages (profile, password, security, login sessions, third-party bindings, and notifications) are available to every signed-in user (enforced via `[ActiveSession]` on the backend). Users reach them from the header avatar menu and notification bell without adding menu entries or granting them per role.
 
-## Dynamic routes: menu tree → real routes
+## Dynamic Routes: Generating Page Routes from the Menu Tree
 
-Menu pages under `<LayoutShell>` come from `buildRoutes(menuTree)`. The function flattens the menu tree and computes one route per node whose `type` is `MenuType.Menu`. A `Catalog` only organizes the hierarchy and has no page of its own; a `Button` isn't a route; both are skipped. The convention is direct: a menu's `component` field is the file path relative to `src/views`, minus the `.tsx` suffix. So `system/user/index` maps to `/src/views/system/user/index.tsx`. Non-menu detail pages are added to the same shell by the `detail.tsx` convention described below.
+`buildRoutes(menuTree)` flattens the backend menu tree and generates routes only for nodes of type `MenuType.Menu` that define a `path`. Directories (`Catalog`) only organize the sidebar hierarchy, and buttons (`Button`) only control permissions; neither creates a route.
 
-### Decision and materialization, split in two
+Route construction is split into two layers:
 
-`buildRoutes` is split internally into two pieces, each with one job:
+- **Decision layer (`web-react/src/router/menuRoutes.ts`)**: `menuToRouteDescriptors(tree, hasView)` determines whether each menu node produces a regular page (`view`), an embedded page (`iframe`), a missing-component notice (`missing`), or should be skipped (such as external links). Because it avoids filesystem and global dependencies, it is straightforward to unit-test.
+- **Rendering layer (`web-react/src/router/buildRoutes.tsx`)**: `buildRoutes` turns descriptors into React Router `RouteObject` items, loads regular views on demand with `React.lazy` and `Suspense`, caches lazy component instances to avoid recreating them, and stores route name, title, and icon on `handle` for the layout shell.
 
-```ts
-// menuRoutes.ts —— decision: which nodes get a route, and what kind (view / iframe / missing)
-menuToRouteDescriptors(tree, hasView): RouteDescriptor[]
+### Component Path Mapping Rules
 
-// buildRoutes.tsx —— materialization: descriptor → react-router RouteObject
-//   view    → page wrapped in React.lazy + Suspense
-//   iframe  → the shared IframeView
-//   missing → a diagnosable MissingRoute
+`buildRoutes.tsx` scans `src/views/**/*.tsx` with Vite's `import.meta.glob` to build a component map. A menu's `component` field only needs the path relative to `src/views/` without the `.tsx` extension:
+
+```text
+Menu component: system/user/index
+Local file:     web-react/src/views/system/user/index.tsx
 ```
 
-The layers have different jobs. `menuToRouteDescriptors` decides whether a node becomes a page, iframe, external link, missing component, or no route. `buildRoutes` then materializes the descriptor as a react-router `RouteObject`. The `hasView` lookup and missing-component `warn` callback arrive as parameters, so the decision layer does not depend on `import.meta.glob` or `console`.
+`buildRoutes.tsx` also exports `viewComponentPaths`, feeding valid scanned page paths directly into the **Component Path** dropdown in Menu Management to reduce typos.
 
-### The component path is the file path
+If a menu points to a nonexistent `component`, the route is still registered, renders the `MissingRoute` alert component, and logs a `console.warn` naming the missing path—making issues much easier to spot than a generic 404.
 
-The components that can materialize into pages are collected into a lookup by `import.meta.glob('/src/views/**/*.tsx')`. The `component` field is matched against that table, and on a hit its lazy loader is taken. Admins don't type this path by hand: `buildRoutes.tsx` exports `viewComponentPaths`, which turns every valid key in the glob table back into a `component` string of the same shape and feeds it to the "component path" dropdown in the menu-management form. Because the dropdown is derived from the glob, it can't drift away from the real files.
+### Glob Exclusion List
 
-### Missing component: a diagnosable route, not a silent drop
-
-When `component` isn't found in the glob table, the route stays in place but renders as `MissingRoute`: a `role="alert"` line names exactly which component is missing, and the console receives a `console.warn`. The Vue template now behaves the same way. A visible diagnostic is easier to trace than an unexplained 404, while the dropdown above prevents most path mistakes before they reach this branch.
-
-### The glob exclusion list
-
-That glob carries a list of exclusions, none of them casual:
+`import.meta.glob` explicitly excludes files that should never be selected as menu targets:
 
 ```ts
-import.meta.glob([
+const views = import.meta.glob<ViewModule>([
   '/src/views/**/*.tsx',
   '!/src/views/**/*.spec.tsx',
-  '!/src/views/login/**',    '!/src/views/module/**',
-  '!/src/views/oauth/**',    '!/src/views/error/**',
-  '!/src/views/embed/**',    '!/src/views/personal/**',
+  '!/src/views/**/components/**',
+  '!/src/views/login/**',
+  '!/src/views/module/**',
+  '!/src/views/oauth/**',
+  '!/src/views/error/**',
+  '!/src/views/embed/**',
+  '!/src/views/personal/**',
   '!/src/views/_placeholder/**',
   '!/src/views/**/detail.tsx',
 ])
 ```
 
-The login page, app chooser, OAuth callback, 404, and five personal pages are **statically** imported elsewhere; the iframe view is statically imported by `buildRoutes`; `_placeholder` is an internal stub. A `detail.tsx` file belongs to the separate detail glob and must not enter the menu component dropdown. Without these exclusions, one file may be imported through two entry paths and prevent Vite from code-splitting, while administrators may also select a page that lacks its required context. Keep the exclusion list in step with new static routes and new file conventions.
+- Test files (`*.spec.tsx`) and internal page subcomponents (`**/components/**`) are not standalone menu pages.
+- `login/`, `module/`, `oauth/`, `error/`, `embed/`, and `personal/` are already imported statically or through dedicated entry points; scanning them into the dynamic glob would hurt code-splitting and expose context-dependent internal views in the menu dropdown.
+- `**/detail.tsx` is handled by the separate detail-route mechanism.
 
-## External links and embeds: no new menu type
+When adding a new static route page, remember to add its directory to this exclusion list.
 
-`MenuType` has only three values: `Catalog`/`Menu`/`Button`. Neither external links nor iframe embeds add an enum value; they reuse the existing `Path`/`Component` fields and let `isHttpUrl()` (does the string start with `http(s)://`) tell the intent apart.
+## External Links and Embedded iframe Menus
 
-| Effect you want | How to configure it | How the runtime handles it |
-| --- | --- | --- |
-| External-link menu | `Path` = full URL, `Component` empty | `buildRoutes` skips it, no route; the menu still shows it, and a click does `window.open` on the layout side |
-| Embedded iframe menu | `Path` = internal path, `Component` = full URL | Builds one shared `IframeView` route; the URL in `Component` is passed in as `src` |
+There are only three menu types: `Catalog`, `Menu`, and `Button`. External links and embedded iframes do not introduce extra types; instead, `isHttpUrl()` checks whether `path` or `component` starts with `http://` or `https://`:
 
-The external-link case has an asymmetry: `buildRoutes` skips it and builds no route, yet `menuItems` still puts it in the menu with the URL as its `key`. The reason is that an external link needs to be visible and clickable in the menu without occupying an internal route. On click, `isHttpUrl(key)` recognizes it and `window.open` opens a new tab.
+| Use case | Menu configuration | Runtime behavior |
+|---|---|---|
+| Open an external link in a new tab | Set `path` to a full `http(s)://...` URL and leave `component` empty | `buildRoutes` skips creating an internal route; the sidebar still renders the item and calls `window.open` on click |
+| Embed an external page inside the admin layout | Set `path` to an internal path (e.g. `/docs/help`) and `component` to a full `http(s)://...` URL | Registers an internal route rendering the shared `IframeView` component with `component` passed as `src` |
 
-On the iframe side React skips a bit of care the Vue version needs. Vue stores the URL in `route.meta.iframeSrc` and has to snapshot it once in `setup`, so that a `keep-alive` cache hit doesn't reactively recompute `src` to empty. Here `src` is a prop baked onto `<IframeView src={...} />` when the route is built; on a cache hit the element is reused as-is and the prop never changes, so there's no reactive-recompute hole to plug.
+## Convention-Based Detail Routes
 
-## Page caching: a hand-rolled keep-alive
+When a feature needs a standalone URL, refresh-safe deep links, or multiple record details open in parallel tabs, create a `detail.tsx` file inside the module directory. `web-react/src/router/detailRoutes.tsx` scans `src/views/**/detail.tsx` automatically and registers `/<directory-path>/:id/detail`:
 
-React has no equivalent of Vue's `<keep-alive>`, so `KeepAliveOutlet` is hand-rolled. It uses a `Map<path, element>` to keep the "should-cache" open tabs permanently mounted, and hides inactive pages with `display:none` instead of unmounting them. Switch away and back and the component tree is still there — state, scroll position, and unsubmitted form fields all survive. `noCache` pages (details and other transient pages) don't enter the Map and render live: unmount on leave, remount and refetch on revisit. When a tab is closed, its cache entry is evicted per `aliveKeys`.
+```text
+File path:       web-react/src/views/system/user/detail.tsx
+Generated route: /system/user/:id/detail
+```
 
-The biggest difference from Vue is "what the cache matches on." Vue's `<keep-alive :include>` matches by a component's `name`, but the dozens of `index.vue` files under `src/views/**` infer colliding names that also don't match the route names, so Vue has to use `namedPage` to give each page an explicit `name` equal to its route name. Here the cache is keyed directly by route `path`, which is already unique, so that entire `namedPage` naming machinery is unnecessary.
+Detail pages follow these rules:
 
-Refreshing a tab (`refreshTab`) has to force a remount, and deleting the cache alone isn't enough. The store sets an `excludeKey` and increments `reloadKey`; `KeepAliveOutlet` picks that up, swaps the version number in that path's div `key`, and deletes its cache entry. Only a changed `key` makes React unmount and remount; delete the Map entry while `key` stays the same and React reuses the same fiber, leaving the state uncleared.
+- The route parameter is always named `id` and read with `useParams()`;
+- No entry in **Menu Management** is required; hard refreshes and direct URL visits match cleanly;
+- Tabs are keyed by full `pathname`, so multiple records with different IDs can stay open side by side;
+- The default tab title is `common.detail`; after loading the record, call `useTabsStore.getState().setTitle(pathname, record.name)` to display its actual name;
+- Detail routes default to `noCache`, unmounting when you leave and refetching fresh data when you return.
 
-The page-switch entrance animation is applied only to the currently visible page, using a CSS `animation` rather than a `transition`. When a div flips from `display:none` back to `block`, the `animation` re-runs, whereas a `transition` doesn't fire across a `display` change — so switching away and back still animates in, without any remount and without disturbing the cache.
+For lightweight details that do not need a standalone URL, prefer a drawer or modal; add `detail.tsx` only when shareable links or side-by-side record tabs are needed. If you need custom parameter names or multiple detail pages in the same directory, define explicit static routes instead.
 
-## Convention-based detail routes
+## Multi-Tab Navigation and Page Caching
 
-`views/**/detail.tsx` automatically generates a `/<module>/:id/detail` route. For example, `views/system/user/detail.tsx` maps to `/system/user/:id/detail`, and the component reads the fixed `id` parameter through `useParams()`. These routes sit under `<LayoutShell>` beside menu routes, so hard refreshes and deep links rematch without adding a detail item to the backend menu.
+The content area implements multi-tab caching in `web-react/src/layouts/KeepAliveOutlet.tsx`, holding open cacheable tab elements in a `Map<path, ReactNode>`:
 
-Each concrete detail URL opens a tab keyed by its full `pathname`, allowing several record IDs to stay open at once. The initial title is `common.detail`; after loading the record, the page may replace it through the tabs store's `setTitle`. Detail routes carry `noCache`, so leaving unmounts the page and revisiting fetches fresh data. Use an explicit route when you need another parameter name or multiple detail pages in one directory.
+- **Preserve state across tab switches**: Inactive cached pages are hidden with `display: none` instead of unmounted, keeping form drafts, filters, and local component state intact when switching back.
+- **Restore scroll position**: Hiding a page blurs any active input inside it and saves the scroll offset of `.shell-page`; switching back restores the saved offset.
+- **Uncached pages**: Routes marked `noCache` (such as detail pages) skip the cache `Map`, unmounting on leave and refetching on revisit.
+- **Release memory on tab close**: Closing a tab clears its cached node, saved scroll offset, and refresh version.
+- **Refresh the active tab**: Clicking tab refresh (`refreshTab`) increments that path's version number and removes its cache entry, changing the container `key` so React fully unmounts and remounts the component.
+- **React to active state**: If a cached page runs timers, polling, or custom animations that should pause while hidden, call `useCachedPageActive()` to check whether the page is currently active.
 
-The convention does not turn existing overlays into pages. Logs still use a Drawer, and lightweight details such as notices may remain in a Modal. Add `detail.tsx` only when a record needs its own address, a refresh-safe deep link, or a separate tab. Entry actions still use `<Can>` or `hasPerm`; backend endpoints remain the authorization boundary.
-
-::: tip Two things that aren't here
-There's no progress bar in the routing path (no NProgress or similar library). `document.title` isn't set per-navigation by a guard either: it's set once when `App` loads the site config, and again by the system-config page when the site title changes, never in step with each navigation.
+::: tip Page title and progress bar
+Route transitions do not display a top progress bar. The browser tab's `document.title` updates only when site configuration loads at startup or when the title is saved in system configuration, not on every route change.
 :::
 
-## Checks for a newly connected page
+## Common Troubleshooting
 
-After assigning a menu to a new view, enter it from the sidebar, then copy its URL and reload; both paths should reach the same page. Temporarily use a bad component path and confirm that the diagnostic page shows the missing path instead of silently dropping the menu or returning only 404. Enter an unsaved filter on a normal list page, switch tabs, and return; the state should remain. A `detail.tsx` page should instead fetch fresh data after leaving and revisiting. An external link should open a new tab, while an iframe menu should remain inside the application shell.
-
-To walk one chain end to end from scratch, start with [Structure & Assembly](/frontend-react/structure); the side-by-side comparison of the two templates is in [Frontend Templates](/guide/frontend-templates).
+- **Clicking a menu shows "Missing view component"**: Verify that the menu's `component` matches the relative path under `src/views/` (without `.tsx`), and confirm the file is not inside an excluded folder such as `components/`.
+- **Refreshing a dynamic page directly results in 404**: Check that the menu is assigned to the current role and that `enterInitial()` successfully loaded the application's menu tree; see [Multi-App Portal and Router Guards](/frontend-react/portal-guards) for the guard and portal recovery flow.
+- **External link does nothing or opens as an internal page**: Verify that external links place the full URL in `path` with `component` left empty, whereas embedded iframes place an internal path in `path` and the full URL in `component`.

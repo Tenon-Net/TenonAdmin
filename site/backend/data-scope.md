@@ -1,99 +1,86 @@
 # Multi-Org Data Scope
 
-The same customer list can show one region to a regional manager and only self-created records to a salesperson. Business queries do not need separate SQL for each role. The kernel merges a user's roles into an **effective organization set**, then applies it through a global query filter. The business entity must carry the data-scope anchor, and writes should use the built-in repository to receive the same protection.
+On the same customer list endpoint, a salesperson should see only the customers they entered, a department manager should see their department and subordinate teams, and a regional director might view both the South China and North China branches. TenonAdmin handles this row filtering automatically through a global query filter and repository write-path checks, so business queries never need per-role filter branches.
 
-## Five data-scope types
+## Five Data-Scope Types and Merging Rules
 
-Data-scope types are defined in `Core/Security/DataScopeType.cs` — the org dimension of what data a role can see, stored as an `int`:
+Data scopes are assigned on roles (stored in `sys_role_data_scope`). The `DataScopeType` enum (`Core/Security/DataScopeType.cs`) defines five scope types:
 
-| Value | Type | Meaning |
+| Value | Enum name | Meaning |
 | --- | --- | --- |
-| 1 | `All` | All data, not constrained by org |
-| 2 | `Org` | Current org only — the user's primary org |
-| 3 | `OrgAndChildren` | Current org and below — primary org plus all descendant orgs |
-| 4 | `Self` | Self only — data created by the user themself |
-| 5 | `Custom` | Custom orgs — an explicitly specified set of orgs |
+| 1 | `All` | All data, unrestricted by organization |
+| 2 | `Org` | Current org only—limited to the user's primary organization |
+| 3 | `OrgAndChildren` | Current org and below—the primary organization plus all descendant organizations |
+| 4 | `Self` | Self only—data created by the current user |
+| 5 | `Custom` | Custom orgs—an explicitly configured set of organization IDs |
 
-Scope is attached to **roles** (`sys_role_data_scope`); a user can hold multiple roles. Merging follows a **widest-wins** rule:
+A user can hold multiple roles at once. Effective visibility is merged using a **union (widest-wins)** rule:
 
-- If any role is `All` → unrestricted overall, sees everything;
-- Otherwise, union the org sets across roles (current org = primary org; current org and below = primary org + descendants; custom = the specified set);
-- If any role is `Self` → an additional "self only" dimension is unioned in (can also see data they created themselves).
+- If any enabled role has `All`, the user is unrestricted and can access all data.
+- Otherwise, the kernel unions the organization ID sets across roles: `Org` adds the primary organization, `OrgAndChildren` expands the primary organization and all of its descendants, and `Custom` adds the configured organization IDs.
+- If any enabled role has `Self`, a "created by self" condition is unioned on top of the organization set above.
 
-Say a user holds two roles: one `Org` role whose primary org is "East China Branch," and one `Custom` role scoped to "South China Branch" and "North China Branch." Neither role is `All`, so the merge is the union of all three orgs — queries filter to just those three. Neither role is `Self`, so this user doesn't see the extra "created by me" layer on top.
+Here is what different roles see when querying the same customer table:
 
-## Resolution: merging multiple roles into one result
+- **Salesperson**: Holds only a `Self` role, so they only see customers whose `CreateUserId` equals their own ID.
+- **Department manager**: Holds an `OrgAndChildren` role, so they see customers created under their department and all subordinate teams.
+- **Cross-region director**: Holds two roles—an `Org` role (primary org: East China Branch) and a `Custom` role (South China Branch and North China Branch). The merged visibility is the union of all three branches; because no `Self` role is assigned, the extra "created by self" condition is not included.
 
-`IDataScopeProvider.ResolveAsync(userId)` merges a user's multi-role scopes into a single immutable `DataScopeResult`. The default implementation, `DataScopeProvider`, caches results per user (invalidated on permission/org changes), only aggregating from the DB on a cache miss:
-
-```csharp
-protected virtual async Task<DataScopeResult> ComputeAsync(long userId)
-{
-    // fetch the user's enabled roles
-    var roleIds = ...;
-    if (roleIds.Count == 0) return DataScopeResult.Restricted([], includeSelf: true, userId); // no roles → self only
-
-    var scopes = ...;   // each role's data-scope configuration
-    if (scopes.Any(s => s.ScopeType == DataScopeType.All)) return DataScopeResult.Unrestricted; // widest wins
-    if (scopes.Count == 0) return DataScopeResult.Restricted([], includeSelf: true, userId);    // has roles but none configured → self only
-
-    // accumulate org set per role: Org adds the primary org; OrgAndChildren expands descendants; Self sets includeSelf; Custom unions the specified set
-    return DataScopeResult.Restricted(orgSet, includeSelf, userId);
-}
-```
-
-::: tip Secure by default
-No roles, or roles with no scope configured, both collapse to "self only" — never widened. When both are empty (org set empty + self not included), that means "sees no data at all" — deny by default, not allow by default.
+::: tip Default policy when no scope is configured
+If a user has no enabled roles, or their roles have no data scope configured, the kernel falls back to "self only" (empty org set, `IncludeSelf = true`) rather than opening access to all data, preventing accidental data leaks from missing configuration.
 :::
 
-`DataScopeResult` (`Core/Security/DataScopeResult.cs`) is an immutable value object, safe to cache across requests:
+## Enabling Data Scope on a Business Entity
+
+Protecting a business table with multi-org data scope takes two steps.
+
+### Step 1: Inherit an Org-Scoped Base Class
+
+Inherit from `DataEntity` for tables that need both organization isolation and soft deletion, or from `OrgAuditEntity` for tables that need organization isolation with physical deletion. Both base classes implement `IOrgScoped` and include the `CreateOrgId` anchor column:
 
 ```csharp
-public sealed record DataScopeResult
+[SugarTable("biz_customer")]
+public class Customer : DataEntity
 {
-    public bool IsUnrestricted { get; init; }                       // unrestricted: sees everything
-    public IReadOnlyCollection<long> OrgIds { get; init; } = [];    // visible org Id set (matched against CreateOrgId)
-    public bool IncludeSelf { get; init; }                          // whether "self only" is appended
-    public long UserId { get; init; }                              // matched against CreateUserId when IncludeSelf is true
-
-    public static readonly DataScopeResult Unrestricted = new() { IsUnrestricted = true };
-    public static DataScopeResult Restricted(IReadOnlyCollection<long> orgIds, bool includeSelf, long userId) => ...;
+    public string Name { get; set; } = "";
+    public string Phone { get; set; } = "";
 }
 ```
 
-It's a `record` with `init` properties whose parameter names match property names so it round-trips cleanly through `System.Text.Json` — needed because when switching to Redis for multi-instance deployment, this result must serialize into the cache and back out.
+Global tables that do not need org isolation—such as dictionaries, system settings, and the organization tree itself—continue inheriting from `BaseEntity` and are unaffected by the data-scope filter.
 
-## Anchor field: `CreateOrgId`
+### Step 2: Query Normally Through `IRepository<T>`
 
-The anchor for data-scope filtering is the `CreateOrgId` field on the entity — **the org the creator belonged to at creation time**. Business tables that inherit `DataEntity` (`SqlSugar/Entities/DataEntity.cs`) get this field automatically:
+Business services write ordinary queries with no manual organization checks:
 
 ```csharp
-public abstract class DataEntity : BaseEntity, IOrgScoped
+public class CustomerService(IRepository<Customer> repo) : ICustomerService
 {
-    [SugarColumn(IsNullable = true, ColumnDescription = "归属机构 Id(数据范围锚点)")]
-    public long? CreateOrgId { get; set; }
+    public Task<List<Customer>> ListActiveAsync() =>
+        repo.AsQueryable()
+            .Where(c => c.Status == 1)
+            .OrderByDescending(c => c.CreateTime)
+            .ToListAsync();
 }
 ```
 
-Tables that don't need org isolation (global dictionaries, the org tree itself) continue to use `BaseEntity` — no such field, not subject to data-scope filtering.
+When a request runs, the kernel appends the active scope predicate to the generated SQL automatically (for example, `AND (CreateOrgId IN (...) OR CreateUserId = ...)`). The customer list in the [tenon-example](https://github.com/Tenon-Net/tenon-example) reference app follows this exact pattern if you want to compare the entity definition and query code side by side.
 
-`CreateOrgId` **is never set by business code**; it's auto-filled on insert by the audit AOP hook from the current user's `org` claim (`SqlSugarSetup.cs`):
+### Automatic Population of `CreateOrgId`
 
-```csharp
-// CreateOrgId not specified → fill with the current user's owning org (data-scope anchor)
-else if (info is { PropertyName: nameof(DataEntity.CreateOrgId),
-                   EntityValue: DataEntity { CreateOrgId: null } }
-         && currentUser.OrgId is { } insOrgId)
-    info.SetValue(insOrgId);
-```
+`CreateOrgId` records the organization the creator belonged to at creation time, and business code does not need to set it on insert. The audit AOP hook in `SqlSugarSetup` reads `ICurrentUser.OrgId` (populated from the access token's `org` claim) and fills it in automatically.
 
-::: warning An unfilled anchor means you can't see the row you just inserted
-If `CreateOrgId` isn't filled (e.g. the kernel's token flow was bypassed, or the user has no `org` claim), that row's org-dimension visibility ends up empty — org-scoped users can't query it. This is exactly why the audit AOP's auto-fill is a prerequisite for data scope to work at all.
+::: warning Visibility when `CreateOrgId` is null
+If the token flow was bypassed or the creator's account does not belong to any organization, `CreateOrgId` will be stored as `null`. Users querying with an org-based scope (`Org`, `OrgAndChildren`, `Custom`) will not match that row and will not see it. Make sure every business account subject to org isolation is assigned to an organization.
 :::
 
-## Global filter: zero filter conditions in business code
+## Dual Protection: Query Filters and Write-Path Guards
 
-The filter is registered once in `SqlSugarSetup.cs` against entities implementing `IOrgScoped` (`DataEntity` and its subclasses), and takes effect on every query:
+Data scope protects both reads and writes so a user cannot bypass a filtered list by guessing a primary key to update or delete another organization's record.
+
+### Global Query Filter
+
+`SqlSugarSetup` registers a single table filter for all entities implementing `IOrgScoped`:
 
 ```csharp
 client.QueryFilter.AddTableFilter<IOrgScoped>(e =>
@@ -102,57 +89,67 @@ client.QueryFilter.AddTableFilter<IOrgScoped>(e =>
     || (scope.Current.IncludeSelf == true && e.CreateUserId == scope.Current.UserId));
 ```
 
-The three branches correspond to the three visibility cases: if unrestricted, the whole predicate is always true (no filtering); otherwise `CreateOrgId ∈ org set`, or (when "self only" is enabled) `CreateUserId == current user`.
+The three branches correspond to unrestricted access, matching the allowed organization set, and matching records created by the current user.
 
-::: details Two implementation details
-**Matched by interface, not by base class**: SqlSugar's `AddTableFilter<T>` matches an interface or an exact type, not a base class — which is why the anchor field is exposed through the `IOrgScoped` interface. The soft-delete filter `AddTableFilter<ISoftDelete>` works the same way.
-
-**Boolean flags written as `== true`**: the three `scope.Current` properties in the expression are independent of the entity parameter, so SqlSugar evaluates them locally into constants first (the org set becomes a SQL `IN`), then splices them into the `WHERE` clause. The two booleans are written as `== true` rather than as bare booleans because SqlServer's predicate context doesn't accept a bare scalar — it must be a comparison expression.
+::: details Filter implementation notes
+- **Matched by interface**: SqlSugar's `AddTableFilter<T>` matches only an interface or an exact entity type—not a base class—which is why the framework covers both `DataEntity` and `OrgAuditEntity` through the `IOrgScoped` interface.
+- **Explicit boolean comparisons**: The properties on `scope.Current` are evaluated locally into constants before being spliced into SQL. Writing `== true` explicitly keeps the generated SQL compatible with SQL Server, which does not accept a bare boolean scalar in a `WHERE` clause.
 :::
 
-With this in place, business code that writes the plainest possible query is already constrained by org isolation:
+### Repository Write-Path Guard
+
+SqlSugar's global table filters apply only to queries (`SELECT`), not to primary-key updates or deletes. To close that gap, `SqlSugarRepository<TEntity>` runs a built-in scope check before `UpdateAsync`, `DeleteAsync`, and `HardDeleteAsync`:
+
+1. For entities implementing `IOrgScoped`, the repository first executes an existence check through the globally filtered query path to verify the target row falls within the current user's data scope.
+2. If the record belongs to another organization, the write is rejected and returns 0 affected rows.
+
+As a best practice, business services should still call `repo.GetByIdAsync(id)` before updating or deleting so they can return a clear business error when the record does not exist or is outside the caller's scope.
+
+::: warning Validate ownership when bypassing the repository for writes
+If business code skips `IRepository<T>` and calls `Db.Updateable`, `Db.Deleteable`, or raw SQL directly, the repository write-path guard does not run. Always verify that the target record belongs to the current user's data scope before executing direct writes.
+:::
+
+## Resolution Cache and Request Context
+
+### Scope Resolution and Caching
+
+`IDataScopeProvider.ResolveAsync(userId)` loads the user's roles and organization tree, merges them into an immutable `DataScopeResult`, and caches the result per user:
 
 ```csharp
-// In a business service: no org-filter condition written anywhere
-var orders = await orderRepo.AsQueryable()
-    .Where(o => o.Status == OrderStatus.Pending)
-    .ToListAsync();
-// The actual SQL executed already has this appended: AND (CreateOrgId IN (...) OR CreateUserId = ...)
+public sealed record DataScopeResult
+{
+    public bool IsUnrestricted { get; init; }
+    public IReadOnlyCollection<long> OrgIds { get; init; } = [];
+    public bool IncludeSelf { get; init; }
+    public long UserId { get; init; }
+
+    public static readonly DataScopeResult Unrestricted = new() { IsUnrestricted = true };
+    public static DataScopeResult Restricted(IReadOnlyCollection<long> orgIds, bool includeSelf, long userId) => ...;
+}
 ```
 
-With the exact same code, a user with `All` scope sees every pending order, a user with `Org` scope sees only their own org's, and a `Self`-scoped user sees only what they created — the difference comes entirely from the `DataScopeResult` resolved earlier in the request; not a single line of business logic changes.
+Whenever role permissions, user-role assignments, or the organization hierarchy change, the affected cache entries are automatically invalidated. Because `DataScopeResult` is defined as a `record` with `init` properties, it serializes cleanly with `System.Text.Json` into Redis for reuse across nodes in multi-instance deployments.
 
-The customer list in the [tenon-example](https://github.com/Tenon-Net/tenon-example) reference application uses the same pattern. Follow its entity base class, query, and role-scope configuration to see the complete call path.
+### Passing Scope Within a Request
 
-::: warning Write-path guard
-The global filter only applies to **queries (SELECT)** — not to primary-key-based `Updateable` / `Deleteable`. To cover this, the `SqlSugarRepository` repository has a built-in write-path guard for `UpdateAsync` / `DeleteAsync` on `IOrgScoped` entities: before writing, it queries through the scope-filtered path to confirm the target row is within the current scope; attempting to modify/delete a row from another org is rejected (returns 0 rows). Writes that bypass the repository via the `Db.Updateable/Deleteable` escape hatch aren't covered by this guard and must validate ownership themselves.
+The resolved scope reaches the global query filter through `IDataScopeContext`, using an implementation suited to the execution environment:
+
+- **HTTP requests (`HttpContextDataScopeContext`)**: Stores `DataScopeResult` in `HttpContext.Items`. Because the scope is resolved and written inside an authorization filter, an `AsyncLocal` set after an `await` inside the filter would not flow back out to the outer MVC pipeline, leaving controllers and services unable to see it. Storing it in `HttpContext.Items` keeps it reliably readable across the entire request pipeline.
+- **Non-HTTP contexts (`DataScopeContext`)**: Background jobs, startup initialization, and seed execution fall back to an `AsyncLocal`-based implementation. When no scope is explicitly set, `Current` defaults to `DataScopeResult.Unrestricted`.
+
+::: warning Do not protect custom business endpoints with `[Authorize]` alone
+For HTTP requests, `[RolePermission]` and `[ActiveSession]` resolve and write the data scope into `IDataScopeContext` during authorization. If a custom business endpoint only carries ASP.NET Core's bare `[Authorize]` attribute, no scope is written and queries fall back to unrestricted access.
 :::
 
-## How to verify data scope
+## Troubleshooting Inactive Data Scopes
 
-Call the same list endpoint with two ordinary accounts that have different scopes. Their row counts or result sets should differ, while a super-admin or `All` account should see the complete set. If every account sees the same result, check these three points:
+Call the same list endpoint with two ordinary accounts that have different data scopes—their results should differ, while a super-admin or an `All`-scope account sees the complete dataset. If every account returns the exact same rows, check in this order:
 
-1. The business entity inherits `DataEntity` or implements `IOrgScoped`.
-2. Audit AOP populated `CreateOrgId` on newly inserted rows.
-3. The endpoint passes through `[RolePermission]`, which writes the request's `IDataScopeContext` before the query runs.
+1. Does the entity inherit `DataEntity` or `OrgAuditEntity` (implementing `IOrgScoped`)?
+2. Is `CreateOrgId` populated on the rows in the database rather than all `null`?
+3. Is the endpoint decorated with `[RolePermission]` or `[ActiveSession]` so `IDataScopeContext` is populated before entering the controller?
+4. If list queries filter properly but updates or deletes still cross organization boundaries, check whether the write path bypasses `IRepository<T>` by calling `Db.Updateable`, `Db.Deleteable`, or raw SQL directly.
 
-If reads are correct but updates or deletes still cross scope boundaries, check whether the write bypasses the repository and calls `Db.Updateable` or `Db.Deleteable` directly.
+## Extending or Replacing the Provider
 
-## Context carrier: why not `AsyncLocal`
-
-The effective scope is passed through the request via `IDataScopeContext`. `Current` is never null — **not explicitly set means unrestricted** (a system/trusted context, e.g. startup, seeding, self-checks), which is why an authenticated request must explicitly resolve and write it before any query, a step guaranteed by the authorization pipeline.
-
-The kernel provides two implementations, depending on whether an HTTP context is available:
-
-- **`HttpContextDataScopeContext`** (AspNetCore layer, HTTP path): stores the current request's scope in `HttpContext.Items`.
-- **`DataScopeContext`** (SqlSugar layer, non-HTTP fallback): `AsyncLocal`-based, used by background jobs / self-checks that have no HTTP context.
-
-The HTTP path **deliberately avoids `AsyncLocal`**, for the reason documented in `HttpContextDataScopeContext.cs`:
-
-> The authorization filter is a callee within the MVC pipeline; an `AsyncLocal` set after an `await` inside it won't flow back up to the pipeline's caller (a classic pitfall), so queries made in the action wouldn't see it. `HttpContext.Items` is attached to the request object itself and is reliably visible across the whole pipeline, avoiding this problem.
-
-In other words, scope is written in the **authorization filter**, while the query happens in the **action further up the call chain**. An `AsyncLocal`'s value only flows downstream along the execution flow — a value set in a downstream filter is invisible to an upstream action; whereas `HttpContext.Items` is attached to the request object, so the entire pipeline can reliably read the same value. This is exactly why `Items` has to be chosen over `AsyncLocal`.
-
-## Extension point
-
-`IDataScopeProvider` is the replacement point. The default implementation aggregates `sys_role_data_scope`; a typical replacement swaps in a different isolation dimension (e.g. per-tenant). Both `ResolveAsync` and the internal `ComputeAsync` are `virtual`, so a consumer can override just one step. Per the kernel's replaceability convention, a consumer registers its own `IDataScopeProvider` before `AddTenonAdmin()` to take over, without forking anything.
+If your application needs isolation along a different dimension—such as a tenant column or project group—you can replace the default `IDataScopeProvider`. Both `ResolveAsync` and `ComputeAsync` on `DataScopeProvider` are `virtual`, so you can either subclass it to override just the computation logic or write a full replacement and register it before `AddTenonAdmin()`. See [Service Replaceability](/backend/replaceability) for details.

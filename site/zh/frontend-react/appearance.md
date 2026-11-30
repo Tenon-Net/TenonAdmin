@@ -1,104 +1,143 @@
-# 主题与图标
+# 主题、图标与常用组件
 
-后台的外观没有一处写在组件 props 里。颜色由一层 CSS 变量下发，再桥接给 antd；图标在构建期扫描源码，只把用到的那些打进包。换主色、补暗色、加图标，改的都是这两处的输入。
+`web-react/` 的视觉外观由 CSS 设计令牌统一管理，再通过主题桥接同步给 Ant Design 的 `ConfigProvider`；图标采用构建期按需生成子集加本地离线懒加载的方式，全程不依赖外部网络；高频管理后台交互已封装成一组开箱即用的共享组件与 Hook。
 
-> 前置：先完成[入门教程的岗位预览页](/zh/frontend-react/getting-started)。
+## 主题系统与 CSS 设计令牌
 
-## 先让一段业务样式跟着主题变化
+### 四层令牌结构
 
-在教程页加入使用 `--color-text-secondary`、`--color-primary-light` 和 `--color-primary` 的提示块，再从设置抽屉切换亮色、暗色、主色和密度。提示与周围 antd 组件应一起变化。下面再看 CSS 角色令牌怎样桥接到 antd token。
+`web-react/src/styles/tokens.css` 把所有 CSS 变量分为四层：
 
-## 四层 token，业务只碰角色令牌
+- **原语层**：固定色板，例如灰阶（`--color-gray-50` 到 `--color-gray-900`）和基础色值，不随暗色主题变化。
+- **角色令牌层**：语义化颜色变量，例如 `--color-bg-body`、`--color-bg-container`、`--color-text-primary`、`--color-text-secondary`、`--color-border`、`--color-fill`、`--color-primary`、`--color-primary-light`。亮色值定义在 `:root`，暗色覆盖定义在 `:root[data-theme="dark"]`。
+- **度量层**：字号、间距与圆角（如 `--radius-sm`、`--radius-md`、`--radius-lg`、`--font-size-base`），与明暗主题无关。
+- **阴影层**：三级阴影（`--shadow-1`、`--shadow-2`、`--shadow-3`）与阴影基色（`--color-shadow`），亮暗模式分别定义。
 
-`web-react` 与 `web` 共享同一份设计令牌规范，只是消费方式不同。`web-react/src/styles/tokens.css` 把所有 CSS 自定义属性分成四层：
-
-- **原语**：灰阶（`--color-gray-50…900`）、品牌主色、四个语义色的基色。固定值，不随主题翻转。
-- **角色令牌**：`--color-bg-*`、`--color-text-*`、`--color-border*`、`--color-fill*`、`--color-primary*`、`--color-mask`。语义化命名，亮色值在 `:root`，暗色覆盖在 `:root[data-theme="dark"]`。**业务代码只消费这一层。**
-- **度量**：字号、间距、圆角。与主题无关，只在 `:root` 出现一次。
-- **阴影**：亮色在 `:root`，暗色单独覆盖（深底需要更重的投影）。
-
-「业务只碰角色令牌」不是规矩，是省事。假如某段业务 CSS 直接拿 `--color-gray-900` 当文字色，暗色主题就翻不到它：灰阶是固定原语，不随 `data-theme` 变，于是深底上顶着一行黑字。只有角色令牌在亮暗两套里各存一份值，写 `--color-text-primary` 这一行两个主题下都对，翻的是 token 背后的值，不是你的样式。整套换配色也一样，只改角色令牌那层的覆盖块，原语和度量原封不动。
-
-## 明暗：首访跟随系统，手动切换后记住
-
-`themeScheme` 有三态：`'light'`、`'dark'`、`'auto'`（默认），在 `app` store 里（`web-react/src/stores/app.ts`）。`auto` 下由 `isDark` 选择器解析当前深浅：它读 `systemDark` 字段，而 `systemDark` 由模块级的一个 `matchMedia('(prefers-color-scheme: dark)')` 监听推入，等价于 Vue 侧的 `usePreferredDark`。所以首访自动匹配系统深浅色，系统主题一变页面也实时跟着翻。点顶栏切换按钮 `toggleDark()`，或调 `setThemeScheme()`，就落到明确的 `'light'` 或 `'dark'`，随 store 持久化进 `localStorage`（键 `app`），此后不再跟随系统。
-
-`systemDark` 是设备当下的状态，不是用户偏好，所以它不持久化：存下来会让换了系统主题的用户在首帧看到上次那一侧。`isDark` 写成纯选择器，组件内 `useAppStore(isDark)`、组件外 `isDark(useAppStore.getState())` 都能同步读到，路由守卫和主题桥要的正是这个组件外的读法。
-
-## 主色与密度
-
-同一个 store 里还有两个用户可调、和 `themeScheme` 一起持久化的开关：
-
-- `accent`：界面主色，从 7 个候选里选（`web-react/src/theme/accents.ts`：品牌深蓝 `#0052D4` 默认，并保留原来的靛蓝、紫、青、粉、橙、绿）。换主色即重算 `--color-primary*`。
-- `density`：`'comfortable'` / `'compact'`，走两条路。一条打到 `<html>` 的 `data-density`，联动手写壳的页内边距与卡片间距（`web-react/src/styles/chrome.css`）；另一条把 antd 的 `compactAlgorithm` 叠进主题，收紧组件自身的尺寸。表格行高 `compactAlgorithm` 不管，另给了 `cellPaddingBlock` 补上。
-
-## 全站灰阶（哀悼模式）
-
-灰阶是一个独立开关，和上面几项不同：它根本不进 antd 主题。`useDocumentGrayscale()`（`web-react/src/theme/useDocumentGrayscale.ts`）把 `app.grayscale` 映射成 `<html>` 上的 `data-gray` 属性，`web-react/src/styles/chrome.css` 里的 `html[data-gray] { filter: grayscale(1) }` 据此给整页去色，用在哀悼日这类场景。
-
-它单独使用一个 effect，不进入主题桥的依赖。灰阶只是 CSS filter，不改变 antd token；切换灰阶只更新 `<html>` 属性，不需要重建整棵 `ConfigProvider`。
-
-## 从 token 到 antd
-
-手写 CSS 直接读 tokens，但 antd 组件不认 CSS 变量，它要一个 JS 对象，也就是 `ConfigProvider` 的 `theme`。桥在 `buildAntdTheme()`（`web-react/src/theme/antd-theme.ts`）：用 `getComputedStyle` 把同一批 CSS 变量读出来，映到 antd 的 token 上，`colorPrimary` 接主色、`colorBgContainer` 接 `--color-bg-container`、`colorText` 接 `--color-text-primary`、`borderRadius` 接 `--radius-md`，依此类推。两边读的是同一份值，手写样式和 antd 组件不会各显各的色。
-
-antd 和 Naive 这里有两处硬差别。一是数值 token 收的是**数字**不是字符串：`--radius-md` 是 `"10px"`，得先 `num()` 解析成 `10` 再下发，解析不出的键必须整个丢掉，这归 `defined()` 干。antd 内部是朴素展开 `{...种子, ...你的配置}`，而展开会连值为 `undefined` 的键一起复制，把种子覆盖成 `undefined`，圆角、字号会成片失效。二是 antd 会从 `colorPrimary`、`colorError` 这些种子色自己派生出 hover 与 active 的整条色阶，所以这座桥比 Naive 版**明显短**：Naive 每个语义色都要手工给四态，那套派生在这里整个不需要。
-
-填充阶要留神。设计系统在 hover 之外还给了一档**按下**态（`--color-fill-active`），这是两个模板有意分叉的一处：antd 的 filled 按钮和搜索框把静息、hover、按下三态分别接到 `colorFillTertiary`、`colorFillSecondary`、`colorFill`，只有两档的话按下去毫无反馈；Naive 侧不需要这一档。每个填充 token 还得连同它的 antd alias 伙伴一起给，否则同一页会冒出两种灰。
-
-主色是唯一不直接读、而是算出来的一档。7 个候选不可能每个都在 `tokens.css` 预写四态，所以只存一个 `accent`，其余由 `mix(a, b, t)` 派生（`web-react/src/theme/mix.ts`，两色按 `t∈[0,1]` 线性插值，和 Vue 版同一套魔数）。亮色下 `hover = mix(primary, #FFF, .16)`、`pressed = mix(primary, #000, .18)`；暗色先把 accent 往白里提亮一档再往下派生，免得深蓝压在深底上发闷。
-
-产品徽标和菜单图标是两套素材。`/tenon-mark.png` 是从 `Tenon-Net/Tenon-Brand` 同步的透明品牌图，侧栏与登录页直接使用；favicon、Apple Touch 与 PWA 图标使用同源的浅色底板版。它们随 TenonAdmin 按 Apache-2.0 分发，不进入下面的 Iconify/SVG 注册流程，也不跟随用户选择的 accent 改色。
-
-这些落地在 `useAntdTheme()`（`web-react/src/theme/useAntdTheme.ts`），用 `useLayoutEffect` 盯着 `dark`、`accent`、`density`，顺序是死的：先把 `data-theme` / `data-density` 打到 `<html>`，因为 `getComputedStyle` 读的是当前主题下的值，先读后翻就会拿到上一套配色、永远慢一拍；再重建 antd 配置；最后把 antd **最终解析出来的**主色写回 `--color-primary*`，供不经 antd 的手写样式（布局壳、登录页）消费。
-
-最后这步为什么用 antd 解析后的值、而不是种子？因为 antd 的 `darkAlgorithm` 会拿种子再生成一整条暗色调色板，`colorPrimary` 是派生结果而非种子。要是把种子写回 CSS 变量，同一页上「antd 按钮」和「用 `var(--color-primary)` 的元素」会是两种紫，亮色下恰好相等，只有暗色露馅。以 antd 为准，模板内部才自洽。两个模板的暗色主色因此不同，这是有意的：各家 UI 库有各自的调色体系。`App.tsx` 把结果接到 `<ConfigProvider theme={themeConfig}>`，包住整个应用。
-
-::: tip 完整令牌与映射
-上面够你换主色、加暗色、判断该改哪一层。完整的令牌清单在 `web-react/src/styles/tokens.css`，`token → antd` 的逐条映射连同每个键为什么这么给的理由，都写在 `web-react/src/theme/antd-theme.ts` 的注释里。
+::: tip 业务样式只使用角色令牌
+写自定义样式时请直接使用角色令牌（例如 `color: var(--color-text-primary)`、`background: var(--color-bg-container)`），不要直接引用 `--color-gray-900` 这类原语变量。原语变量在暗色模式下不会翻转，使用角色令牌才能确保明暗切换和换肤自动生效。
 :::
 
-## 图标：构建期生成子集，离线渲染
+### 明暗主题、主色、密度与动效
 
-两个模板的图标机制在这里彻底分叉。图标一律**离线渲染**，不请求 `api.iconify.design`；但打进包的是哪些图标，两边算法相反。Vue 版启动时把整套离线集注册进去（Phosphor 一套就近 1 MB），React 版反过来：构建期扫一遍源码，只把真正写到的图标名打进首屏。
+所有外观偏好集中在 `web-react/src/stores/app.ts`，持久化在 `localStorage` 的 `app` 键下：
 
-构建脚本是 `web-react/scripts/generate-icon-subset.mjs`，挂在 `package.json` 的 `predev` / `prebuild` 上，每次起 dev 或打包前先跑一次。它扫 `src/` 下所有 `.ts` / `.tsx`（跳过 `.spec.`），用正则抓 `ph`、`lucide`、`ep`、`ant-design` 四个前缀后面的图标名字面量，连同 `scripts/icon-manifest.json` 里手动列的名字，从完整的 `@iconify-json/<prefix>` 集合里切出这些图标，写成 `src/assets/icons.generated.json`。首屏 bundle 里只有这份子集，源码没写到的图标不进包。
+- **明暗模式（`themeScheme`）**：支持 `'light'`、`'dark'`、`'auto'`（默认）。处于 `'auto'` 时通过模块级 `matchMedia('(prefers-color-scheme: dark)')` 实时同步系统深浅色；`systemDark` 属于设备实时状态，不写入持久化。组件内用 `useAppStore(isDark)` 读取当前是否暗色，组件外用 `isDark(useAppStore.getState())`。
+- **品牌主色（`accent`）**：在 `web-react/src/theme/accents.ts` 中预设了 7 个候选主色（默认品牌深蓝 `#0052D4`），切换主色会通过 `derivePrimary()` 重新计算主色阶。
+- **界面密度（`density`）**：支持 `'comfortable'` 和 `'compact'`。切换紧凑模式时，一方面把 `data-density="compact"` 写到 `<html>` 调整布局间距（`styles/chrome.css`），另一方面把 Ant Design 的 `theme.compactAlgorithm` 叠加进主题算法，并同步收紧表格行高（`cellPaddingBlock`）。
+- **全站灰阶（`grayscale`）**：由独立的 `useDocumentGrayscale()`（`src/theme/useDocumentGrayscale.ts`）控制 `<html>` 上的 `data-gray` 属性，配合 `chrome.css` 的 `filter: grayscale(1)` 生效。它不进入 `useAntdTheme` 依赖，切换灰阶不会重建 `ConfigProvider`。
+- **动效档位（`motionMode`）**：支持 `'standard'`、`'light'`、`'off'`，参数统一定义在 `src/styles/motion.css`；当系统开启「减少动态效果」（`prefers-reduced-motion`）时自动解析为 `'off'`。
 
-手动清单 `icon-manifest.json` 补的是扫描器看不见的图标：名字不是静态字面量、或只存在后端菜单配置里的那些。扫描只认写死在源码里的 `prefix:name`，动态拼出来的抓不到。
+### CSS 变量到 Ant Design 的桥接
 
-运行时分两条路。`setupIcons()`（`web-react/src/lib/icons.ts`）在 `main.tsx` 里调一次，把生成的子集同步注册进 `@iconify/react/offline`，首屏图标立即可渲染。完整的四套集合仍在，作为按需懒加载的 chunk（每套一个 `import('@iconify-json/<prefix>/icons.json')`），两种情形才拉：一是后端某个菜单配了子集之外的图标，`ensureIconLoaded` 按前缀补载那一整套；二是选择器打开某个 Tab，要枚举该集全部图标名。
+Ant Design 的 `ConfigProvider` 接收的是 JavaScript 对象（`ThemeConfig`），而不是 CSS 变量。`web-react/src/theme/useAntdTheme.ts` 和 `antd-theme.ts` 负责打通这两边：
 
-因此首屏只包含实际用到的图标。气隙部署下，已注册图标不会触网；后端临时配置子集之外的图标时，对应离线集合会按需加载。
+1. 在 `useLayoutEffect` 中，先更新 `<html>` 的 `data-theme` 和 `data-density` 属性（使用 `useLayoutEffect` 可避免浏览器先绘出一帧旧主题）；
+2. 调用 `buildAntdTheme()`，通过 `getComputedStyle(document.documentElement)` 读取当前主题下的 CSS 变量并映射给 Ant Design 的 `token` 与 `components` 配置：
+   - 数值类令牌（如圆角、字号）经 `num()` 解析为数字；
+   - `defined()` 过滤掉空字符串、`undefined` 和 `NaN`，防止浅拷贝展开时覆盖掉 Ant Design 自身的默认种子值；
+   - 填充色三态分别映射到 `colorFillTertiary`（静息）、`colorFillSecondary`（悬停）和 `colorFill`（按下），保证按钮和输入框交互反馈清晰。
+3. 通过 `theme.getDesignToken(next)` 取出 Ant Design 最终解析出的主色（暗色模式下 `darkAlgorithm` 会对主色做二次调色），再写回 `--color-primary`、`--color-primary-hover`、`--color-primary-pressed`、`--color-primary-light` 四个 CSS 变量，确保自定义布局与 Ant Design 控件在亮暗模式下主色完全一致。
 
-## 在组件里用图标
+产品品牌徽标使用 `<TenonLogo />` 组件直接渲染 `/tenon-mark.png`，不走图标注册流程，也不随主色切换变色。
 
-`AppIcon`（`web-react/src/components/AppIcon.tsx`）是全站渲染图标的标准方式，薄封装 `@iconify/react` 的 `<Icon>`（走 `/offline` 入口，不触网），不依赖 Vue 版那个 `tenon-naive-iconify-picker` 包。
+## 离线图标机制与使用
+
+`web-react/` 的图标全部本地离线渲染，底层使用 `@iconify/react/offline`，绝不请求 `api.iconify.design`，可直接运行在内网或离线环境中。
+
+### 构建期子集生成与按需补载
+
+为兼顾首屏体积与全量图标可选，`web-react/` 将图标加载分为两层：
+
+1. **首屏常用子集**：`npm run dev` 和 `npm run build` 之前会自动执行 `npm run gen:icons`（`web-react/scripts/generate-icon-subset.mjs`）。脚本扫描 `src/` 下所有源码中出现的 `ph:`、`lucide:`、`ep:`、`ant-design:` 图标字面量，加上 `web-react/scripts/icon-manifest.json` 里登记的清单，生成精简的 `src/assets/icons.generated.json`。应用启动时 `main.tsx` 调用 `setupIcons()` 将这份子集同步注册，首屏图标立即可用。
+2. **完整离线集按需懒加载**：四套完整的 `@iconify-json/*` 图标包会打包成独立的懒加载资源块。如果后端菜单配置了首屏子集之外的图标，`AppIcon` 会自动调用 `ensureIconLoaded(name)` 按前缀加载对应的本地离线包，加载完成后触发重渲染。
+
+::: tip 新增后端菜单种子图标
+如果后端菜单配置里新增了源码中未直接写死的图标名，可以把它加进 `web-react/scripts/icon-manifest.json`，这样该图标会被直接打进首屏子集，首次打开侧边栏时无需等待懒加载。
+:::
+
+### 使用 `<AppIcon>` 与本地 SVG
+
+在业务组件中统一使用 `web-react/src/components/AppIcon.tsx` 渲染图标：
 
 ```tsx
 import { AppIcon } from '@/components/AppIcon'
 
 <AppIcon icon="ph:house-duotone" />
-<AppIcon icon="local:star" size={20} />
+<AppIcon icon="lucide:settings" size={20} />
+<AppIcon icon="local:star" size={18} />
 ```
 
-`icon` 是 `prefix:name` 字符串，本地 SVG 用 `local:name`，默认大小 `18`。`icon` 为空或找不到时兜底成 `ph:dot-outline-duotone`（用 `||` 判空，因为后端可能存了空串，不是只有 `null`）。侧栏目录节点另传 `ph:folder-duotone` 作兜底。渲染前 `AppIcon` 会 `ensureIconLoaded`：万一这个图标不在首屏子集里，就把它所属的那套离线集补载进来。
+- `icon` 格式为 `前缀:名称`（如 `ph:folder-duotone`），默认尺寸为 `18`。
+- `icon` 为空字符串或未传时，默认回退到 `ph:dot-outline-duotone`（可通过 `fallback` 属性自定义，例如目录节点传入 `ph:folder-duotone`）。
+- **自定义本地 SVG**：把 `.svg` 文件放入 `web-react/src/assets/svg/` 目录，`src/lib/icons.ts` 会在模块加载时自动读取并注册为 `local:<文件名>`（例如 `star.svg` 对应 `local:star`）。
 
-本地 SVG 走 `src/assets/svg/*.svg`，`web-react/src/lib/icons.ts` 用 Vite 的 raw glob 在模块级导入并注册成 `local:<名字>`：
+### 使用 `<IconPicker>` 图标选择器
 
-```ts
-import.meta.glob('/src/assets/svg/*.svg', { query: '?raw', import: 'default', eager: true })
+`web-react/src/components/IconPicker.tsx` 是完全离线的受控图标选择器，可直接放进 Ant Design 的 `Form.Item`：
+
+```tsx
+<Form.Item name="icon" label="菜单图标">
+  <IconPicker />
+</Form.Item>
 ```
 
-例如 `src/assets/svg/star.svg` 成为可选的 `local:star`。
+- 值格式为 `prefix:name` 或 `local:name`，空字符串表示未选择。
+- 内置 Phosphor（默认）、Lucide、Element Plus、Ant Design 和本地 SVG 五个页签，支持关键词搜索，单页最多渲染 300 个图标以保证流畅度。
 
-## 在菜单管理里选图标
+## 常用内置组件与 Hook 速查
 
-`IconPicker`（`web-react/src/components/IconPicker.tsx`）用在**系统管理 → 菜单管理**的菜单 `icon` 字段上。和 Vue 版最大的不同：它是模板内联实现，不用 `tenon-naive-iconify-picker`（那是个 Vue 加 Naive 专属包）。选择器就是 antd 的 `Modal` 加 `Tabs` 加一张图标网格，触发器上显示当前值。
+`web-react/src/components/` 和 `web-react/src/hooks/` 已经把后台高频能力封装完毕，开发新业务页时优先复用这些组件，不要直接重复封装底层库。详细属性说明亦可直接查阅仓库中的 `web-react/COMPONENTS.md`。
 
-值契约是一个字符串：`prefix:name`（如 `ph:folder`）或 `local:name`，空串表示未选，受控（`value` / `onChange`），可直接放进 antd 的 `Form.Item`。Tab 顺序即 `COLLECTIONS`：`ph`（Phosphor，首个也是默认）、`lucide`、`ep`、`ant-design`，外加本地 SVG 一个 Tab。打开或切 Tab 时按前缀加载该集图标名，内置集懒加载、本地集同步取，单页最多渲染 300 个，超出提示继续输入缩小范围。
+### 表格与页面容器
 
-选择器文案走 react-i18next（`iconPicker.*` 键），跟着语言切换。加键约定见 [国际化](/zh/frontend-react/i18n)。
+| 组件 / Hook | 路径 | 适用场景与关键用法 |
+|---|---|---|
+| `DataTable` | `components/DataTable` | 标准分页列表页（封装 `@ant-design/pro-components`，隔离底层 API）。接收 `columns`、`fetcher`（返回 `{ items, total }`）、`toolbar`、`persistKey`（列配置持久化，命名建议 `{模块}-{页面}`）、`rowSelection`、`params`（外部筛选联动自动回到第 1 页）、`onRowClick`、`activeRowKey`。无搜索列时传 `search={false}`；`ref` 暴露 `reload()`。 |
+| `TreeTable` | `components/TreeTable.tsx` | 静态树形表格（无分页，如机构管理、菜单管理）。接收经 `buildTree` 拼好的 `data`，外部受控管理 `expandedRowKeys` 与 `onExpandedRowKeysChange`。 |
+| `FormContainer` | `components/FormContainer.tsx` | 弹窗 / 抽屉二合一表单容器，默认跟随全局偏好 `app.formStyle`（也可传 `variant` 指定）。`onConfirm` 返回 `false` 或抛出异常时阻止关闭，提交期间自动锁定按钮与遮罩防止误关。 |
+| `DetailPage` | `components/DetailPage.tsx` | 详情页统一外壳，提供返回按钮、标题、操作区与加载容器，配合 `views/**/detail.tsx` 约定路由使用。 |
 
-## 改完后怎样检查
+### 权限、状态与常用业务控件
 
-外观改动至少要经过亮色、暗色、紧凑密度和刷新后四种状态。antd 控件与手写布局应使用同一主色，灰阶开关只改变页面显示，不应重置主题或表单状态。新增静态图标后运行正常的 dev 或 build 流程，确认生成子集包含它；后端菜单图标则要在断网环境打开一次，验证按需加载来自本地 chunk。刷新后，主题、密度和灰阶选择都应保留。
+| 组件 | 路径 | 适用场景与关键用法 |
+|---|---|---|
+| `Can` | `components/Can.tsx` | 按钮或区域级权限控制，接收 `code`（单码或数组）与 `every`（默认 OR，传 `true` 为 AND），无权限返回 `null`。 |
+| `StatusSwitch` | `components/StatusSwitch.tsx` | 表格行内启停开关。采用服务端确认后更新策略：请求成功才触发 `onChange`，失败自动保持原值；支持 `confirm` 二次确认与 `disabled` 权限禁用。 |
+| `DictSelect` | `components/DictSelect.tsx` | 数据字典下拉选择器，传入 `typeCode` 自动通过 `stores/dict` 缓存并去重拉取，自动过滤停用字典项，透传 Ant Design `Select` 属性。 |
+| `DictTag` | `components/DictTag.tsx` | 表格列字典值翻译与彩色标签，传入 `typeCode`、`value` 及可选 `typeMap`；空值渲染 `—`，未命中时展示原值不闪烁。 |
+| `OrgTreeSelect` | `components/OrgTreeSelect.tsx` | 组织机构树下拉框，支持 `excludeSubtreeOf` 排除自身及下级节点（用于编辑机构选上级防成环），透传 Ant Design `TreeSelect` 属性。 |
+| `ApiSelect` | `components/ApiSelect.tsx` | 通用远程搜索下拉基座，支持防抖（默认 300ms）、竞态保护与 `reloadOn` 联动刷新。 |
+| `UserSelect` | `components/UserSelect.tsx` | 基于 `ApiSelect` 的下拉选人组件，支持按 `orgId` 过滤，展示「姓名（账号）」。 |
+| `UserPicker` | `components/UserPicker.tsx` | 三栏人员选择弹窗（左机构树、中用户列表、右已选列表），通过 `ref.current.open(ids)` 打开并支持回显。 |
+| `FileUpload` | `components/FileUpload.tsx` | 封装 Ant Design `Upload`，支持普通直传和 `chunked` 分片上传（断点续传、秒传），自动附带认证头并统一处理错误提示。 |
+| `PasswordStrength` | `components/PasswordStrength.tsx` | 密码强度条与动态规则清单，自动拉取后端密码策略并实时反馈弱、中、强档位。 |
+
+### 富内容、导入导出与专用组件
+
+| 组件 | 路径 | 适用场景与关键用法 |
+|---|---|---|
+| `MarkdownEditor` / `MarkdownView` | `components/MarkdownEditor.tsx`、`components/MarkdownView.tsx` | 公告与文档 Markdown 编辑和只读渲染，自动跟随明暗主题，已关闭外网扩展并在入口挂载 XSS 过滤。 |
+| `Chart` | `components/Chart.tsx` | ECharts 轻量封装，自动响应明暗主题与主色变化重建图表实例；图种按需注册在 `src/lib/echarts.ts`。 |
+| `CodeBlock` | `components/CodeBlock.tsx` | 代码与 JSON 只读高亮展示及一键复制，配色跟随明暗主题（`styles/code.css`）。 |
+| `AppIcon` / `IconPicker` | `components/AppIcon.tsx`、`components/IconPicker.tsx` | 全站离线图标渲染与菜单图标选择弹窗。 |
+| `CronEditor` | `components/CronEditor` | 定时任务 Cron 可视化编辑器，自动处理「日」与「周」互斥规则并防抖调用后端接口预览未来执行时间。 |
+| `ImportWizard` | `components/ImportWizard.tsx` | 四步 Excel 导入向导（上传 → 列映射 → 可编辑预览改错 → 导入结果），支持重复数据警示与单元格错误高亮。 |
+| `ExportColumnsModal` | `components/ExportColumnsModal.tsx` | Excel 导出选列弹窗，勾选列后配合当前查询筛选条件下载文件。 |
+
+### 常用自定义 Hook
+
+| Hook | 路径 | 适用场景与关键用法 |
+|---|---|---|
+| `useConfirm` | `hooks/useConfirm.ts` | 基于 `App.useApp()` 的二次确认与结果提示，返回 `{ ask, confirm, run }`。`confirm` 在异步执行期间会自动锁定确认与取消按钮防止中途关闭。 |
+| `useBatchDelete` | `hooks/useBatchDelete.ts` | 收敛表格批量删除逻辑，返回 `{ selectedKeys, setSelectedKeys, hasSelection, run }`，直接绑定到 `DataTable` 的 `rowSelection`，删除成功后自动清空勾选并刷新列表。 |
+| `useHasPerm` | `stores/auth.ts` | 返回权限判断函数 `(code: string) => boolean`，适用于表格操作列、下拉菜单和按钮禁用态。 |
+| `useCachedPageActive` | `layouts/CachedPageActive.tsx` | 在被 `KeepAliveOutlet` 缓存的页面中感知当前标签是否处于激活状态，方便失活时暂停轮询或动画。 |
+
+## 外观改动检查清单
+
+调整主题变量、新增图标或定制公共组件后，建议依次验证以下四项：
+
+- 在亮色、暗色和紧凑密度三种状态下检查页面，确认手写样式与 Ant Design 控件的主色、边框、文字对比度一致；
+- 开启与关闭全站灰阶，确认只影响视觉呈现，不会重置表单输入或重建组件状态；
+- 新增静态图标后执行 `npm run dev` 或 `npm run build`，确认图标已进入 `icons.generated.json`；断网环境下测试后端菜单图标，确认能从本地离线资源加载；
+- 刷新浏览器，确认主题模式、主色、密度和灰阶偏好正常保留。

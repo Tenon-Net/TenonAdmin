@@ -1,18 +1,10 @@
 # Multi-App Portal & Router Guards
 
-Which app a user lands in after login is decided by a ladder, tried in order: the remembered app, the only app, the default app — and only when none of those holds does the chooser appear. A user may be authorized for several apps (modules) at once, so that landing point can't be hard-coded; it's computed for the current user.
+A single user can be authorized for multiple applications (modules) at the same time. After signing in or pressing F5 to reload, the frontend must restore the session, pick an application, rebuild dynamic routes, and resolve the target URL. That flow is coordinated by `web/src/composables/useModule.ts` and `web/src/router/index.ts`.
 
-> Prerequisite: complete the [frontend tutorial](/frontend/getting-started) and keep its Position Preview menu.
+## Choosing the initial app on login or reload: `enterInitial`
 
-## Reach the same page through three entry points
-
-Open Position Preview from the sidebar, reload its copied URL, then sign out and paste that URL into the address bar. The first two should return to the same page. The third must visit login first and restore the target only after the current application's menu is available. If the account has multiple applications, switch once and confirm that an application without this menu does not retain the old page tab.
-
-Those entries exercise ordinary navigation, hard-reload reconstruction, and unauthenticated interception. `enterInitial` and `beforeEach` make all three converge on the authorized menu state described below.
-
-## Which app to enter after login: enterInitial
-
-TenonAdmin's shell is a multi-app portal: each user is authorized for some set of apps, and a nine-square chooser in the top-right switches between them at any time. What decides, after login or a hard refresh, whether to "go straight into an app" or "show the chooser" is `enterInitial()` in `composables/useModule.ts`:
+TenonAdmin runs as a multi-app portal where users can switch applications anytime from the grid switcher in the top-right header. On login or page reload, `enterInitial()` in `composables/useModule.ts` loads startup data and decides which application to enter:
 
 ```ts
 async function enterInitial(): Promise<EnterResult> {
@@ -39,21 +31,29 @@ async function enterInitial(): Promise<EnterResult> {
 }
 ```
 
-The module list, permission codes, and profile load in parallel; all three jointly determine the portal, action permissions, and personal information. The store commits this startup state and sets `permissionsLoaded` to `true` only after every request succeeds. A failure aborts the initialization instead of rendering the portal with empty permissions or stale profile data. The server-side `sadm` claim and permission filters remain the final authorization boundary.
+Two guarantees anchor this function:
 
-Once that data is in, `enterInitial` runs an "which app to enter" ladder, top to bottom, first hit wins:
+1. **Commit state only when all three startup calls succeed**: The module list, button permission codes, and user profile are fetched in parallel via `Promise.all`. The `auth` store is updated and `permissionsLoaded` becomes `true` only after all three resolve. If any call fails, initialization aborts instead of rendering the portal with empty permissions or incomplete profile data. Server-side super-admin flags and API permission filters remain the final authorization boundary.
+2. **Pick the target application in a fixed priority order**: Once startup data arrives, the rules are evaluated top to bottom, and the first match wins:
+   - No applications assigned: route to `/module` and show the "no applications assigned" empty state.
+   - A remembered application (`auth.currentModuleId`) is still in the authorized list: enter it directly. `currentModuleId` is the only field in the `auth` store persisted to `localStorage`, which lets a hard reload or deep link return to the last active application automatically.
+   - Exactly one application is assigned: enter it directly and skip the chooser.
+   - A default application is configured (`defaultModuleId`, selectable via `setDefault` on the chooser page) and still authorized: enter it directly.
+   - None of the above applies: open `/module` so the user can choose.
 
-- **No apps assigned at all** → show the chooser, with an "no apps assigned" empty-state hint on the chooser page.
-- **A remembered app that's still in your app list** → go straight into it. That "remembered app" is `auth.currentModuleId`, the *only* persisted field in the auth store (`buildRoutesForModule` writes it every time you enter an app). A hard refresh or a deep link landing back in the app you were last in is entirely down to this rung.
-- **Exactly one app** → go straight in, no chooser needed.
-- **A default app is configured** (`defaultModuleId`, settable on the chooser page via `setDefault`) and it's in the list → go straight in.
-- **None of the above** → show the chooser.
+### Switching apps: `switchModule`
 
-Switching apps follows a separate path. `switchModule(moduleId)` calls `enter()` again, using the same `buildRoutesForModule(moduleId)` described in [Routing & Dynamic Menus](/frontend/routing), then clears the tab store and replaces the current route with the target app's `homePath`. That getter prefers the module's `defaultRoute`, falls back to the first menu leaf, and finally returns `/module`. An app with no menu has no valid home page, so returning to the chooser avoids navigating to a path owned by another app.
+Switching applications from the top-right switcher calls `switchModule(moduleId)`, which runs three steps in order:
 
-## The guard: every navigation runs through beforeEach
+1. Calls `enter(moduleId)`, which invokes `buildRoutesForModule(moduleId)` (see [Routing & Dynamic Menus](/frontend/routing)) to rebuild dynamic routes for the target application;
+2. Calls `useTabsStore().clearTabs()` to close all open tabs from the previous application;
+3. Navigates to the target application's `auth.homePath`.
 
-`router/index.ts`'s `beforeEach` is the seam that stitches the static shell, the dynamic routes, and the portal state together:
+`auth.homePath` prefers the module's configured `defaultRoute`, falls back to the first leaf route in the menu tree, and returns `/module` if the application has no available menus.
+
+## Global before guard: `beforeEach`
+
+The global navigation guard in `web/src/router/index.ts` ties session restoration, public routes, forced password changes, and dynamic route reconstruction together:
 
 ```ts
 router.beforeEach(async (to) => {
@@ -65,7 +65,19 @@ router.beforeEach(async (to) => {
     if (!ok) user.clear()
   }
 
-  if (to.name === 'login') return user.isLoggedIn ? { path: '/', replace: true } : true
+  if (to.name === 'login') {
+    const needReauth = !!(to.query.pendingLink || to.query.totpChallenge)
+    if (needReauth) {
+      if (user.accessToken || user.refreshToken || user.cookieSession) {
+        resetRouter()
+        auth.reset()
+        user.clear()
+      }
+      return true
+    }
+    return user.isLoggedIn ? { path: '/', replace: true } : true
+  }
+
   if (to.meta.public && to.name !== 'not-found') return true
   if (!user.isLoggedIn) return { path: '/login', replace: true }
 
@@ -97,23 +109,49 @@ router.beforeEach(async (to) => {
 })
 ```
 
-It handles five states, in order:
+The guard runs through six stages in sequence:
 
-**Restore a cookie session.** In a Level 3 cookie session, the access token exists only in memory and disappears on F5. Before deciding that the user is logged out, the guard uses the persisted `cookieSession` marker and the HttpOnly refresh cookie to obtain a new access token silently. A body session has already rehydrated its token from storage, so this step completes immediately.
+1. **Restore the session**: In [HttpOnly Cookie session mode](/backend/auth-security), the access token stays in memory and disappears on reload. When `accessToken` is empty while the persisted `cookieSession` flag (or `refreshToken` in standard token mode) is present, the guard calls `ensureAccessToken()` to silently fetch a fresh access token from the refresh endpoint. In standard token mode, `accessToken` is already restored from storage at startup, so this step is skipped.
+2. **Handle login and public routes**:
+   - Signed-in users visiting `/login` are redirected to `/`. However, if the URL carries `pendingLink` (pending third-party account binding) or `totpChallenge` (two-factor challenge), the guard clears any stale session and keeps the user on `/login` to finish verification.
+   - Pages marked `meta.public`—such as `/oauth/callback` and `/mfa/bind`—are accessible without signing in. Note that `not-found` is intentionally excluded: before dynamic routes are registered, a valid business deep link temporarily matches the catch-all 404 route and must not bypass the guard here.
+3. **Block unauthenticated access**: Users who do not match a public route and are not signed in are redirected to `/login`.
+4. **Enforce forced password change**: Accounts created or reset by an administrator receive `mustChangePassword: true` on first sign-in. Every navigation except `/personal/password` is intercepted and redirected there. This check intentionally runs before dynamic route reconstruction: because `/personal/password` is a static route, allowing it directly avoids loading menus and choosing an app only to bounce back to the password page. Completing the password change signs the user out so the backend clears the flag on next login.
+5. **Allow the initialization error page**: The static `/initialization-error` route is allowed for signed-in users so they can remain on the page and trigger a retry when startup endpoints fail temporarily.
+6. **Rebuild dynamic routes and restore deep links**: Dynamic routes exist only in memory, so `auth.routesReady` starts as `false` after a refresh or direct deep-link visit. The guard calls `enterInitial()` to load startup state and register dynamic routes:
+   - If the user needs to choose an application, redirect to `/module`;
+   - If the user intentionally navigated to `/module`, allow it (so the top-right switcher can reopen the app chooser anytime);
+   - If the target is `/`, redirect straight to `auth.homePath` (retrying `/` itself would cause an infinite redirect);
+   - For any concrete business deep link, call `router.resolve(to.fullPath)` against the freshly updated route table. If a real dynamic route matches, re-navigate by route name while preserving `params`, `query`, and `hash` instead of sticking to the temporary 404 match from before registration.
 
-**Public routes and login redirects.** `/login`, OAuth callbacks, and MFA binding or recovery pages can load before dynamic routes are ready. A logged-in user visiting the ordinary login page returns to `/`; a login flow carrying `pendingLink` or `totpChallenge` clears stale session state and remains on login. The catch-all 404 is marked public but cannot short-circuit the guard, because an unresolved dynamic deep link temporarily matches it before route reconstruction.
+Once `auth.routesReady === true`, any later navigation to `/` is also redirected to `auth.homePath`.
 
-**Forced password change.** Once `mustChangePassword` is true (it comes back on the first login after an admin creates or resets an account), every navigation except `/personal/password` itself is intercepted and redirected there. This check is placed deliberately *before* the dynamic-route rebuild below: the password page is a static route and renders without the menu tree, so letting it through first avoids the "rebuild → pick app → bounced back to password again" loop. Once the password change succeeds, the existing flow forces a logout and re-login, and the backend clears the flag.
+## Initialization failures and deep-link retry
 
-**Rebuild on refresh or deep link.** Dynamic routes live only in router memory. On a hard refresh or direct deep link, `routesReady` is false, so the guard calls `enterInitial()` to reconstruct routes and module data. A chooser result goes to `/module`, while `/` goes to `homePath`. For an ordinary deep link, the guard runs `router.resolve(to.fullPath)` against the updated matcher and re-enters by the resolved route name; if no real dynamic route matches, it retries the original path. This prevents the navigation from retaining the catch-all record resolved before reconstruction.
+When `enterInitial()` throws during dynamic route reconstruction, `resolveInitializationFailure()` in `router/initialization.ts` separates two failure types:
 
-A failed rebuild no longer clears every login state. A 401 or failed token refresh is handled by the request layer, which clears the invalid session and lets the guard return to login. For a network error, 5xx response, or temporarily unavailable startup endpoint, `resolveInitializationFailure()` preserves the valid session and original deep link, then routes to the static `/initialization-error` page. Retry runs initialization again and returns to the original address on success, preserving its query string and hash.
+```ts
+export function resolveInitializationFailure(
+  auth: ReturnType<typeof useAuthStore>,
+  user: ReturnType<typeof useUserStore>,
+  redirect: string,
+  error: unknown,
+): RouteLocationRaw {
+  if (!user.isLoggedIn) return { path: '/login', replace: true }
+  auth.initializationError = translateError(error)
+  auth.initializationRedirect = redirect
+  return { name: 'initialization-error', replace: true }
+}
+```
 
-The root path cannot retry itself because Vue Router would flag an infinite redirect. The public-route test also cannot admit `not-found` unconditionally, since that match may be only the temporary catch-all seen before dynamic routes are restored.
+- **Expired session**: If the backend returned 401 and token refresh failed, the request middleware has already cleared `user` state. Because `user.isLoggedIn` is `false`, the guard sends the user back to `/login`.
+- **Transient failure**: For network drops, backend 5xx errors, or temporary timeouts on a startup call, the session is still valid. The guard preserves login state, saves the translated error message and original `to.fullPath` in the `auth` store, and routes to the static `/initialization-error` page.
 
-**`/` always lands on `auth.homePath`.** On normal navigation with the routes already in place, visiting `/` is likewise handed to the guard to compute the home page. This check can't be written as a static `redirect` on the `layout` route, for the same reason as before — `redirect` is evaluated at resolve time, before this guard runs, when the menu tree (and therefore `homePath`) isn't ready yet, so any landing spot computed there is guaranteed wrong.
+Clicking **Retry** in `InitializationError.vue` runs `router.replace(target)` with the saved path. Since `auth.routesReady` is still `false`, `beforeEach` reruns initialization and returns directly to the original deep link with its query string and hash intact.
 
-After navigation is confirmed, `afterEach` records visited pages as tabs, skipping three categories: anything marked `meta.public`, the four fixed names `login`/`module`/`not-found`/`personal`, and any route not hung under `layout` (those don't belong to any app's workspace and shouldn't leave a trace in the tab bar):
+## After guard and tab tracking
+
+Once navigation succeeds, `router.afterEach` registers the page in the tab bar while skipping three categories of routes:
 
 ```ts
 router.afterEach((to) => {
@@ -124,8 +162,16 @@ router.afterEach((to) => {
 })
 ```
 
-## Verify the guard through four entry paths
+In addition, `router/index.ts` hooks the top loading bar into navigation lifecycle events: calling `loadingBar.start()` when navigation begins, `loadingBar.finish()` when it completes, and `loadingBar.error()` on failure.
 
-After changing the guard, exercise four paths: an unauthenticated deep link must return to login; an account marked for password change may enter only the password page; an account with one app should enter it directly; and an account with several apps but no usable default should remain on the chooser. Finally, reload a dynamic page in the browser. It should return to the same address after rebuilding routes instead of stopping at 404. Make the first module request return one 5xx response as well: the error page must preserve the session, and retry must still restore that deep link. Together these checks cover authentication, forced password change, app selection, and deep-link restoration.
+## Verification scenarios
 
-How the dynamic routes actually grow out of the menu tree — how `buildRoutesForModule` turns each menu node's `component` string into a real lazy-loaded component, and how `namedPage` gives it a stable identity so `keep-alive` recognizes it — is the subject of [Routing & Dynamic Menus](/frontend/routing); this page is only about the portal's "which app to enter" decision, and how the guard pulls it in on every navigation.
+After modifying router guards or portal logic, test these five paths:
+
+1. **Unauthenticated deep link**: Sign out and visit a business page URL directly; the app should redirect to `/login`.
+2. **Forced password change on first login**: Sign in with an account carrying `mustChangePassword`; visiting any other URL should keep the user on `/personal/password`.
+3. **Single-app vs. multi-app landing**: An account assigned one application should land straight on its home page; an account assigned multiple applications with no valid remembered or default module should land on `/module`.
+4. **F5 reload on a dynamic page**: Press F5 on any business page; dynamic routes should rebuild and return to the same page instead of 404.
+5. **Transient startup failure**: Force the initial module or permission endpoint to return one 5xx response; the app should stop on `/initialization-error` without clearing the session, and clicking **Retry** after recovery should return to the original URL.
+
+To see how menu trees become dynamic routes and how `keep-alive` caching works, continue with [Routing & Dynamic Menus](/frontend/routing).

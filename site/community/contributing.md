@@ -1,103 +1,131 @@
-# Contributing Guide
+# Contributing and Testing Guide
 
-Start by choosing the affected product area and the correct target branch. Day-to-day PRs go to `dev`, then run the checks owned by the backend, Vue template, or React template. `main` only receives release merges. An OpenAPI change affects both frontend contracts even when the feature work starts in only one area.
+All day-to-day pull requests to TenonAdmin target the `dev` branch (`main` is reserved for release merges) and must pass the build, lint, and automated tests covering the changed areas. Whenever backend OpenAPI contracts change, verify both the `web/` and `web-react/` frontend templates.
 
-## Before you start
+## Setting Up the Development Environment
 
-- Fork the repo and clone it locally.
-- **Development happens on the `dev` branch; `main` only accepts release merges** — target your PR at `dev`, not `main`. `dev` is merged into `main` and tagged only at release time (see [CHANGELOG.md](https://github.com/Tenon-Net/TenonAdmin/blob/main/CHANGELOG.md)).
-- File bugs / feature requests through one of the three GitHub Issue templates (Bug report / Feature request / Question) — the repo has blank issues disabled. **Do not** open a public issue for a security vulnerability; see "Security issues" below.
+The repository consists of three parts that can be developed and verified independently: `backend/` (the .NET 10 kernel and extension packages), `web/` (the Vue 3 + Naive UI template), and `web-react/` (the React 19 + Ant Design 6 template). Both frontends consume the same backend API without sharing source code.
 
-## Local development environment
+1. Fork the repository, clone it locally, and cut your feature or fix branch from `dev`.
+2. Report bugs or propose features through GitHub Issues using the appropriate template (Bug report, Feature request, or Question). For security vulnerabilities, use the private reporting channel at the bottom of this page.
 
-TenonAdmin has three independently maintained parts: `backend/` is the .NET 10 kernel, `web/` is the Vue + Naive UI template, and `web-react/` is the React + Ant Design template. Both frontends consume the same API without sharing source code.
+To start the backend and both frontends together, run the helper script from the repository root: `./dev.sh` on macOS/Linux (stop with `./stop.sh`) or `dev.bat` on Windows (stop with `stop.bat`). The scripts start the backend on port `5100`, React on `5174`, and Vue on `5175`, writing logs to `.dev/`.
 
-Backend (run from the repo root; the solution file is `.slnx`, not `.sln`):
+## Common Build and Verification Commands
+
+### Backend (Run from the Repository Root)
+
+The solution uses the `.slnx` format rather than `.sln`:
 
 ```bash
 dotnet build backend/TenonAdmin.slnx -c Release
-dotnet test  backend/TenonAdmin.slnx                       # xUnit + WebApplicationFactory, defaults to SQLite
-dotnet test  backend/TenonAdmin.slnx --filter "FullyQualifiedName~DataScopeTests"   # run a single test class
-dotnet run   --project backend/samples/MinimalHost         # zero-config run, http://localhost:5100
+dotnet test backend/TenonAdmin.slnx                                              # uses SQLite by default
+dotnet test backend/TenonAdmin.slnx --filter "FullyQualifiedName~DataScopeTests" # run a single test class
+dotnet run --project backend/samples/MinimalHost                                 # zero-config run on http://localhost:5100
 ```
 
-Running tests against MySQL (matches one leg of the CI matrix):
+### Vue Frontend (Run from `web/`, Default Port `5175`)
 
 ```bash
-TENON_TEST_DBTYPE=MySql TENON_TEST_MYSQL="Server=127.0.0.1;Port=3306;User ID=root;Password=root;AllowPublicKeyRetrieval=true;SSL Mode=None;" dotnet test backend/TenonAdmin.slnx
+npm run dev          # start Vite, proxying /api and /openapi to backend :5100 (override via TENON_API_TARGET)
+npm run lint         # oxlint static check (npm run lint:fix to autofix)
+npm run typecheck    # vue-tsc --noEmit type check
+npm test             # vitest run unit tests
+npm run build        # type check + production build
+npm run gen:api      # regenerate src/api/schema.d.ts from a running backend's /openapi/v1.json
 ```
 
-Vue frontend (run from `web/`, development port 5175):
-
-```bash
-npm run dev          # Vite, proxies /api and /openapi to backend :5100 (override with TENON_API_TARGET)
-npm run build         # vue-tsc --noEmit && vite build
-npm run lint          # oxlint (lint:fix to autofix)
-npm run typecheck     # vue-tsc --noEmit
-npm run gen:api       # regenerate src/api/schema.d.ts from a running backend's /openapi/v1.json
-```
-
-React frontend (run from `web-react/`, development port 5174):
+### React Frontend (Run from `web-react/`, Default Port `5174`)
 
 ```bash
 npm run dev
 npm run lint
+npm run typecheck
 npm test
-npm run build       # tsc --noEmit && vite build
+npm run build        # tsc --noEmit && vite build
 npm run gen:api
 ```
 
-To start all three services together, run `./dev.sh` on macOS/Linux or `dev.bat` on Windows from the repository root. Stop them with `./stop.sh` or `stop.bat`. The scripts start the backend on 5100, React on 5174, and Vue on 5175, with separate logs under `.dev/`.
-
-::: warning Don't hand-edit schema.d.ts
-`web/src/api/schema.d.ts` and `web-react/src/api/schema.d.ts` are both generated from backend OpenAPI and must not be hand-edited. After an endpoint change, run `node scripts/check-contract-drift.mjs` from the repository root; it starts the host and regenerates both schemas.
+::: warning Do Not Hand-Edit `schema.d.ts`
+Both `web/src/api/schema.d.ts` and `web-react/src/api/schema.d.ts` are generated from the backend OpenAPI specification. After modifying backend endpoints or DTOs, run `node scripts/check-contract-drift.mjs` from the repository root; it starts a test host and verifies that both frontend schemas are up to date.
 :::
 
-## Centralized package versioning
+## Dependency Versioning and Build Configuration
 
-Backend dependency versions are all collected in [`backend/Directory.Packages.props`](https://github.com/Tenon-Net/TenonAdmin/blob/main/backend/Directory.Packages.props)'s `<PackageVersion>` — add or bump dependencies there, **not** by pinning a version in an individual `.csproj`. Shared build/NuGet metadata (author, repo URL, license, etc.) lives in `backend/Directory.Build.props`.
+Two MSBuild files at the root of `backend/` centralize dependency versions and packaging properties:
 
-## Commit messages: English Conventional Commits
+- **`backend/Directory.Packages.props`**: Enables Central Package Management (`ManagePackageVersionsCentrally=true`). Individual `.csproj` files declare `<PackageReference Include="..." />` without version attributes, while versions live in `<PackageVersion>` entries here. Some transitive dependencies are explicitly pinned to patched versions for security fixes—check the comments before upgrading them.
+- **`backend/Directory.Build.props`**: Configures `TargetFramework` (`net10.0`), nullable reference types (`Nullable`), implicit global usings (`ImplicitUsings`), XML documentation generation (with `CS1591` suppressed), NuGet metadata, and SourceLink symbol packages. It sets `IsPackable` to `false` by default so only published packages under `src/` opt into packing while samples and test projects are excluded.
 
-The repo's code comments and docs are in Chinese, but **git commits are always in English**, formatted as `type(scope): subject`:
+## Backend Test Infrastructure and Multi-Database Matrix
 
-```text
-fix(web): hide permission-gated buttons for users without access
-feat(backend): add targeted notification delivery
-docs: translate comments in root config and script files
-refactor(services): split login flow into virtual steps
+### Test Project Roles
+
+`backend/tests/` contains the main test suite alongside several minimal hosts that simulate real consumers:
+
+- **`TenonAdmin.Tests`**: The xUnit + `WebApplicationFactory` suite covering authentication, RBAC, data permissions, caching, import/export, scheduled jobs, replaceability, and extension package regressions.
+- **`TenonAdmin.TestHost`**: A minimal business host that registers its own entities, seed data, and controllers (`SampleWidget`, `SampleDoc`, `CustomDictController`) through `options.ApplicationAssemblies.Add(typeof(Program).Assembly)` to verify real consumer mounting end to end.
+- **`TenonAdmin.WorkflowTestHost` / `TenonAdmin.IntegrationTestHost`**: Dedicated test hosts verifying host integration and regressions for the optional workflow (`TenonAdmin.Workflow`) and system integration (`TenonAdmin.Integration`) packages.
+
+### Multi-Database Testing and Database Isolation
+
+`backend/tests/TenonAdmin.Tests/TestDb.cs` selects the test database from environment variables. Leaving them unset defaults to SQLite; to test another database, set `TENON_TEST_DBTYPE` and a server-level connection string without a `Database` segment:
+
+| Database | `TENON_TEST_DBTYPE` | Connection String Environment Variable |
+| --- | --- | --- |
+| SQLite (default) | *(empty)* | Not required |
+| MySQL | `MySql` | `TENON_TEST_MYSQL` |
+| PostgreSQL | `PostgreSQL` | `TENON_TEST_POSTGRESQL` |
+| SQL Server | `SqlServer` | `TENON_TEST_SQLSERVER` (include `TrustServerCertificate=True;Encrypt=False` locally if no trusted certificate is installed) |
+
+Example running the full test suite locally against MySQL:
+
+```bash
+TENON_TEST_DBTYPE=MySql \
+TENON_TEST_MYSQL="Server=127.0.0.1;Port=3306;User ID=root;Password=root;AllowPublicKeyRetrieval=true;SSL Mode=None;" \
+dotnet test backend/TenonAdmin.slnx
 ```
 
-Common `type` values: `feat` / `fix` / `docs` / `refactor` / `test` / `chore`. `scope` is usually `web` / `backend`, or a more specific module name.
+For non-SQLite databases, `TestDb` derives a separate database per test context to keep runs isolated:
 
-<a id="running-tests-both-legs-need-to-be-green"></a>
+- **Deterministic database names**: Each name is hashed with SHA-256 from the test's `identity` string and formatted as `tenon_it_<first 16 hex chars>`. Identical `identity` values always map to the same database—allowing tests such as second-startup idempotency to run reliably—while distinct cases never collide.
+- **Automatic create and drop**: Because SqlSugar CodeFirst creates tables but not databases, `TestDb` connects directly to the database server using the native driver (`MySqlConnection`, `NpgsqlConnection`, or `SqlConnection`) to create and drop test databases before and after framework initialization.
+- **Optional template-database acceleration**: When running full external database suites, you can set `TENON_TEST_MYSQL_TEMPLATE=1`, `TENON_TEST_POSTGRESQL_TEMPLATE=1`, or `TENON_TEST_SQLSERVER_TEMPLATE=1` so regular integration tests clone or restore from a pre-initialized template schema, cutting execution time substantially.
 
-## Run every affected check
+### Replaceability Contract Tests
 
-CI (`backend-ci.yml`) runs build + test on push/PR touching `backend/**`, across a database matrix of `[sqlite, mysql, sqlserver, postgres]`. The matrix sets `fail-fast: false`, so one red leg never hides the others. Alongside it runs a Redis service container, covering the contract-test portion of `RedisCacheTests`, and a `template-smoke` job that verifies `dotnet new tenon-app` can restore + build cleanly — the first command a consumer runs after getting the package. Before touching `backend/**`, at minimum get the default SQLite leg and the MySQL leg green locally. `TestDb.cs` derives an isolated database per test from env vars like `TENON_TEST_DBTYPE`, so tests don't interfere with each other.
+`backend/tests/TenonAdmin.Tests/ReplaceabilityTests.cs` maintains **17 core replaceability contract tests** to ensure future refactoring never breaks consumer extension paths, covering:
 
-Vue CI (`web-ci.yml`) runs lint, Vitest, and build for changes under `web/**`. React CI (`web-react-ci.yml`) runs lint, sharded Vitest, build, and a development-server smoke check for `web-react/**`. The templates trigger independently; backend OpenAPI changes also run `contract-drift.yml` against both generated schemas.
+- Replacing infrastructure and notification providers (`IPasswordHasher`, `ISmsSender`, `IEmailSender`, `IRealtimePublisher`).
+- Pre-registration precedence for core services and scheduled jobs (verifying `TryAdd*` semantics and automatic discovery of business `IAdminJob` implementations).
+- Replacing core Excel import/export interfaces (`IExcelReader`, `IExcelWriter`, `IExcelTemplateBuilder`, `IImportRunner`, `IDictTextResolver`).
+- Subclassing built-in services to override individual `virtual` steps, and appending multiple `IExternalAuthProvider` implementations.
+- Disabling built-in modules via `DisabledModules`, taking over built-in routes with consumer controllers, and verifying first-run business seeding plus second-startup idempotency.
 
-`docker-smoke.yml` watches backend and Vue container paths. Its `single` job verifies empty-database setup, seeding, token issuance, and the reverse proxy. Its `multi` job uses two replicas to verify cross-replica logout, lockout and rate-limit counts, machine IDs, and the real client IP. Browser integration for both Vue and React is covered by `frontend-e2e.yml`.
+Optional extension packages maintain their own replaceability suites as well: `WorkflowReplaceabilityTests` verifies `TenonAdmin.Workflow` service replacement, and `IntegrationReplaceabilityTests` verifies `TenonAdmin.Integration` service replacement. If any of these tests fail after changing DI registration or `TenonAdminSetup`, a consumer replacement contract has likely been broken—investigate the root cause rather than bypassing or removing assertions. See [Replaceability Design](/backend/replaceability) for the full design.
 
-::: tip The six-piece test suite is a contract, not an ordinary test
-`ReplaceabilityTests` (the "six-piece set" from the design doc) locks in the replaceability guarantees around TryAdd coverage, virtual-method overriding, and business-assembly mounting. For the full, current list of exactly what the six-piece set guarantees, see [The Replaceability Model](/backend/replaceability). When you change DI registration or `TenonAdminSetup`-related code and this suite goes red, it usually means you've broken a consumer's replacement path — don't bypass or delete the tests; figure out which guarantee got broken first.
-:::
+## CI Pipeline Coverage
 
-## PR workflow
+Opening a PR triggers path-filtered GitHub Actions workflows (the required checks displayed on the PR page are authoritative):
 
-1. Branch off `dev` for your feature.
-2. Keep each change focused on one thing; follow the commit conventions above.
-3. Run the build/test/lint for the relevant side locally.
-4. Open a PR targeting `dev`. Checks trigger by path, including `backend-ci`, `web-ci`, `web-react-ci`, `contract-drift`, `frontend-e2e`, and container smoke tests. Use the required checks that actually appear on the PR as the source of truth.
-5. If you're using Claude Code or another AI agent to help develop, the repo has conventions for issue triage, domain docs, and business-development skills — see [Agent Skills and AI-Assisted Development](./agent-skills).
+- **Backend matrix (`backend-ci.yml`)**: Builds and tests in parallel across SQLite, MySQL, PostgreSQL, and SQL Server (`fail-fast: false`, so one failing database does not cancel the others), runs `RedisCacheTests` against a Redis container, and runs `template-smoke` to confirm a freshly scaffolded `dotnet new tenon-app` project restores and builds cleanly. Before pushing backend changes, aim to pass at least SQLite and MySQL locally.
+- **Frontend checks (`web-ci.yml`, `web-react-ci.yml`)**: Run `lint`, Vitest unit tests, production builds, and dev-server smoke checks whenever `web/**` or `web-react/**` changes.
+- **API contract check (`contract-drift.yml`)**: Verifies that generated `schema.d.ts` files in both frontends stay in sync whenever backend OpenAPI output changes.
+- **End-to-end and container smoke tests (`frontend-e2e.yml`, `docker-smoke.yml`)**: Cover Vue and React browser integration plus single-replica empty-database initialization and two-replica cross-instance session revocation, rate-limit counters, and node ID allocation.
 
-## Security issues
+## Pull Request Workflow
 
-**Do not report security vulnerabilities through a public issue.** TenonAdmin distributes as a NuGet package with built-in auth, RBAC, and multi-org data permissions — a public report would disclose a 0-day to every downstream consumer before a patch exists.
+1. Create a working branch from `dev` and keep each PR focused on a single topic.
+2. Write commit messages in English following Conventional Commits (such as `fix(web): hide permission-gated buttons for users without access`); see [Git Commit Conventions](/standard/commit).
+3. Run the build, static checks, and tests locally for every affected area.
+4. Open a PR targeting `dev` describing the motivation, scope of impact, and local verification performed. If you collaborate with an AI coding assistant, see [AI-Assisted Development (Agent Skills)](/community/agent-skills).
 
-Please use [GitHub private vulnerability reporting](https://github.com/Tenon-Net/TenonAdmin/security/advisories/new) instead. Maintainers will respond within 7 days and coordinate the fix and disclosure timeline with you. See [SECURITY.md](https://github.com/Tenon-Net/TenonAdmin/blob/main/SECURITY.md) for details.
+## Reporting Security Vulnerabilities
 
-## License
+**Do not report security vulnerabilities through public issues.** Because TenonAdmin ships as NuGet packages with built-in authentication, RBAC, and data permissions, publicly disclosing an unpatched flaw puts every downstream deployment at risk.
 
-TenonAdmin is open-sourced under the [Apache License 2.0](https://github.com/Tenon-Net/TenonAdmin/blob/main/LICENSE); code you submit is contributed under the same license by default.
+Submit vulnerability reports through [GitHub private vulnerability reporting](https://github.com/Tenon-Net/TenonAdmin/security/advisories/new). Maintainers will respond within 7 days to coordinate remediation and disclosure. See [SECURITY.md](https://github.com/Tenon-Net/TenonAdmin/blob/main/SECURITY.md) for the full policy.
+
+## Open Source License
+
+TenonAdmin is licensed under the [Apache License 2.0](https://github.com/Tenon-Net/TenonAdmin/blob/main/LICENSE). Contributions submitted to the repository are licensed under the same terms by default.

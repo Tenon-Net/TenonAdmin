@@ -1,148 +1,445 @@
-# Wire Import/Export on Your Entity
+# Excel Import and Export
 
-Adding Excel import/export to a business list requires defining allowed columns, row validation, and permissions. `TenonAdmin.Excel` handles xlsx files, profiles describe business columns, and the import runner handles preview, validation, and commit. Lists and exports must apply the same data scope.
+When adding Excel import and export to a business list, `TenonAdmin.Excel` handles `.xlsx` file reading, writing, and template generation, business profiles declare columns and validation rules, and `IImportRunner` orchestrates parsing, validation, and database commits.
 
-If the entity and CRUD do not exist yet, start with [Add a Business Module](/guide/business-module). The step-by-step agent checklist lives in `skills/wire-import-export.md` in the repo.
+- **Import flow (4 steps)**: Download a template (with header hints and dictionary dropdowns) → upload the file for preview and full validation → fix invalid rows inline and re-validate (or download an error report) → choose a duplicate-handling strategy and commit (valid rows are saved; rows with errors are skipped automatically).
+- **Export flow**: Reuse the same filter criteria and current user's data scope as the list page to export all matching rows into an `.xlsx` file with the user's selected columns.
 
-## Install the satellite package, then the kernel
+If you have not created the business entity and basic CRUD endpoints yet, complete [Add a Business Module](/guide/business-module) first. For AI-assisted development, refer to `skills/wire-import-export.md` in the repository.
 
-Install the Excel extension at the same version as `TenonAdmin` in your backend project. Without it, `MissingExcelProvider` returns `ErrorCode.ExcelProviderMissing` (`46001`) for file reading, writing, and template generation; use that code to diagnose missing registration.
+## Installation and Registration Order
+
+Install the extension package in your backend project at the same version as `TenonAdmin`:
 
 ```bash
 dotnet add package TenonAdmin.Excel
 ```
 
-Registration order matches Redis and external login: call `AddTenonAdminExcel()` **before** `AddTenonAdmin()`. The kernel registers defaults with `TryAdd` (first registration wins):
+Register the extension services and your custom import/export profiles in `Program.cs`:
 
 ```csharp
 using TenonAdmin.Excel;
 
-builder.Services.AddTenonAdminExcel(); // must come first
+// Must be called before AddTenonAdmin()
+builder.Services.AddTenonAdminExcel();
+
+// Register the business module's import and export profiles
+builder.Services.AddScoped<SampleDocImportProfile>();
+builder.Services.AddScoped<SampleDocExportProfile>();
+
 builder.Services.AddTenonAdmin(builder.Configuration, o =>
 {
     o.ApplicationAssemblies.Add(typeof(Program).Assembly);
 });
 ```
 
-Reverse the order and nothing throws at startup, but codecs stay missing: template, preview, error-report and both exports fail with `46001` on the first call. `validate` and `commit` never touch a codec, yet with no preview to feed them rows they have nothing to do either. Live sample: `backend/samples/MinimalHost/Program.cs`.
+::: warning Do not reverse the registration order
+`AddTenonAdminExcel()` must be called **before** `AddTenonAdmin()`. The kernel registers a default no-op implementation via `TryAdd`; if the order is reversed, the app starts without error, but every template download, preview upload, error report, and export endpoint returns error code `46001` (`ErrorCode.ExcelProviderMissing`). See `backend/samples/MinimalHost/Program.cs` for a complete setup.
+:::
 
-Optional config under `TenonAdmin:Excel`: `MaxImportRows` (default 5000), `MaxExportRows` (default 50000), `MaxImportFileSizeMb` (default 10 — **not** shared with avatar upload limits).
+To adjust import and export limits, configure the `TenonAdmin:Excel` section in `appsettings.json` (defaults shown below):
 
-## Export: profile declares columns; load the same rows as the list
+```json
+{
+  "TenonAdmin": {
+    "Excel": {
+      "MaxImportRows": 5000,
+      "MaxExportRows": 50000,
+      "MaxImportFileSizeMb": 10
+    }
+  }
+}
+```
 
-The live sample is the `SampleDoc` (`DataEntity`) trio in the test host:
+`MaxImportFileSizeMb` is separate from the general file upload limit (`TenonAdmin:Upload:MaxSizeMb`), so raising avatar or attachment limits does not unintentionally allow larger Excel import files.
 
-| File | Role |
-|---|---|
-| `backend/tests/TenonAdmin.TestHost/SampleDoc.cs` | Org-scoped business table |
-| `SampleDocExportProfile.cs` | Minimal `IExportProfile` |
-| `SampleDocController.Export` | Export endpoint |
+## Implementing Export
 
-The profile only declares which columns can be exported:
+Export takes two steps: define an export profile to declare the allowed columns, then load rows in your controller and call `IExcelWriter` to produce the file stream.
+
+### 1. Define an Export Profile
+
+Implement `IExportProfile` to list exportable fields. Set `DictTypeCode` on dictionary columns to convert stored values into display labels automatically on export; set `DefaultSelected` to `false` on non-core fields so they remain unchecked by default.
 
 ```csharp
+using TenonAdmin.Core;
+
 public class SampleDocExportProfile : IExportProfile
 {
     public virtual string Code => "sample-doc";
+
     public virtual IReadOnlyList<ExportColumn> Columns { get; } =
     [
         new() { Key = "Title", Title = "Title", Width = 24 },
+        new() { Key = "Status", Title = "Status", DictTypeCode = "common_status", Width = 12 },
+        new() { Key = "CreateTime", Title = "Created At", DefaultSelected = false, Width = 20 },
     ];
 }
 ```
 
-In the endpoint, load rows through the **same** path as the list. `SampleDoc` calls `ListAsync()`; the global `IOrgScoped` filter already trims rows to the current user's data scope. The business service never writes `WHERE create_org_id`:
+See `backend/src/TenonAdmin.Services/ImportExport/UserExportProfile.cs` for the complete built-in user export profile.
+
+### 2. Write the Export Endpoint
+
+The export endpoint must reuse the **exact same** filter criteria and data scope as the list page. Business tables inheriting from `DataEntity` are automatically constrained by the organization data-scope filter, so you do not need to write organization filtering manually in the service.
+
+Below is a complete export endpoint supporting dynamic column selection and dictionary label conversion:
 
 ```csharp
-[HttpGet("export")]
-[RolePermission]
-[OperationLog("Export sample docs")]
-public async Task<IActionResult> Export(CancellationToken cancellationToken)
+using Microsoft.AspNetCore.Mvc;
+using TenonAdmin.AspNetCore;
+using TenonAdmin.Core;
+
+[ApiController]
+[Route("api/v1/sample-doc")]
+public class SampleDocController(
+    ISampleDocService docs,
+    SampleDocExportProfile exportProfile,
+    IExcelWriter writer,
+    IDictTextResolver dict) : ControllerBase
 {
-    var docs = await svc.ListAsync(); // same source as the list
-    var rows = docs
-        .Select(d => (IReadOnlyDictionary<string, object?>)
-            new Dictionary<string, object?> { ["Title"] = d.Title })
-        .ToList();
+    private const string XlsxContentType =
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-    var stream = await writer.WriteAsync(new ExportSheet
+    [HttpGet("export")]
+    [RolePermission]
+    [OperationLog("Export sample docs")]
+    public async Task<IActionResult> Export(
+        [FromQuery] SampleDocQueryInput input,
+        [FromQuery] string? columns,
+        CancellationToken cancellationToken)
     {
-        SheetName = "Sample Docs",
-        Columns = exportProfile.Columns,
-        Rows = rows,
-    }, cancellationToken);
+        var selected = ResolveExportColumns(exportProfile, columns);
+        var items = await docs.ExportAsync(input);
 
-    return File(stream,
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "sample-docs.xlsx");
+        var rows = new List<IReadOnlyDictionary<string, object?>>(items.Count);
+        foreach (var item in items)
+        {
+            var cells = new Dictionary<string, object?>();
+            foreach (var col in selected)
+            {
+                var raw = col.Key switch
+                {
+                    "Title" => item.Title,
+                    "Status" => item.Status,
+                    "CreateTime" => item.CreateTime.ToString("yyyy-MM-dd HH:mm:ss"),
+                    _ => null,
+                };
+
+                cells[col.Key] = !string.IsNullOrEmpty(col.DictTypeCode) && raw is string s
+                    ? await dict.ToLabelAsync(col.DictTypeCode, s, cancellationToken)
+                    : raw;
+            }
+            rows.Add(cells);
+        }
+
+        var stream = await writer.WriteAsync(new ExportSheet
+        {
+            SheetName = "Sample Docs",
+            Columns = selected,
+            Rows = rows,
+        }, cancellationToken);
+
+        return File(stream, XlsxContentType, "sample-docs-export.xlsx");
+    }
+
+    private static IReadOnlyList<ExportColumn> ResolveExportColumns(
+        IExportProfile profile, string? columnsCsv)
+    {
+        if (string.IsNullOrWhiteSpace(columnsCsv))
+            return profile.Columns.Where(c => c.DefaultSelected).ToList();
+
+        var keys = columnsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var byKey = profile.Columns.ToDictionary(c => c.Key, StringComparer.OrdinalIgnoreCase);
+        var result = new List<ExportColumn>(keys.Length);
+        foreach (var key in keys)
+        {
+            AdminException.ThrowIf(!byKey.TryGetValue(key, out var col),
+                ErrorCode.ExportColumnInvalid,
+                new Dictionary<string, object?> { ["column"] = key });
+            result.Add(col!);
+        }
+        return result;
+    }
 }
 ```
 
-xlsx goes through `File(...)` and does **not** enter the `Result<T>` envelope. For filters, column picking, and dict value→label, copy `UserController.Export`.
+File download endpoints return `File(...)` directly and are not wrapped in the `Result<T>` response envelope.
 
-::: danger Do not hang export off PageAsync
-The paging helper caps size at `MAX_SIZE = 200`. A larger `Size` still returns 200 rows silently with HTTP 200. Export “succeeds” and quietly drops most of the data.
-If the list uses `ToPagedListAsync`, extract the query into `BuildListQuery` shared by `PageAsync` and `ExportAsync`; export uses `Take(MaxExportRows + 1)` for the full set and overflow check. Kernel user export is exactly that shape (`UserService.ExportAsync`).
+::: danger Do not reuse pagination methods directly for export
+The pagination extension caps page size at 200 rows (`MAX_SIZE = 200`). If an export endpoint calls `PageAsync` with a large `Size`, no error is thrown, but only the first 200 rows are silently exported.
+
+Extract the filter logic into a shared helper (such as `BuildListQuery`) used by both `PageAsync` and `ExportAsync`. In `ExportAsync`, load rows with `Take(excelOptions.MaxExportRows + 1)` and throw `ErrorCode.ExportRowLimitExceeded` when the limit is exceeded so the user narrows the filters. See `UserService.ExportAsync` for a complete reference.
 :::
 
-## Import: implement IImportProfile
+## Implementing Import
 
-`IImportRunner` orchestrates parsing, mapping, validation, duplicate detection, and commit. Your profile declares columns and business keys and implements business validation, bulk duplicate checks, and row persistence. The following is an interface sketch: implement the omitted methods for your business. `UserImportProfile` is a complete reference covering dictionaries, foreign keys, organization permissions, and saving through a business service.
+The framework's `IImportRunner` handles parsing, column mapping, built-in validation (required fields, dictionary value conversion, in-file business key duplicates), and batch commits. Business code only needs to implement `IImportProfile` and mount the corresponding endpoints on the controller.
+
+### 1. Define an Import Profile
+
+Declare column definitions and unique business keys in `IImportProfile`, and implement custom row validation, batch duplicate lookup, and single-row persistence:
 
 ```csharp
-public class SampleDocImportProfile(IRepository<SampleDoc> repo, ISampleDocService docs) : IImportProfile
+using TenonAdmin.Core;
+using TenonAdmin.SqlSugar;
+
+public class SampleDocImportProfile(
+    IRepository<SampleDoc> repo,
+    ISampleDocService docs) : IImportProfile
 {
     public virtual string Code => "sample-doc";
-    public virtual IReadOnlyList<string> BusinessKeys { get; } = ["Title"];
+
+    // Business keys used to detect in-file duplicates and existing database records
+    public virtual IReadOnlyList<string> BusinessKeys { get; } = ["Code"];
+
     public virtual IReadOnlyList<ImportColumn> Columns { get; } =
     [
+        new() { Key = "Code", Title = "Doc Code", Required = true, Width = 18, Hint = "Unique code" },
         new() { Key = "Title", Title = "Title", Required = true, Width = 24 },
+        new()
+        {
+            Key = "Status", Title = "Status", DictTypeCode = "common_status",
+            Width = 12, Hint = "Select from dropdown",
+        },
     ];
 
+    // Add cross-column validation, regex format checks, or foreign-key existence checks
     public virtual Task<IReadOnlyList<CellError>> ValidateRowAsync(
-        ImportRow row, CancellationToken ct = default)
-        => Task.FromResult<IReadOnlyList<CellError>>([]);
+        ImportRow row, CancellationToken cancellationToken = default)
+    {
+        var errors = new List<CellError>();
+        if (Cell(row, "Title") is { Length: > 100 })
+            errors.Add(new CellError("Title", ErrorCode.ImportCellFormatInvalid));
+        return Task.FromResult<IReadOnlyList<CellError>>(errors);
+    }
 
-    // Resolve the whole key batch in one query — never per row
+    // Query existing business keys in a single batch; never query inside a per-row loop
     public virtual async Task<IReadOnlySet<string>> FindExistingKeysAsync(
-        IReadOnlyCollection<string> keys, CancellationToken ct = default) { /* … */ }
+        IReadOnlyCollection<string> keys, CancellationToken cancellationToken = default)
+    {
+        if (keys.Count == 0) return new HashSet<string>();
+        var list = keys.ToList();
+        var existing = await repo.AsQueryable()
+            .Where(d => list.Contains(d.Code))
+            .Select(d => d.Code)
+            .ToListAsync();
+        return existing.ToHashSet(StringComparer.Ordinal);
+    }
 
-    // Reuse the domain service; never insert the entity directly
+    // Reuse the business service so saves follow the same rules and permission checks as the UI form; never insert directly
     public virtual async Task CommitRowAsync(
-        ImportRow row, bool overwrite, CancellationToken ct = default) { /* … */ }
+        ImportRow row, bool overwrite, CancellationToken cancellationToken = default)
+    {
+        var code = Cell(row, "Code")?.Trim()
+            ?? throw new AdminException(ErrorCode.ImportCellRequired);
+        var title = Cell(row, "Title")?.Trim() ?? "";
+        // Dictionary columns have already been converted to stored values (e.g. "1" / "0") by IImportRunner
+        var status = Cell(row, "Status") ?? "1";
+
+        if (overwrite)
+        {
+            var existing = await repo.GetFirstAsync(d => d.Code == code)
+                ?? throw new AdminException(ErrorCode.NotFound);
+            await docs.UpdateAsync(existing.Id, new UpdateSampleDocInput
+            {
+                Title = title,
+                Status = status,
+            });
+        }
+        else
+        {
+            await docs.AddAsync(new AddSampleDocInput
+            {
+                Code = code,
+                Title = title,
+                Status = status,
+            });
+        }
+    }
+
+    private static string? Cell(ImportRow row, string key) =>
+        row.Cells.TryGetValue(key, out var value) ? value : null;
 }
 ```
 
-A non-empty `DictTypeCode` marks a dictionary column: template dropdown, import label→value, export value→label. The runner already handles required fields, dict values, and in-file duplicates; `ValidateRowAsync` only adds cross-column and FK rules.
+If your import needs foreign-key lookups by code, organization data-permission checks, or soft-delete unique index handling, refer to the kernel's full implementation in `backend/src/TenonAdmin.Services/ImportExport/UserImportProfile.cs`.
 
-::: danger Dict column validation must be idempotent
-After a successful check the runner **rewrites** labels in `row.Cells` to values before returning the preview. When the user fixes cells and resubmits the same rows to validate/commit, the cells already hold values. A parser that only accepts labels will fail every preview-green row with `46006` on the second pass, and the wizard is unusable.
-When you wire your own entity, feed **Preview output** into Validate/Commit in tests — do not hand-build label rows every time. Regression shape: `PreviewRows_FedBackTo_ValidateAndCommit_AreIdempotentOnDictColumns`.
+::: danger Dictionary column validation must be idempotent
+After preview validation passes, `IImportRunner` **replaces display labels in place with stored values** (for example, turning `"Enabled"` into `"1"`) before returning rows to the frontend. When a user fixes other failing cells and clicks "Re-validate" or "Commit", the submitted rows already carry stored dictionary values in those columns.
+
+The framework's built-in dictionary validation accepts both display labels and valid stored values. If you add extra validation for a dictionary column in `ValidateRowAsync`, it must accept both labels and stored values as well; otherwise rows that passed preview will fail re-validation or commit with error code `46006` (`ErrorCode.ImportCellDictInvalid`). In integration tests, pass the rows returned by `PreviewAsync` directly into `ValidateAsync` and `CommitAsync` to verify idempotency.
 :::
 
-## Six endpoints and menu seeds
+### 2. Write the Import Controller Endpoints
 
-Hang routes on each resource. Do not build a generic `/import/{code}` controller: permission codes are the normalized route, so a shared path would grant “import users” and “import orders” as one right.
+Inject `IImportRunner`, `SampleDocImportProfile`, `IExcelTemplateBuilder`, `IExcelWriter`, `IDictTextResolver`, and `AdminExcelOptions` in the same business controller and mount the five import endpoints (see `backend/src/TenonAdmin.AspNetCore/Controllers/UserController.cs` for the complete reference):
 
-| Method | Suffix | Auth | Notes |
+```csharp
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using TenonAdmin.AspNetCore;
+using TenonAdmin.Core;
+
+[ApiController]
+[Route("api/v1/sample-doc")]
+public class SampleDocImportController(
+    IImportRunner importRunner,
+    SampleDocImportProfile importProfile,
+    IExcelTemplateBuilder templates,
+    IExcelWriter writer,
+    IDictTextResolver dict,
+    AdminExcelOptions excel) : ControllerBase
+{
+    private const string XlsxContentType =
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+    // 1. Download an import template with dictionary dropdown options
+    [HttpGet("import/template")]
+    [ActiveSession]
+    public async Task<IActionResult> ImportTemplate(CancellationToken cancellationToken)
+    {
+        var dictOptions = new Dictionary<string, IReadOnlyList<string>>();
+        foreach (var col in importProfile.Columns.Where(c => !string.IsNullOrEmpty(c.DictTypeCode)))
+        {
+            var items = await dict.GetItemsAsync(col.DictTypeCode!, cancellationToken);
+            dictOptions[col.Key] = items.Select(kv => kv.Value).ToList();
+        }
+
+        var stream = await templates.BuildAsync(new TemplateSpec
+        {
+            SheetName = "Data",
+            Columns = importProfile.Columns,
+            DictOptions = dictOptions,
+        }, cancellationToken);
+
+        return File(stream, XlsxContentType, "sample-doc-import-template.xlsx");
+    }
+
+    // 2. Upload an .xlsx file for full preview and validation
+    [HttpPost("import/preview")]
+    [RolePermission]
+    [RequestSizeLimit(32 * 1024 * 1024)]
+    public async Task<Result<ImportPreview>> ImportPreview(
+        IFormFile file,
+        [FromForm] string? mapping,
+        CancellationToken cancellationToken)
+    {
+        ValidateImportFile(file);
+
+        IReadOnlyDictionary<string, string>? map = null;
+        if (!string.IsNullOrWhiteSpace(mapping))
+        {
+            map = JsonSerializer.Deserialize<Dictionary<string, string>>(mapping)
+                  ?? new Dictionary<string, string>();
+        }
+
+        // Copy to a seekable memory stream so the runner can read headers before data rows
+        await using var stream = file.OpenReadStream();
+        await using var ms = new MemoryStream();
+        await stream.CopyToAsync(ms, cancellationToken);
+        ms.Position = 0;
+
+        var preview = await importRunner.PreviewAsync(ms, map, importProfile, cancellationToken);
+        return Result<ImportPreview>.Ok(preview);
+    }
+
+    // 3. Re-validate rows after inline edits in the frontend (no file re-upload needed)
+    [HttpPost("import/validate")]
+    [RolePermission]
+    public async Task<Result<ImportPreview>> ImportValidate(
+        ImportRowsInput input, CancellationToken cancellationToken)
+    {
+        var preview = await importRunner.ValidateAsync(input.Rows, importProfile, cancellationToken);
+        return Result<ImportPreview>.Ok(preview);
+    }
+
+    // 4. Download an error report .xlsx with an error-reason column
+    [HttpPost("import/error-report")]
+    [RolePermission]
+    public async Task<IActionResult> ImportErrorReport(
+        ImportRowsInput input, CancellationToken cancellationToken)
+    {
+        AdminException.ThrowIf(input.Rows.Count > excel.MaxImportRows, ErrorCode.ImportRowLimitExceeded);
+
+        var cols = importProfile.Columns
+            .Select(c => new ExportColumn { Key = c.Key, Title = c.Title, Width = c.Width })
+            .Append(new ExportColumn { Key = "_errors", Title = "Error Details", Width = 40 })
+            .ToList();
+
+        var rows = new List<IReadOnlyDictionary<string, object?>>(input.Rows.Count);
+        foreach (var row in input.Rows)
+        {
+            var cells = new Dictionary<string, object?>();
+            foreach (var col in importProfile.Columns)
+                cells[col.Key] = row.Cells.TryGetValue(col.Key, out var v) ? v : null;
+            cells["_errors"] = string.Join("; ",
+                row.Errors.Select(e => $"{e.ColumnKey}:{e.Code}({(int)e.Code})"));
+            rows.Add(cells);
+        }
+
+        var stream = await writer.WriteAsync(new ExportSheet
+        {
+            SheetName = "Error Report",
+            Columns = cols,
+            Rows = rows,
+        }, cancellationToken);
+
+        return File(stream, XlsxContentType, "sample-doc-import-errors.xlsx");
+    }
+
+    // 5. Commit valid rows using the selected duplicate strategy (the server re-runs full validation)
+    [HttpPost("import/commit")]
+    [RolePermission]
+    [OperationLog("Import sample docs")]
+    public async Task<Result<ImportCommitResult>> ImportCommit(
+        ImportCommitInput input, CancellationToken cancellationToken)
+    {
+        var result = await importRunner.CommitAsync(
+            input.Rows, importProfile, input.Strategy, cancellationToken);
+        return Result<ImportCommitResult>.Ok(result);
+    }
+
+    private void ValidateImportFile(IFormFile? file)
+    {
+        AdminException.ThrowIf(file is null || file.Length <= 0, ErrorCode.FileEmpty);
+        var ext = Path.GetExtension(file!.FileName);
+        AdminException.ThrowIf(
+            !string.Equals(ext, ".xlsx", StringComparison.OrdinalIgnoreCase),
+            ErrorCode.FileExtNotAllowed,
+            new Dictionary<string, object?> { ["ext"] = ext });
+        var maxBytes = (long)excel.MaxImportFileSizeMb * 1024 * 1024;
+        AdminException.ThrowIf(file.Length > maxBytes, ErrorCode.FileTooLarge,
+            new Dictionary<string, object?> { ["maxSizeMb"] = excel.MaxImportFileSizeMb });
+    }
+}
+```
+
+## Endpoint Permissions and Frontend Integration
+
+Mount these six endpoints under each business resource's own controller route. Do **not** merge them into a generic `/import/{code}` controller: TenonAdmin permission codes are the normalized route itself, so a shared path would let anyone with user-import permission import other business tables as well.
+
+| Method | Route Suffix | Auth Attribute | Notes |
 |---|---|---|---|
-| GET | `import/template` | `[ActiveSession]` | Download template; only leaks column titles and dict labels |
-| POST | `import/preview` | `[RolePermission]` | Upload + preview; hits the DB for dedupe — must be per-resource |
-| POST | `import/validate` | `[RolePermission]` | Re-validate after in-browser edits |
-| POST | `import/error-report` | `[RolePermission]` | Error-report xlsx |
-| POST | `import/commit` | `[RolePermission]` + `[OperationLog]` | Partial commit; server re-validates |
-| GET | `export` | `[RolePermission]` + `[OperationLog]` | Full export under current filters |
+| `GET` | `import/template` | `[ActiveSession]` | Download empty template; exposes only column headers and dictionary options, accessible to any signed-in user |
+| `POST` | `import/preview` | `[RolePermission]` | Upload and preview validation; queries the database for duplicates, so it must be authorized per resource |
+| `POST` | `import/validate` | `[RolePermission]` | Re-validate after fixing invalid rows |
+| `POST` | `import/error-report` | `[RolePermission]` | Export error report `.xlsx` |
+| `POST` | `import/commit` | `[RolePermission]` + `[OperationLog]` | Commit rows by strategy; server re-validates and skips invalid rows |
+| `GET` | `export` | `[RolePermission]` + `[OperationLog]` | Full `.xlsx` export under the current filters |
 
-`template` only needs an active session: the import entry is gated by the `preview` permission. Do not demote `preview` to `ActiveSession` — that turns it into an existence oracle for business keys.
+Do not downgrade `import/preview` to `[ActiveSession]`. Because it invokes `FindExistingKeysAsync` to check whether business keys exist, downgrading it would allow unauthorized users to probe existing records in the system.
 
-Every `[RolePermission]` endpoint needs a menu button whose `Permission` is `METHOD:/route-template`, character-identical to the controller. System modules take the next free Id in `DefaultMenuSeed` (max + 1; **never backfill holes**); kernel range is `[1, 999]`. Consumer menu seeds start at `TenonSeedIds.ConsumerMin` (1000). The user resource's five buttons are Ids 126–130 — use them as the reference; the op-log export button is 131. Template download is `[ActiveSession]`-only and has no button.
+In Menu Management in the admin UI, create button permissions for the five `[RolePermission]` endpoints using the format `METHOD:/full-route` (for example, `POST:/api/v1/sample-doc/import/preview`), matching the controller route. When pre-seeding custom menus in code, start menu IDs from `TenonSeedIds.ConsumerMin` (`1000`) to avoid colliding with built-in framework menus. `import/template` does not require a separate button permission.
 
-`web/` and `web-react/` each ship an import wizard and export column picker (zero-shared; copy the template you use). After `gen:api`, gate buttons with `v-auth` or `<Can code>` and the real permission codes.
+On the frontend, both `web/` (Vue) and `web-react/` (React) ship a complete import wizard and export column picker—refer to the user management page to reuse them. After adding backend endpoints, run `npm run gen:api` in your chosen frontend directory to regenerate types, then bind the permission codes with `v-auth` (Vue) or `<Can code>` (React).
 
-## Why MiniExcel + OpenXml
+## Pre-Launch Checklist
 
-MiniExcel reads and writes xlsx files, while DocumentFormat.OpenXml builds templates with dictionary dropdowns. Both are managed dependencies and need no extra native components in the ASP.NET runtime image. Profiles and the runner still enforce business validation; Excel dropdowns do not prevent invalid input by themselves.
+Verify the following items using a regular account (not a super admin):
 
-## Verify import and export
-
-As a regular user, prepare a file containing valid rows, duplicate business keys, and invalid dictionary values. Preview should identify errors, and commit must validate again. Revalidating preview output must accept values already converted from dictionary labels. Compare exported records against the same filters and data scope, checking that export is not limited to the current page and contains no unauthorized organizations’ records.
+1. Upload an `.xlsx` file containing valid rows, duplicate business keys, and invalid dictionary values for preview, and confirm invalid rows are flagged accurately.
+2. Fix the failing cells in the import wizard and re-validate, confirming that dictionary columns that passed initially are not misflagged as invalid.
+3. Commit the import and verify that valid rows are saved, unfixed invalid rows are skipped, and tampered invalid payloads are rejected by the server.
+4. Apply filters on the list page and export, verifying that the exported row count matches the filtered dataset (not truncated at 200 rows) and excludes records outside the account's data scope.

@@ -1,10 +1,10 @@
-# Vue Frontend Tutorial: Connect Your First Page
+# Vue Single-Page Quickstart
 
-This tutorial adds one read-only Position Preview page to the existing Vue template and opens it from the sidebar. The backend stays unchanged; the page reuses the existing position paging endpoint. By the end, you will have connected a view file, generated types, an API wrapper, a dynamic menu, and a permission.
+Without touching backend code, you can reuse the existing position paging endpoint to build a read-only **Position Preview** page in the Vue template in a few minutes. Working through this small page introduces how view files, dynamic menus, API wrappers, and role permissions fit together. For the complete workflow from database table and backend API to full CRUD, see [Add a Vue Business Page](/guide/frontend-page).
 
-## 0. Start the app and identify the workspace
+## Prepare the environment
 
-Start the backend, then the Vue template:
+From the repository root, start the sample backend host and the Vue template in separate terminals:
 
 ```bash
 dotnet run --project backend/samples/MinimalHost
@@ -15,24 +15,26 @@ npm --prefix web install
 npm --prefix web run dev
 ```
 
-Vite listens on `http://localhost:5175` by default; use the URL printed in the terminal if it differs. Sign in with the administrator credentials printed by the backend on first boot. The main workspace has a sidebar, an application bar, and the active page:
+The Vue dev server listens on `http://localhost:5175` by default (use the URL printed in your terminal if it differs). Sign in with the administrator credentials printed to the console on first backend startup. Once signed in, the workspace shows the top application bar, left sidebar menu, and main content area:
 
-[![Vue admin workspace; the interface in this screenshot is Chinese](/screenshots/vue-admin.png)](/screenshots/vue-admin.png)
+[![Vue admin workspace](/screenshots/vue-admin.png)](/screenshots/vue-admin.png)
 
-Open **Position Management** first. If the list is empty, create one test position and remember its name. Seeing that record later will prove that the new page reaches the backend instead of rendering static copy.
+Open **Position Management** in the sidebar first. If the list is empty, create one test position and remember its name—you will use it shortly to confirm that the new page is pulling real data from the backend.
 
-## 1. Locate the four moving parts
+## Four places you will touch
 
-| Location | Role | Change in this tutorial |
-|---|---|---|
-| `web/src/views/` | Page components | Add a page |
-| `web/src/api/index.ts` | Backend calls grouped by domain | Reuse `positionApi.page` |
-| `web/src/api/schema.d.ts` | Types generated from OpenAPI | Read only; never edit by hand |
-| System Management → Menu Management | Turns a file path into an accessible route | Add a menu |
+This walkthrough involves only four locations:
 
-TenonAdmin does not require a hand-written route for every business page. After login, the component path stored on a menu record maps to a file under `views/`.
+| Location | Role | What you do here |
+| --- | --- | --- |
+| `web/src/views/` | Stores business page components | Create a new page file |
+| `web/src/api/index.ts` | Wraps backend endpoints by domain | Reuse `positionApi.page` |
+| `web/src/api/schema.d.ts` | Types auto-generated from backend OpenAPI | Read-only; never edit by hand |
+| System Management → Menu Management | Binds a page file to an accessible dynamic route | Add a new menu entry |
 
-## 2. Start with a static page
+TenonAdmin does not require hand-written static routes for every business page. After login, the component path saved on a menu record automatically resolves to the matching `.vue` file under `web/src/views/`.
+
+## Step 1: Create a static page
 
 Create `web/src/views/example/position-preview/index.vue`:
 
@@ -48,32 +50,32 @@ import { NCard } from 'naive-ui'
 </template>
 ```
 
-Do not connect an endpoint yet. This step has one observable result: after the route is connected, the browser displays “Vue has loaded the page file.”
+Leave the API call out for now. This minimal component lets you verify that the dynamic menu and component path are wired up before adding data fetching.
 
-## 3. Turn the file into a route with a menu
+## Step 2: Configure the route in Menu Management
 
-Open **Menu Management** and add a menu under the current application:
+Open **System Management → Menu Management** and add a menu entry under the current application:
 
 | Field | Value |
-|---|---|
+| --- | --- |
 | Type | Menu |
 | Name | Position Preview |
 | Route path | `/example/position-preview` |
 | Component path | `example/position-preview/index` |
 
-The component path excludes both the `web/src/views/` prefix and the `.vue` suffix. Save and refresh the browser so the menu tree and dynamic routes reload. The new menu should display the static sentence from the previous step. This verifies the menu-to-route-to-file chain even if the position endpoint is unavailable.
+Omit both the `web/src/views/` prefix and the `.vue` suffix from the component path. Save the record and refresh the browser so the frontend reloads the menu tree and registers dynamic routes. Click **Position Preview** in the sidebar; the card should display "Vue has loaded the page file."
 
-If the missing-component page appears, compare these three values exactly:
+If the page reports a missing view component, verify that these three paths match:
 
 ```text
-Menu component: example/position-preview/index
-File:           src/views/example/position-preview/index.vue
-Browser route:  /example/position-preview
+Menu component path: example/position-preview/index
+Actual file path:    web/src/views/example/position-preview/index.vue
+Browser route:       /example/position-preview
 ```
 
-## 4. Add the real endpoint and its types
+## Step 3: Connect the position paging endpoint
 
-After the static page opens, replace `index.vue` with the complete component below:
+Once the static page loads, replace `web/src/views/example/position-preview/index.vue` with the full component below:
 
 ```vue
 <script setup lang="ts">
@@ -112,7 +114,7 @@ onMounted(load)
     <n-spin v-else :show="loading">
       <n-list bordered>
         <n-list-item v-for="row in rows" :key="row.id">
-          {{ row.name }} · {{ row.code || '—' }}
+          {{ row.name }} · {{ row.code || '-' }}
         </n-list-item>
       </n-list>
     </n-spin>
@@ -120,11 +122,11 @@ onMounted(load)
 </template>
 ```
 
-Reload the page. The list should contain the position you created or noted in step 0. The view never calls `fetch` directly. It receives a normalized `{ items, total }` from `positionApi.page()`, while existing layers handle the token, refresh, CSRF, response envelope, and error translation.
+Reload the page to see the positions you prepared earlier. The component never calls `fetch` manually, attaches tokens, or unwraps envelopes—calling `positionApi.page()` returns a normalized `{ items, total }` object while the underlying request layer handles authorization headers, automatic token refresh, CSRF checks, and localized error messages.
 
-### Where the types come from
+### Where the endpoint types come from
 
-Open `web/src/api/index.ts` and search for `positionApi`. Its paging function ultimately calls:
+Open `web/src/api/index.ts` and search for `positionApi`. Internally, the paging function calls the typed client:
 
 ```ts
 client.GET('/api/v1/sys/position/page', {
@@ -132,51 +134,50 @@ client.GET('/api/v1/sys/position/page', {
 })
 ```
 
-The original types for the path, query, and response DTO come from `src/api/schema.d.ts`. After a backend contract change, run this from the repository root:
+The path, query parameters, and response types all come from `web/src/api/schema.d.ts`. Whenever backend endpoints or DTOs change, make sure the backend is running and regenerate the types:
 
 ```bash
 npm --prefix web run gen:api
 ```
 
-The backend must be running on `http://localhost:5100`. Run type checking afterward to find callers that no longer match. Do not edit `schema.d.ts`; generation overwrites it.
+By default, the command fetches the schema from `http://localhost:5100/openapi/v1.json` (set `TENON_API_TARGET` to target a different backend URL). Run type checking afterward to catch any mismatched callers right away, and never edit `schema.d.ts` by hand.
 
-## 5. Grant access to a regular role
+## Step 4: Grant permissions to a regular role
 
-The super administrator passes frontend permission checks automatically. A regular role needs both:
+The super administrator has full access automatically. To let a regular role open and use this page, select both items in role authorization:
 
-1. the new Position Preview menu;
-2. the existing position query permission, `GET:/api/v1/sys/position/page`.
+1. The new **Position Preview** menu;
+2. The existing position query endpoint permission, `GET:/api/v1/sys/position/page`.
 
-[![Role permission editor; the interface in this screenshot is Chinese](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
+[![Role permission configuration](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
 
-In the permission tree shown above, select the new menu and then the endpoint permission for the position query. Selecting only the menu may expose an entry while the backend still rejects its data request; complete access needs both checks.
+If you grant only the menu without the endpoint permission, the user will see the sidebar entry, but opening the page will still fail with HTTP 403 from the backend. Sign out and sign back in as that regular role to confirm both menu visibility and data loading, then revoke the endpoint permission and verify that the API returns 403. Hiding menus and buttons in the frontend improves UX, while backend enforcement remains the actual security boundary.
 
-Sign out and back in as that role. Seeing the menu and loading the list proves that both menu access and endpoint access are present. Remove the query permission and sign in again: menu visibility depends on the menu grant, but the endpoint must return 403. Hiding controls in the frontend improves the interaction; the server remains the security boundary.
+## Verification checklist
 
-## 6. Verify the result
+After finishing the steps above, verify each item:
 
-- Open the page from the sidebar and see position names.
-- Copy the current URL and reload; the same page should return.
-- Confirm that the network request targets `/api/v1/sys/position/page`.
-- Confirm that a regular role succeeds with the query permission and receives 403 without it.
-- Run the checks below.
-
-Run these from the repository root:
+- Clicking **Position Preview** in the sidebar displays the position list;
+- Copying the current browser URL and pressing F5 reloads **Position Preview** instead of returning a 404;
+- The browser Network panel shows a request to `/api/v1/sys/position/page`;
+- A regular role loads the list when granted the query permission and receives HTTP 403 once that permission is revoked;
+- Both linting and type checking pass from the repository root:
 
 ```bash
 npm --prefix web run lint
 npm --prefix web run typecheck
 ```
 
-## Continue by question
+## Next steps
 
-| Question | Next page |
-|---|---|
-| Why must the app install its foundations in a fixed order? | [Project Structure & Startup](/frontend/structure) |
-| How does a menu locate the new `.vue` file? | [Routing & Dynamic Menus](/frontend/routing) |
-| How does the request receive a token and recover from 401? | [The HTTP Request Layer](/frontend/request) |
-| How does a response become data or a displayable error? | [Response Contract & Error Codes](/frontend/api-contract) |
-| How should operation controls be gated? | [Frontend Permissions](/frontend/permission) |
-| How should hard-coded copy move into dictionaries? | [Internationalization](/frontend/i18n) |
-| How should custom styles follow the active theme? | [Theme & Icons](/frontend/appearance) |
-| Why does a dynamic deep link survive reload? | [Multi-App Portal & Router Guards](/frontend/portal-guards) |
+| What you want to learn | Recommended page |
+| --- | --- |
+| Complete end-to-end CRUD workflow from backend API to Vue page | [Add a Vue Business Page](/guide/frontend-page) |
+| Directory layout, bootstrap order, and dev proxy setup | [Project Structure & Startup](/frontend/structure) |
+| How the menu tree maps to dynamic routes and page caching | [Routing & Dynamic Menus](/frontend/routing) |
+| Multi-app portal selection and router guard interception | [Multi-App Portal & Router Guards](/frontend/portal-guards) |
+| Request interception, 401 token refresh, and 403 reauthentication | [HTTP Request Layer](/frontend/request) |
+| Response unwrapping, 64-bit IDs, and localized error codes | [Response Contract & Error Codes](/frontend/api-contract) |
+| Button-level permissions and the `v-auth` directive | [Frontend Permissions](/frontend/permission) |
+| Locale dictionaries and UI copy internationalization | [Internationalization](/frontend/i18n) |
+| Accent colors, dark mode, and offline icons | [Theme & Icons](/frontend/appearance) |
