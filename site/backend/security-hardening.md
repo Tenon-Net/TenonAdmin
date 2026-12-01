@@ -12,7 +12,14 @@ Deployment-time security parameters live under `TenonAdmin:Security` in `appsett
     "DemoMode": false,
     "Email": {
       "Host": "",
-      "Port": 587
+      "Port": 587,
+      "SecurityMode": "Auto",
+      "EnableSsl": true,
+      "From": "",
+      "FromName": null,
+      "User": null,
+      "Password": null,
+      "TimeoutMs": 15000
     },
     "Security": {
       "DefaultInitialPassword": null,
@@ -241,10 +248,68 @@ The runtime key `sys.security.password.historyCount` (default `0`, disabled) blo
 
 | `TenonAdmin:Email:Host` | Active Implementation | Behavior |
 | --- | --- | --- |
-| Blank (default) | `LoggingEmailSender` | Logs recipient and subject only for local development verification |
+| Blank (default) | `LoggingEmailSender` | Logs To, Cc, Bcc, subject, and the attachment list (never the body) for local development verification |
 | Non-empty | `SmtpEmailSender` | Connects to the SMTP server via `System.Net.Mail` (default port `587`, STARTTLS enabled) |
 
-If your project requires OAuth2-authenticated SMTP or a cloud email API, implement `IEmailSender` (for example with MailKit) and register it before `AddTenonAdmin()`.
+### Sending a Message
+
+Multiple recipients, Cc, Bcc, and attachments—the usual needs of an intranet project—go through `EmailMessage`:
+
+```csharp
+await emailSender.SendAsync(new EmailMessage
+{
+    To = ["a@corp.local", "b@corp.local"],
+    Cc = ["leader@corp.local"],
+    Bcc = ["audit@corp.local"],
+    ReplyTo = "support@corp.local",
+    Subject = "Monthly prevention plan",
+    HtmlBody = "<p>Please see the attachment.</p>",
+    TextBody = "Please see the attachment.",   // with HtmlBody, sends an HTML + plain-text alternative
+    Attachments = [new EmailAttachment("report.xlsx", bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")],
+});
+```
+
+Before sending, the kernel cleans all three recipient lists the same way: trims whitespace, drops blank entries, and de-duplicates case-insensitively across lists, so an address keeps only its highest-priority slot (To, then Cc, then Bcc). If no primary recipient is left, it throws `ArgumentException` and sends nothing. Subjects and attachment names are UTF-8 encoded, so non-ASCII text works as is.
+
+The original `SendAsync(to, subject, htmlBody)` is unchanged, so existing callers need no edits.
+
+### Options
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `Host` / `Port` | blank / `587` | SMTP server address and port |
+| `From` | blank | Sender address |
+| `FromName` | blank | Sender display name; blank shows the bare address |
+| `User` / `Password` | blank | SMTP credentials; a blank or whitespace `User` skips authentication |
+| `SecurityMode` | `Auto` | `Auto` follows `EnableSsl`; `None` is plaintext; `StartTls` requires STARTTLS |
+| `EnableSsl` | `true` | Only applies when `SecurityMode` is `Auto`, so existing config files keep working |
+| `TimeoutMs` | `15000` | Per-send timeout; throws `TimeoutException`; `0` or negative means no limit |
+
+### Anonymous Intranet Relay
+
+An intranet SMTP gateway that allows by source IP needs no account. Leave `User` blank and the kernel sends no SMTP AUTH, so an empty credential never trips the gateway:
+
+```jsonc
+{
+  "TenonAdmin": {
+    "Email": {
+      "Host": "mail-relay.corp.local",
+      "Port": 25,
+      "SecurityMode": "None",
+      "From": "noreply@corp.local",
+      "FromName": "Prevention Plan System"
+    }
+  }
+}
+```
+
+With `SecurityMode` set to `None` and a `User` configured, the credentials cross the network in plaintext, so use that only on a trusted network.
+
+### Limits and Custom Implementations
+
+The built-in sender is based on the BCL: it supports plaintext and STARTTLS, but not implicit TLS on port 465 or OAuth2. If you need either, or a cloud email API, implement `IEmailSender` (for example with MailKit) and register it before `AddTenonAdmin()`.
+
+Custom implementations written before this upgrade, with only the old signature, keep working: when a message goes through the new entry point, the kernel calls the old method once per primary recipient. If the message carries Cc, Bcc, ReplyTo, or attachments, such an implementation throws `NotSupportedException`; add `SendAsync(EmailMessage, CancellationToken)` to support them.
 
 ## Operation Log Masking
 

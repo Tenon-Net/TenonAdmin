@@ -15,6 +15,12 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 
 ## Unreleased
 
+### Added
+
+- 邮件通道支持多主送、抄送、密送、回复地址、附件和 HTML + 纯文本双视图：新增 `EmailMessage` / `EmailAttachment` 与 `IEmailSender.SendAsync(EmailMessage, CancellationToken)`。收件人发送前统一 Trim、过滤空项并跨列表忽略大小写去重，没有有效主送人时抛 `ArgumentException`。原单收件人 `SendAsync(to, subject, htmlBody)` 签名不变，仅实现旧签名的自定义发信器无需修改。
+- `TenonAdmin:Email` 新增 `FromName`（发件人显示名）、`TimeoutMs`（默认 15000，超时抛 `TimeoutException`）和 `SecurityMode`（`Auto` / `None` / `StartTls`）。`SecurityMode` 默认 `Auto`，沿用原 `EnableSsl` 语义；`User` 为空时跳过 SMTP AUTH，可直连内网匿名中继。
+- `LoggingEmailSender` 记录 To、Cc、Bcc、ReplyTo、主题、附件数量与明细，方便无 SMTP 环境验证。
+
 ## 0.7.3 - 2026-10-23
 
 ### Added

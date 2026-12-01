@@ -12,7 +12,14 @@
     "DemoMode": false,
     "Email": {
       "Host": "",
-      "Port": 587
+      "Port": 587,
+      "SecurityMode": "Auto",
+      "EnableSsl": true,
+      "From": "",
+      "FromName": null,
+      "User": null,
+      "Password": null,
+      "TimeoutMs": 15000
     },
     "Security": {
       "DefaultInitialPassword": null,
@@ -241,10 +248,68 @@ TOTP（基于时间的一次性动态口令）默认关闭，与短信二次验�
 
 | `TenonAdmin:Email:Host` | 使用的实现 | 行为说明 |
 | --- | --- | --- |
-| 空（默认） | `LoggingEmailSender` | 仅将收件人和主题写入日志，供开发期验证 |
+| 空（默认） | `LoggingEmailSender` | 把 To、Cc、Bcc、主题和附件清单写入日志，不记录正文，供开发期验证 |
 | 非空 | `SmtpEmailSender` | 使用 `System.Net.Mail` 连接 SMTP 服务器（默认端口 `587`，启用 STARTTLS） |
 
-如果项目需要 OAuth2 认证的 SMTP 或云厂商邮件 API，可自行实现 `IEmailSender`（例如基于 MailKit），并在 `AddTenonAdmin()` 之前注册替换。
+### 发送一封邮件
+
+企业内网常见的多主送、抄送、密送和附件，都走 `EmailMessage`：
+
+```csharp
+await emailSender.SendAsync(new EmailMessage
+{
+    To = ["a@corp.local", "b@corp.local"],
+    Cc = ["leader@corp.local"],
+    Bcc = ["audit@corp.local"],
+    ReplyTo = "support@corp.local",
+    Subject = "月度预防计划",
+    HtmlBody = "<p>请查收附件。</p>",
+    TextBody = "请查收附件。",   // 与 HtmlBody 同时给出时发 HTML + 纯文本双视图
+    Attachments = [new EmailAttachment("月度报告.xlsx", bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")],
+});
+```
+
+发送前，内核会对三个收件人列表做同一套整理：去掉首尾空白，丢弃空项，按忽略大小写去重，并且跨列表去重，同一地址只保留优先级最高的位置（To、Cc、Bcc 依次降低）。整理后没有主送人时抛出 `ArgumentException`，不会发出邮件。主题和附件名按 UTF-8 编码，中文可以直接用。
+
+原来的 `SendAsync(to, subject, htmlBody)` 保持不变，现有调用方不用改。
+
+### 配置项
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `Host` / `Port` | 空 / `587` | SMTP 服务器地址和端口 |
+| `From` | 空 | 发件人地址 |
+| `FromName` | 空 | 发件人显示名，例如 `预防计划管理系统`；为空时只显示邮箱地址 |
+| `User` / `Password` | 空 | SMTP 账号和密码；`User` 为空或空白时不发起认证 |
+| `SecurityMode` | `Auto` | `Auto` 沿用 `EnableSsl`；`None` 明文；`StartTls` 强制 STARTTLS |
+| `EnableSsl` | `true` | 仅在 `SecurityMode` 为 `Auto` 时生效，旧配置文件不用改 |
+| `TimeoutMs` | `15000` | 单次发信超时，超时抛出 `TimeoutException`；`0` 或负数表示不限时 |
+
+### 内网匿名中继
+
+内网 SMTP 网关按来源 IP 放行时，不需要账号。`User` 留空，内核就不会发 SMTP AUTH，也不会带空凭据去触发网关拒收：
+
+```jsonc
+{
+  "TenonAdmin": {
+    "Email": {
+      "Host": "mail-relay.corp.local",
+      "Port": 25,
+      "SecurityMode": "None",
+      "From": "noreply@corp.local",
+      "FromName": "预防计划管理系统"
+    }
+  }
+}
+```
+
+`SecurityMode` 为 `None` 又配了 `User` 时，账号密码会以明文走网络，只应在可信内网使用。
+
+### 能力边界与自定义实现
+
+内置实现基于 BCL，支持明文和 STARTTLS，不支持 465 端口的隐式 TLS 与 OAuth2。需要这些，或者要对接云厂商邮件 API 时，自行实现 `IEmailSender`（例如基于 MailKit），并在 `AddTenonAdmin()` 之前注册替换。
+
+升级前就写好、只实现了旧签名的自定义实现照常可用：用新入口发送时，内核按主送人逐个调用旧方法。邮件带有 Cc、Bcc、ReplyTo 或附件时，这类实现会抛出 `NotSupportedException`，补上 `SendAsync(EmailMessage, CancellationToken)` 即可支持。
 
 ## 操作日志脱敏
 
