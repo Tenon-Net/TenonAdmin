@@ -69,7 +69,7 @@ function pick(type: WfInsertableNodeType) {
   margin: auto;
   width: 2px;
   height: 100%;
-  background: #c8c9cc;
+  background: var(--color-border-strong);
   z-index: 0;
 }
 .wf-add-btn {
@@ -85,12 +85,12 @@ function pick(type: WfInsertableNodeType) {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 2px 6px rgba(24, 26, 42, 0.16);
-  transition: transform 0.28s cubic-bezier(0.645, 0.045, 0.355, 1), box-shadow var(--transition-base);
+  box-shadow: var(--shadow-1);
+  transition: transform var(--transition-base), box-shadow var(--transition-base);
 }
 .wf-add-btn:hover {
-  transform: scale(1.28);
-  box-shadow: 0 8px 18px rgba(24, 26, 42, 0.16);
+  transform: scale(1.22);
+  box-shadow: var(--shadow-2);
 }
 .wf-add-btn:active {
   transform: scale(1);

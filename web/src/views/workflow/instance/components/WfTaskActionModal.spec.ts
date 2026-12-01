@@ -13,7 +13,8 @@ vi.mock('naive-ui', async (importOriginal) => ({
   ...await importOriginal<typeof import('naive-ui')>(),
   useMessage: () => ({ error: vi.fn(), warning: vi.fn() }),
 }))
-vi.mock('@/api/workflow', () => ({
+vi.mock('@/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api')>(),
   wfInstanceApi: { cancel: vi.fn(), resubmit: vi.fn() },
   wfTaskApi: {
     approve,

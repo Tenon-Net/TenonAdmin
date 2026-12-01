@@ -8,12 +8,14 @@ import {
   NModal,
   NSelect,
   NSpace,
+  NTag,
   useMessage,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import AppIcon from '@/components/AppIcon.vue'
 import UserSelect from '@/components/UserSelect/index.vue'
 import { useConfirm } from '@/composables/useConfirm'
-import { wfInstanceApi, wfTaskApi } from '@/api/workflow'
+import { wfInstanceApi, wfTaskApi } from '@/api'
 import type { WfCurrentTask, WfInstanceDetail, WfTodoItem } from '@/types/workflow'
 import type { WfFormSchema, WfReturnPolicy } from '@/workflow/schema'
 import { projectWfRuntimeModel } from '@/workflow/formSchema'
@@ -22,6 +24,7 @@ import { ACTOR_STATUS } from '@/workflow/approvalProgress'
 import { classifyOutcome, useRequestKey } from '@/workflow/useRequestKey'
 import { normalizeWfId, wfIdEquals, type WfId } from '@/workflow/id'
 import WfFormMount from '../../components/WfFormMount.vue'
+import { parseVarRows, serializeVars } from '../../start/startForm'
 import type { WfInstanceActionKind } from './actionTypes'
 
 const {
@@ -56,10 +59,13 @@ const submitting = shallowRef(false)
 const selectedTaskId = shallowRef<WfId | null>(null)
 const targetTaskId = shallowRef<WfId | null>(null)
 const resubmitVariablesJson = shallowRef<string | null>(null)
+const resubmitVarsTouched = shallowRef(false)
 const actionForm = reactive({
   comment: '',
   toUserId: null as WfId | null,
   targetNodeId: null as string | null,
+  varRows: [{ key: '', value: '' }] as { key: string; value: string }[],
+  selectedUserIdsByNode: {} as Record<string, WfId[]>,
 })
 const resubmitForm = useTemplateRef<{ validate: () => boolean }>('resubmitForm')
 
@@ -86,6 +92,17 @@ const returnTargetOptions = computed(() => {
       label: node.name?.trim() || t(`workflow.node.${node.type}`),
       value: node.id,
     }))
+})
+const selfSelectNodes = computed(() => {
+  const model = projectWfRuntimeModel(detail.model)
+  if (!model) return []
+  return flattenChain(model.root).filter((node) => node.props?.assignee?.provider === 'selfSelect')
+})
+const quickPresets = computed(() => {
+  if (kind.value === 'approve') return [t('workflow.detail.presetApprove2'), t('workflow.detail.presetApprove3')]
+  if (kind.value === 'reject') return [t('workflow.detail.presetReject1')]
+  if (kind.value === 'return') return [t('workflow.detail.presetReturn1')]
+  return []
 })
 const blockStarter = computed(() => ['transfer', 'delegate', 'addSign'].includes(kind.value))
 const starterDisabledIds = computed(() =>
@@ -114,6 +131,9 @@ function resetDraft() {
   actionForm.comment = ''
   actionForm.toUserId = null
   actionForm.targetNodeId = null
+  actionForm.varRows = [{ key: '', value: '' }]
+  actionForm.selectedUserIdsByNode = {}
+  resubmitVarsTouched.value = false
 }
 
 function open(nextKind: WfInstanceActionKind) {
@@ -127,6 +147,10 @@ function open(nextKind: WfInstanceActionKind) {
       : normalizeWfId(currentTasks[0]?.taskId)
     : normalizeWfId(selectedTask.value?.taskId)
   resubmitVariablesJson.value = variablesJson
+  resubmitVarsTouched.value = false
+  if (nextKind === 'resubmit' && !formComponent && !formSchema) {
+    actionForm.varRows = parseVarRows(variablesJson)
+  }
   if (nextKind !== 'urge') requestKey.reset()
   show.value = true
 }
@@ -223,7 +247,18 @@ function dispatch(requestId: string | undefined, taskId: WfId | null): Promise<u
   if (kind.value === 'takeBack') return wfTaskApi.takeBack(body)
   if (kind.value === 'urge') return wfTaskApi.urge({ taskId: taskId! })
   if (kind.value === 'cancel') return wfInstanceApi.cancel({ instanceId, requestId })
-  return wfInstanceApi.resubmit({ instanceId, variablesJson: resubmitVariablesJson.value, requestId })
+  const picked = selfSelectNodes.value
+    .map((node) => [node.id, actionForm.selectedUserIdsByNode[node.id] ?? []] as const)
+    .filter(([, ids]) => ids.length > 0)
+  const nextResubmitVars = (formComponent || formSchema)
+    ? resubmitVariablesJson.value
+    : (resubmitVarsTouched.value ? serializeVars(actionForm.varRows) : resubmitVariablesJson.value)
+  return wfInstanceApi.resubmit({
+    instanceId,
+    variablesJson: nextResubmitVars,
+    ...(picked.length > 0 ? { selectedUserIdsByNode: Object.fromEntries(picked) } : {}),
+    requestId,
+  })
 }
 
 async function submit() {
@@ -264,7 +299,7 @@ async function submit() {
     v-model:show="show"
     preset="card"
     :title="title"
-    style="width: 440px"
+    style="width: min(460px, calc(100vw - 32px))"
     :closable="!submitting"
     :close-on-esc="!submitting"
     :mask-closable="!submitting"
@@ -284,6 +319,7 @@ async function submit() {
             : kind === 'removeSign'
               ? t('workflow.detail.removeSignUser')
               : t('workflow.detail.transferUser')"
+        @update:value="requestKey.reset()"
       />
       <n-alert v-if="blockStarter && sameUser(actionForm.toUserId, detail.starterUserId)" type="warning" :show-icon="false">
         {{ t('workflow.detail.issue.starterNotAllowed') }}
@@ -294,6 +330,7 @@ async function submit() {
         :disabled="submitting"
         :options="pendingTasks.flatMap(pendingTaskOption)"
         :placeholder="t('workflow.detail.targetTask')"
+        @update:value="requestKey.reset()"
       />
       <n-select
         v-if="kind === 'urge' && currentTasks.length > 1"
@@ -308,37 +345,117 @@ async function submit() {
         :disabled="submitting"
         :options="returnTargetOptions"
         :placeholder="t('workflow.detail.returnTarget')"
+        @update:value="requestKey.reset()"
       />
-      <WfFormMount
-        v-if="kind === 'resubmit' && (formComponent || formSchema)"
-        ref="resubmitForm"
-        :form-component="formComponent"
-        :form-schema="formSchema"
-        mode="start"
-        :permissions="null"
-        :definition-id="detail.definitionId ?? undefined"
-        :instance-id="detail.id ?? undefined"
-        :business-key="detail.businessKey"
-        :variables-json="resubmitVariablesJson"
-        :status="detail.status"
-        @variables-change="resubmitVariablesJson = $event"
-      />
+      <template v-if="kind === 'resubmit'">
+        <WfFormMount
+          v-if="formComponent || formSchema"
+          ref="resubmitForm"
+          :form-component="formComponent"
+          :form-schema="formSchema"
+          mode="start"
+          :permissions="null"
+          :definition-id="detail.definitionId ?? undefined"
+          :instance-id="detail.id ?? undefined"
+          :business-key="detail.businessKey"
+          :variables-json="resubmitVariablesJson"
+          :status="detail.status"
+          @variables-change="resubmitVariablesJson = $event; requestKey.reset()"
+        />
+        <n-form-item v-else :label="t('workflow.start.variables')" :show-feedback="false">
+          <n-space vertical size="small" style="width: 100%">
+            <n-space v-for="(row, i) in actionForm.varRows" :key="i" align="center" :wrap="false">
+              <n-input
+                v-model:value="row.key"
+                :disabled="submitting"
+                :placeholder="t('workflow.start.varKey')"
+                style="width: 150px"
+                @update:value="resubmitVarsTouched = true; requestKey.reset()"
+              />
+              <n-input
+                v-model:value="row.value"
+                :disabled="submitting"
+                :placeholder="t('workflow.start.varValue')"
+                style="width: 210px"
+                @update:value="resubmitVarsTouched = true; requestKey.reset()"
+              />
+              <n-button
+                quaternary
+                size="small"
+                :disabled="submitting"
+                :aria-label="t('common.delete')"
+                @click="
+                  resubmitVarsTouched = true;
+                  requestKey.reset();
+                  actionForm.varRows.length === 1
+                    ? (actionForm.varRows[0] = { key: '', value: '' })
+                    : actionForm.varRows.splice(i, 1)
+                "
+              >
+                <template #icon><AppIcon icon="ph:x" :size="14" /></template>
+              </n-button>
+            </n-space>
+            <n-button
+              dashed
+              size="small"
+              :disabled="submitting"
+              @click="resubmitVarsTouched = true; requestKey.reset(); actionForm.varRows.push({ key: '', value: '' })"
+            >
+              <template #icon><AppIcon icon="ph:plus" :size="14" /></template>
+              {{ t('workflow.start.addVariable') }}
+            </n-button>
+          </n-space>
+        </n-form-item>
+        <n-form-item
+          v-for="node in selfSelectNodes"
+          :key="node.id"
+          :label="node.name || t('workflow.start.selfSelect')"
+          :show-feedback="false"
+        >
+          <UserSelect
+            v-model:value="actionForm.selectedUserIdsByNode[node.id]"
+            source="workflow"
+            multiple
+            :disabled="submitting"
+            :placeholder="t('workflow.start.selfSelectHint')"
+            @update:value="requestKey.reset()"
+          />
+        </n-form-item>
+      </template>
       <n-form-item
         v-if="kind !== 'urge' && kind !== 'cancel' && kind !== 'resubmit'"
         :label="commentFieldLabel"
         :required="commentRequired"
         :show-feedback="false"
       >
-        <n-input
-          v-model:value="actionForm.comment"
-          type="textarea"
-          :rows="3"
-          :maxlength="commentMaxLength"
-          show-count
-          :disabled="submitting"
-          :placeholder="commentPlaceholder"
-          @keydown="onCommentKeydown"
-        />
+        <n-space vertical size="small" style="width: 100%">
+          <n-input
+            v-model:value="actionForm.comment"
+            type="textarea"
+            :rows="3"
+            :maxlength="commentMaxLength"
+            show-count
+            :disabled="submitting"
+            :placeholder="commentPlaceholder"
+            @update:value="requestKey.reset()"
+            @keydown="onCommentKeydown"
+          />
+          <n-space v-if="quickPresets.length" size="small" align="center" wrap>
+            <span style="font-size: 12px; color: var(--color-text-secondary)">
+              {{ t('workflow.detail.quickComments') }}：
+            </span>
+            <n-tag
+              v-for="preset in quickPresets"
+              :key="preset"
+              size="small"
+              :bordered="false"
+              style="cursor: pointer"
+              @click="!submitting && (actionForm.comment = preset, requestKey.reset())"
+            >
+              {{ preset }}
+            </n-tag>
+          </n-space>
+        </n-space>
       </n-form-item>
       <n-space justify="end">
         <n-button :disabled="submitting" @click="show = false">{{ t('common.cancel') }}</n-button>

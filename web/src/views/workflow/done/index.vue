@@ -8,7 +8,7 @@ import { useRouter } from 'vue-router'
 import { NButton, NEmpty, NSpace, NTag, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pro-table'
-import { wfTaskApi } from '@/api/workflow'
+import { wfTaskApi } from '@/api'
 import { translateError } from '@/utils/error'
 import type { WfDoneItem, WfInstanceStatus, WfTaskAction } from '@/types/workflow'
 import { instanceStatusKey, instanceStatusTagType, taskActionKey, taskActionTagType } from '@/workflow/statusLabels'
@@ -83,6 +83,7 @@ const columns: ProTableColumn<WfDoneItem>[] = [
     title: () => t('workflow.done.businessKey'),
     width: 140,
     ellipsis: { tooltip: true },
+    search: { props: { clearable: true } },
     render: (r) => r.businessKey || '—',
   },
   {
@@ -108,6 +109,7 @@ const columns: ProTableColumn<WfDoneItem>[] = [
     key: 'op',
     title: () => t('common.operation'),
     width: 100,
+    fixed: 'right',
     hideInSetting: true,
     render: (r) =>
       h(NSpace, { size: 4, wrapItem: false }, () => [

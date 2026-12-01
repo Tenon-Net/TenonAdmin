@@ -21,7 +21,10 @@ import {
   removeBranchArm,
   removeParallelArm,
   validateModel,
+  type WfModelIssue,
 } from './model'
+import zhCN from '@/locales/zh-CN'
+import enUS from '@/locales/en-US'
 import type { WfNode, WfParallelArm } from './schema'
 
 describe('workflow/model M1 chain', () => {
@@ -610,5 +613,41 @@ describe('workflow/model M3a-2 webhook', () => {
     })
     expect(validateModel(model)).toEqual([])
     expect(createApprovalNode().props?.nobody).toBe('block')
+  })
+
+  it('has zh-CN and en-US translations for every WfModelIssue code', () => {
+    const issueCodes = {
+      rootNotStart: true,
+      emptyNodeId: true,
+      duplicateNodeId: true,
+      unsupportedType: true,
+      conditionsOnNonBranch: true,
+      branchNoArms: true,
+      emptyArmId: true,
+      duplicateArmId: true,
+      branchArmWithoutExpr: true,
+      branchDefaultArmCount: true,
+      parallelArmCount: true,
+      emptyParallelArmId: true,
+      duplicateParallelArmId: true,
+      nestedParallel: true,
+      parallelRejectTargetOutsideArm: true,
+      assigneeRequired: true,
+      assigneeUsersRequired: true,
+      approvalRequired: true,
+      conditionFieldUnknown: true,
+      conditionFieldRequired: true,
+      conditionGroupEmpty: true,
+      allPassRatioInvalid: true,
+      webhookUrlInvalid: true,
+      webhookMethodInvalid: true,
+      webhookTimeoutOutOfRange: true,
+      maxAttemptsOutOfRange: true,
+    } satisfies Record<WfModelIssue['code'], true>
+
+    for (const code of Object.keys(issueCodes) as Array<WfModelIssue['code']>) {
+      expect(zhCN.workflow.designer.issue[code], `zh-CN missing ${code}`).toBeTruthy()
+      expect(enUS.workflow.designer.issue[code], `en-US missing ${code}`).toBeTruthy()
+    }
   })
 })

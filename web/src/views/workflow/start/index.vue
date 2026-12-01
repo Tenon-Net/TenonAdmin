@@ -14,6 +14,7 @@ import {
   NInput,
   NSelect,
   NSpace,
+  NTooltip,
   useMessage,
   type FormInst,
   type FormRules,
@@ -21,7 +22,7 @@ import {
 import { useI18n } from 'vue-i18n'
 import AppIcon from '@/components/AppIcon.vue'
 import UserSelect from '@/components/UserSelect/index.vue'
-import { wfInstanceApi } from '@/api/workflow'
+import { wfInstanceApi } from '@/api'
 import { translateError } from '@/utils/error'
 import type { WfStartableDefinition, WfStartableDefinitionDetail } from '@/types/workflow'
 import type { WfId } from '@/workflow/id'
@@ -32,6 +33,7 @@ import { projectWfRuntimeModel } from '@/workflow/formSchema'
 import type { WfFormSchema } from '@/workflow/schema'
 import { classifyOutcome, useRequestKey } from '@/workflow/useRequestKey'
 import WfFormMount from '../components/WfFormMount.vue'
+import { serializeVars } from './startForm'
 
 interface VarRow {
   key: string
@@ -47,7 +49,7 @@ const formRef = useTemplateRef<FormInst | null>('formRef')
 const submitting = shallowRef(false)
 const defsLoading = shallowRef(false)
 const detailLoading = shallowRef(false)
-const defOptions = ref<{ label: string; value: WfId; disabled?: boolean }[]>([])
+const defs = ref<WfStartableDefinition[]>([])
 const formComponent = shallowRef<string | null>(null)
 const formSchema = ref<WfFormSchema | null>(null)
 const runtimeVariablesJson = shallowRef<string | null>(null)
@@ -82,60 +84,52 @@ const selfSelectNodes = computed(() => {
 
 const variablesJson = computed(() => serializeVars(form.varRows))
 
-function canonicalDecimal(value: string): string {
-  const negative = value.startsWith('-')
-  const unsigned = negative ? value.slice(1) : value
-  const [integerPart, fractionPart] = unsigned.split('.')
-  const integer = integerPart!.replace(/^0+(?=\d)/, '')
-  const fraction = fractionPart?.replace(/0+$/, '') ?? ''
-  const magnitude = fraction ? `${integer}.${fraction}` : integer
-  return negative && magnitude !== '0' ? `-${magnitude}` : magnitude
-}
+watch(
+  () => [form.definitionId, form.businessKey, variablesJson.value, runtimeVariablesJson.value, form.selectedUserIdsByNode] as const,
+  () => requestKey.reset(),
+  { deep: true },
+)
 
-function coerceValue(raw: string): unknown {
-  const s = raw.trim()
-  if (s === '') return ''
-  if (s === 'true') return true
-  if (s === 'false') return false
-  if (/^-?\d+(?:\.\d+)?$/.test(s)) {
-    const canonical = canonicalDecimal(s)
-    const value = Number(s)
-    if (!Number.isFinite(value) || String(value) !== canonical) return raw
-    if (canonical === '0') return 0
-    return canonical.includes('.') || Number.isSafeInteger(value) ? value : raw
-  }
-  return raw
-}
-
-function serializeVars(rows: VarRow[]): string | null {
-  const obj: Record<string, unknown> = Object.create(null) as Record<string, unknown>
-  for (const row of rows) {
-    const k = row.key.trim()
-    if (!k || k === '__proto__') continue
-    obj[k] = coerceValue(row.value)
-  }
-  return Object.keys(obj).length ? JSON.stringify(obj) : null
+function unavailableDetail(d: WfStartableDefinition): string {
+  const reason = d.unavailableReason
+  if (!reason) return ''
+  const issueKey = `workflow.designer.issue.${reason}`
+  const msg = te(issueKey) ? t(issueKey) : ''
+  const node = (d.unavailableNodeName || d.unavailableNodeId || '').trim()
+  return node && msg ? `${node}：${msg}` : msg || node
 }
 
 function startableOption(d: WfStartableDefinition) {
-  const reason = d.unavailableReason
-  const issueKey = reason ? `workflow.designer.issue.${reason}` : ''
-  const message = issueKey && te(issueKey) ? t(issueKey) : ''
-  const node = (d.unavailableNodeName || d.unavailableNodeId || '').trim()
-  const detail = node && message ? `${node}：${message}` : message || node
+  const detail = unavailableDetail(d)
   return {
     label: detail ? t('workflow.start.unavailable', { name: d.name ?? '', detail }) : (d.name ?? ''),
     value: normalizeWfId(d.id),
-    disabled: Boolean(reason),
+    disabled: Boolean(d.unavailableReason),
   }
 }
+
+const defOptions = computed(() =>
+  defs.value
+    .map((d) => startableOption(d))
+    .filter((d): d is ReturnType<typeof startableOption> & { value: WfId } => d.value != null),
+)
+
+const groupedDefs = computed(() => {
+  const groups = new Map<string, WfStartableDefinition[]>()
+  for (const d of defs.value) {
+    if (normalizeWfId(d.id) == null) continue
+    const group = d.groupName?.trim() || t('workflow.start.ungrouped')
+    const bucket = groups.get(group)
+    if (bucket) bucket.push(d)
+    else groups.set(group, [d])
+  }
+  return Array.from(groups.entries())
+})
 
 async function loadPublishedDefs() {
   defsLoading.value = true
   try {
-    defOptions.value = (await wfInstanceApi.startable())
-      .map((d) => startableOption(d))
-      .filter((d): d is ReturnType<typeof startableOption> & { value: WfId } => d.value != null)
+    defs.value = await wfInstanceApi.startable()
   } catch (e) {
     message.error(translateError(e))
   } finally {
@@ -233,10 +227,40 @@ function removeVarRow(i: number) {
           v-model:value="form.definitionId"
           :options="defOptions"
           :loading="defsLoading"
+          clearable
           filterable
           :placeholder="t('workflow.start.definitionPlaceholder')"
         />
       </n-form-item>
+      <div v-if="!form.definitionId && groupedDefs.length" class="wf-quick-groups">
+        <div v-for="[group, items] in groupedDefs" :key="group" class="wf-quick-group">
+          <div class="wf-quick-group-title">{{ group }}</div>
+          <div class="wf-quick-grid">
+            <template v-for="item in items" :key="String(item.id)">
+              <n-tooltip v-if="unavailableDetail(item)" trigger="hover">
+                <template #trigger>
+                  <n-button
+                    class="wf-quick-card"
+                    disabled
+                  >
+                    <AppIcon :icon="item.icon || 'ph:git-branch'" :size="16" />
+                    <span class="wf-quick-name">{{ item.name ?? '' }}</span>
+                  </n-button>
+                </template>
+                {{ unavailableDetail(item) }}
+              </n-tooltip>
+              <n-button
+                v-else
+                class="wf-quick-card"
+                @click="form.definitionId = normalizeWfId(item.id)"
+              >
+                <AppIcon :icon="item.icon || 'ph:git-branch'" :size="16" />
+                <span class="wf-quick-name">{{ item.name ?? '' }}</span>
+              </n-button>
+            </template>
+          </div>
+        </div>
+      </div>
       <n-alert v-if="snapshot?.mayBlockWithoutApprover" type="warning" :bordered="false" style="margin-bottom: 12px">
         {{ t('workflow.start.mayBlock') }}
       </n-alert>
@@ -294,6 +318,33 @@ function removeVarRow(i: number) {
 </template>
 
 <style scoped>
+.wf-quick-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.wf-quick-group-title {
+  margin-bottom: 6px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+.wf-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+.wf-quick-card {
+  justify-content: flex-start;
+  height: auto;
+  padding: 8px 12px;
+}
+.wf-quick-name {
+  margin-left: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .wf-kv {
   display: flex;
   flex-direction: column;

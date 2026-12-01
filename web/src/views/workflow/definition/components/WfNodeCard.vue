@@ -226,9 +226,10 @@ const body = computed(() => {
   --wf-head: var(--color-text-secondary);
   width: 220px;
   position: relative;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
   background: var(--color-bg-container);
-  box-shadow: 0 1px 4px rgba(24, 26, 42, 0.08);
+  box-shadow: var(--shadow-1);
   cursor: pointer;
   text-align: left;
   outline: none;
@@ -242,15 +243,15 @@ const body = computed(() => {
   transform: translateX(-50%);
   border-style: solid;
   border-width: 8px 6px 0;
-  border-color: #c8c9cc transparent transparent;
+  border-color: var(--color-border-strong) transparent transparent;
 }
 .wf-card.is-start { --wf-head: var(--wf-start); }
 .wf-card.is-approval { --wf-head: var(--wf-approval); }
 .wf-card.is-blocked { --wf-head: var(--wf-blocked); }
 .wf-card.is-cc { --wf-head: var(--wf-cc); }
-.wf-card.is-branch { --wf-head: var(--color-primary); }
-.wf-card.is-parallel { --wf-head: var(--color-warning); }
-.wf-card.is-webhook { --wf-head: var(--color-info); }
+.wf-card.is-branch { --wf-head: var(--wf-cc); }
+.wf-card.is-parallel { --wf-head: var(--wf-parallel); }
+.wf-card.is-webhook { --wf-head: var(--wf-webhook); }
 .wf-card.is-ai-decision { --wf-head: var(--color-primary); }
 .wf-card.is-end { --wf-head: var(--wf-end); }
 

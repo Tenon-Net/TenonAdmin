@@ -20,7 +20,8 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ params: {}, path: '/workflow/instance/1/detail' }),
   useRouter: () => ({ push: vi.fn() }),
 }))
-vi.mock('@/api/workflow', () => ({
+vi.mock('@/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api')>(),
   wfInstanceApi: { get: getInstance, history: getHistory },
   wfTaskApi: { takeBack, approve },
 }))

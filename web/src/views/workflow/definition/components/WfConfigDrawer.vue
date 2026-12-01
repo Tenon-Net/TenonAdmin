@@ -167,6 +167,7 @@ const title = computed(() => {
               <WfConditionEditor
                 v-else
                 v-model="form.armExpressions[arm.id]"
+                :form-fields="props.model.formSchema?.fields"
               />
             </n-collapse-item>
           </n-collapse>

@@ -10,7 +10,8 @@ const start = vi.hoisted(() => vi.fn().mockResolvedValue({ instanceId: 10 }))
 const definitionOptions = vi.hoisted(() => ({ current: [] as Array<{ label: string; value: number | string }> }))
 const routeState = vi.hoisted(() => ({ query: {} as { definitionId?: string } }))
 
-vi.mock('@/api/workflow', () => ({
+vi.mock('@/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api')>(),
   wfInstanceApi: { startable, startableDetail, start },
 }))
 vi.mock('vue-router', () => ({

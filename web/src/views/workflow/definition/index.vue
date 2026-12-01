@@ -12,7 +12,7 @@ import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pr
 import AppIcon from '@/components/AppIcon.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useAuthStore } from '@/stores/auth'
-import { wfDefinitionApi } from '@/api/workflow'
+import { wfDefinitionApi } from '@/api'
 import { translateError } from '@/utils/error'
 import type { WfDefinitionRow } from '@/types/workflow'
 import { normalizeWfId } from '@/workflow/id'

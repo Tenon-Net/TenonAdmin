@@ -96,7 +96,7 @@ function removeOption(fieldIndex: number, optionIndex: number) {
 function changeType(index: number, type: WfFormFieldType) {
   const field = modelValue.value?.fields[index]
   if (!field) return
-  updateField(index, () => ({ ...createWfFormField(type, field.key), label: field.label, required: field.required, placeholder: field.placeholder }))
+  updateField(index, () => ({ ...createWfFormField(type, field.key, `${t('workflow.form.option')} 1`), label: field.label, required: field.required, placeholder: field.placeholder }))
 }
 
 function fieldErrors(index: number): string[] {
@@ -104,7 +104,7 @@ function fieldErrors(index: number): string[] {
 }
 
 function addField(type: string) {
-  if (WF_FORM_FIELD_TYPES.includes(type as WfFormFieldType)) modelValue.value = addWfFormField(modelValue.value, type as WfFormFieldType)
+  if (WF_FORM_FIELD_TYPES.includes(type as WfFormFieldType)) modelValue.value = addWfFormField(modelValue.value, type as WfFormFieldType, `${t('workflow.form.option')} 1`)
 }
 </script>
 

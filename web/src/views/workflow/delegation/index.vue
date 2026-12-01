@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { h, reactive, shallowRef, useTemplateRef } from 'vue'
+import { h, reactive, shallowRef, useTemplateRef, watch } from 'vue'
 import { NButton, NDatePicker, NEmpty, NForm, NFormItem, NModal, NSpace, NSwitch, NTag, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pro-table'
 import UserSelect from '@/components/UserSelect/index.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useAuthStore } from '@/stores/auth'
-import { wfDelegationApi } from '@/api/workflow'
+import { wfDelegationApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { classifyOutcome, useRequestKey } from '@/workflow/useRequestKey'
 import { normalizeWfId, type WfId } from '@/workflow/id'
@@ -74,6 +74,8 @@ async function save() {
   }
 }
 
+watch(form, () => requestKey.reset(), { deep: true })
+
 async function remove(row: WfDelegationRule) {
   const id = normalizeWfId(row.id)
   if (id == null) return
@@ -83,11 +85,19 @@ async function remove(row: WfDelegationRule) {
   const ok = await confirm({
     content: t('workflow.delegation.deleteConfirm'),
     type: 'warning',
-    action: () => wfDelegationApi.remove(id, requestId),
+    action: async () => {
+      try {
+        const res = await wfDelegationApi.remove(id, requestId)
+        deleteRequestKeys.delete(key)
+        return res
+      } catch (e) {
+        if (classifyOutcome(e) === 'error') deleteRequestKeys.delete(key)
+        throw e
+      }
+    },
     successMsg: t('workflow.delegation.deleted'),
   })
   if (ok) {
-    deleteRequestKeys.delete(key)
     await tableRef.value?.refresh()
   }
 }
@@ -97,6 +107,21 @@ const columns: ProTableColumn<WfDelegationRule>[] = [
     key: 'originalUserId',
     title: () => t('workflow.delegation.originalUser'),
     minWidth: 170,
+    search: {
+      key: 'originalUserId',
+      label: () => t('workflow.delegation.originalUser'),
+      render: ({ value, setValue, search }) =>
+        h(UserSelect, {
+          source: 'workflow',
+          value: value as WfId | null,
+          clearable: true,
+          placeholder: t('workflow.delegation.originalUser'),
+          'onUpdate:value': (v: WfId | null) => {
+            setValue(v)
+            search()
+          },
+        }),
+    },
     render: (row) => row.originalUserName || `#${row.originalUserId}`,
   },
   {
@@ -111,6 +136,11 @@ const columns: ProTableColumn<WfDelegationRule>[] = [
     key: 'enabled',
     title: () => t('workflow.delegation.enabled'),
     width: 110,
+    search: true,
+    options: [
+      { label: () => t('workflow.delegation.active'), value: true },
+      { label: () => t('workflow.delegation.disabled'), value: false },
+    ],
     render: (row) => h(NTag, { size: 'small', type: row.enabled ? 'success' : 'default', bordered: false }, () =>
       row.enabled ? t('workflow.delegation.active') : t('workflow.delegation.disabled')),
   },
@@ -151,7 +181,7 @@ const columns: ProTableColumn<WfDelegationRule>[] = [
     </template>
   </ProTable>
 
-  <n-modal v-model:show="modalOpen" preset="card" style="width: 520px" :title="editingId == null ? t('workflow.delegation.add') : t('workflow.delegation.edit')">
+  <n-modal v-model:show="modalOpen" preset="card" style="width: min(520px, calc(100vw - 32px))" :title="editingId == null ? t('workflow.delegation.add') : t('workflow.delegation.edit')">
     <n-form label-placement="left" label-width="110">
       <n-form-item :label="t('workflow.delegation.originalUser')">
         <UserSelect source="workflow" v-model:value="form.originalUserId" :disabled="editingId != null" />

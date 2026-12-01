@@ -29,6 +29,8 @@ const props = defineProps<{
   blockedIds?: Set<string> | string[]
   runtimeLines?: Record<string, string[]>
   runtimeInspectableIds?: Set<string> | string[]
+  confirmRemoveNode?: (node: WfNode) => Promise<boolean> | boolean
+  confirmRemoveArm?: (owner: WfNode, armId: string) => Promise<boolean> | boolean
 }>()
 const emit = defineEmits<{
   'update:model': [WfModel]
@@ -98,8 +100,11 @@ function onAddAtArmHead(ownerId: string, armId: string, type: WfInsertableNodeTy
   emit('select', node)
 }
 
-function onRemoveNode(nodeId: string) {
+async function onRemoveNode(nodeId: string) {
   if (props.readonly) return
+  const target = findNode(props.model.root, nodeId)
+  if (!target) return
+  if (props.confirmRemoveNode && !(await props.confirmRemoveNode(target))) return
   const root = cloneNode(props.model.root)
   if (!removeNode(root, nodeId)) return
   bump(root)
@@ -113,8 +118,11 @@ function onAddArm(ownerId: string) {
   bump(root)
 }
 
-function onRemoveArm(ownerId: string, armId: string) {
+async function onRemoveArm(ownerId: string, armId: string) {
   if (props.readonly) return
+  const currentOwner = findNode(props.model.root, ownerId)
+  if (!currentOwner) return
+  if (props.confirmRemoveArm && !(await props.confirmRemoveArm(currentOwner, armId))) return
   const root = cloneNode(props.model.root)
   const owner = findNode(root, ownerId)
   if (!owner || (!removeBranchArm(owner, armId) && !removeParallelArm(owner, armId))) return

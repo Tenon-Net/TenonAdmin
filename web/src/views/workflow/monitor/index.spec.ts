@@ -16,8 +16,11 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPerm: () => true }) }))
-vi.mock('@/api/workflow', () => ({
+vi.mock('@/components/AppIcon.vue', () => ({ default: { render: () => null } }))
+vi.mock('@/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api')>(),
   wfInstanceApi: { monitor: vi.fn(), get, forceTransfer, terminate, skip },
+  wfOutboxApi: { page: vi.fn().mockResolvedValue({ items: [], total: 0 }), replay: vi.fn() },
 }))
 vi.mock('naive-ui', async (importOriginal) => {
   const actual = await importOriginal<typeof import('naive-ui')>()
@@ -105,6 +108,17 @@ function clickButton(label: string) {
   button.click()
 }
 
+async function clickAdminAction(label: string) {
+  clickButton('更多')
+  await nextTick()
+  const option = [...document.querySelectorAll<HTMLElement>('.n-dropdown-option-body')].find(
+    (item) => item.textContent?.trim() === label,
+  )
+  if (!option) throw new Error(`missing dropdown option ${label}`)
+  option.click()
+  await nextTick()
+}
+
 async function fillReason(text: string) {
   await nextTick()
   const input = document.querySelector<HTMLTextAreaElement>('[data-testid="reason"]')
@@ -125,8 +139,7 @@ describe('workflow monitor large ids', () => {
 
   it('sends the original instance id and target user id on force transfer', async () => {
     mount()
-    clickButton('强制转办')
-    await nextTick()
+    await clickAdminAction('强制转办')
     await Promise.resolve()
     expect(get).toHaveBeenCalledWith(snowflake)
     clickButton('pick-user')
@@ -139,37 +152,45 @@ describe('workflow monitor large ids', () => {
       toUserId: targetUser,
       reason: '转给财务',
       nodeId: 'approval',
+      requestId: expect.any(String),
     })
   })
 
   it('sends the original instance id on terminate and skip', async () => {
     mount()
-    clickButton('终止')
+    await clickAdminAction('终止')
     await fillReason('结束')
     clickButton('确定')
     await nextTick()
     await Promise.resolve()
-    expect(terminate).toHaveBeenCalledWith({ instanceId: snowflake, reason: '结束' })
+    expect(terminate).toHaveBeenCalledWith({
+      instanceId: snowflake,
+      reason: '结束',
+      requestId: expect.any(String),
+    })
     expect(get).not.toHaveBeenCalled()
 
     terminate.mockClear()
-    clickButton('跳过节点')
-    await nextTick()
+    await clickAdminAction('跳过节点')
     await Promise.resolve()
     expect(get).toHaveBeenCalledWith(snowflake)
     await fillReason('跳过')
     clickButton('确定')
     await nextTick()
     await Promise.resolve()
-    expect(skip).toHaveBeenCalledWith({ instanceId: snowflake, reason: '跳过', nodeId: 'approval' })
+    expect(skip).toHaveBeenCalledWith({
+      instanceId: snowflake,
+      reason: '跳过',
+      nodeId: 'approval',
+      requestId: expect.any(String),
+    })
   })
 
   it('keeps safe integer ids as numbers', async () => {
     fixture.instanceId = 42
     fixture.userId = 7
     mount()
-    clickButton('强制转办')
-    await nextTick()
+    await clickAdminAction('强制转办')
     await Promise.resolve()
     expect(get).toHaveBeenCalledWith(42)
     clickButton('pick-user')
@@ -182,13 +203,14 @@ describe('workflow monitor large ids', () => {
       toUserId: 7,
       reason: '转办',
       nodeId: 'approval',
+      requestId: expect.any(String),
     })
   })
 
   it('does not submit an unsafe number id', async () => {
     fixture.instanceId = Number.MAX_SAFE_INTEGER + 2
     mount()
-    clickButton('终止')
+    await clickAdminAction('终止')
     await fillReason('不能交')
     clickButton('确定')
     await nextTick()

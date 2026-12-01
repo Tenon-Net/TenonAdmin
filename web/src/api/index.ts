@@ -927,3 +927,5 @@ export const recycleApi = {
   purge: (type: string, id: number) =>
     client.DELETE('/api/v1/sys/recycle/{type}/{id}', { params: { path: { type, id } } }).then((r) => unwrap<boolean>(r)),
 }
+
+export * from './workflow'

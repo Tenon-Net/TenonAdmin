@@ -8,7 +8,7 @@ import { useRouter } from 'vue-router'
 import { NButton, NEmpty, NSpace, NTag, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pro-table'
-import { wfInstanceApi } from '@/api/workflow'
+import { wfInstanceApi } from '@/api'
 import { translateError } from '@/utils/error'
 import type { WfInstanceListItem } from '@/types/workflow'
 import { displayedInstanceStatusKey, displayedInstanceStatusTagType } from '@/workflow/statusLabels'
@@ -59,6 +59,13 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
     render: (r) => r.summary?.trim() || '—',
   },
   {
+    key: 'currentNodeSummary',
+    title: () => t('workflow.mine.currentNode'),
+    minWidth: 160,
+    ellipsis: { tooltip: true },
+    render: (r) => r.currentNodeSummary?.trim() || '—',
+  },
+  {
     key: 'version',
     title: () => t('workflow.mine.version'),
     width: 80,
@@ -70,12 +77,21 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
     title: () => t('workflow.mine.businessKey'),
     width: 140,
     ellipsis: { tooltip: true },
+    search: { props: { clearable: true } },
     render: (r) => r.businessKey || '—',
   },
   {
     key: 'status',
     title: () => t('common.status'),
-    width: 96,
+    width: 110,
+    search: true,
+    options: [
+      { label: () => t('workflow.status.running'), value: 1 },
+      { label: () => t('workflow.status.approved'), value: 2 },
+      { label: () => t('workflow.status.rejected'), value: 3 },
+      { label: () => t('workflow.status.cancelled'), value: 4 },
+      { label: () => t('workflow.status.terminated'), value: 5 },
+    ],
     render: (r) =>
       h(NTag, { size: 'small', type: statusType(r), bordered: false }, () => statusLabel(r)),
   },
@@ -84,6 +100,7 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
     key: 'op',
     title: () => t('common.operation'),
     width: 100,
+    fixed: 'right',
     hideInSetting: true,
     render: (r) =>
       h(NSpace, { size: 4, wrapItem: false }, () => [

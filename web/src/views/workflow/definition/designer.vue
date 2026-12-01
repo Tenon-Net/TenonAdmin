@@ -4,20 +4,25 @@
  * 菜单 component 填 `workflow/definition/designer`;通过 `?id=` 打开已有定义,
  * 无 id 时可新建草稿后进入编辑。
  */
-import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NButton, NInput, NSpace, NSpin, useMessage } from 'naive-ui'
+import {
+  NButton, NDrawer, NDrawerContent, NEmpty, NInput, NList, NListItem,
+  NModal, NSpace, NSpin, NTag, useMessage,
+} from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import DetailPage from '@/components/DetailPage/index.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import IconPicker from '@/components/IconPicker/index.vue'
 import { useTabTitle } from '@/composables/useTabTitle'
-import { ApiError } from '@/api'
-import { wfDefinitionApi } from '@/api/workflow'
+import { useAuthStore } from '@/stores/auth'
+import { ApiError, wfDefinitionApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { withDesignerNodeName } from '@/workflow/designerError'
 import { normalizeWfId, wfIdEquals, workflowPathId, type WfId } from '@/workflow/id'
 import { rememberParticipantNames } from '@/workflow/participantNames'
-import type { WfDefinitionInput } from '@/types/workflow'
+import { formatWorkflowDateTime } from '@/workflow/statusLabels'
+import type { WfDefinitionInput, WfDefinitionVersion } from '@/types/workflow'
 import { cloneModel, createDefaultModel, findNode, validateModel, type WfModelIssue } from '@/workflow/model'
 import type { WfModel, WfNode } from '@/workflow/schema'
 import WfNodeTree from './components/WfNodeTree.vue'
@@ -27,24 +32,80 @@ const ZOOM_MIN = 50
 const ZOOM_MAX = 200
 const ZOOM_STEP = 10
 
+const STATUS_TAG: Record<number, { type: 'default' | 'success' | 'warning'; key: string }> = {
+  0: { type: 'default', key: 'workflow.definition.status.draft' },
+  1: { type: 'success', key: 'workflow.definition.status.published' },
+  2: { type: 'warning', key: 'workflow.definition.status.disabled' },
+}
+
 const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const setTabTitle = useTabTitle()
+const authStore = useAuthStore()
+const canPerm = (code: string) => authStore.hasPerm(code)
 
 const loading = shallowRef(false)
 const saving = shallowRef(false)
 const defId = shallowRef<WfId | null>(null)
+const status = shallowRef<number | null>(null)
 const name = shallowRef('')
-// 设计器不编辑分组和图标,保存时必须原样带回,否则更新接口会把它们写成空。
-const groupName = shallowRef<string | null>(null)
-const icon = shallowRef<string | null>(null)
+const groupName = shallowRef('')
+const icon = shallowRef('')
 const model = ref<WfModel>(createDefaultModel())
+const cleanSnapshot = shallowRef('')
 const selectedId = shallowRef<string | null>(null)
 const drawerShow = shallowRef(false)
 const creating = shallowRef(false)
 const newName = shallowRef('')
+
+const versionsOpen = shallowRef(false)
+const versionsLoading = shallowRef(false)
+const versions = ref<WfDefinitionVersion[]>([])
+
+const confirmOpen = shallowRef(false)
+const confirmText = shallowRef('')
+let resolveConfirm: ((ok: boolean) => void) | null = null
+
+function askConfirm(text: string): Promise<boolean> {
+  if (resolveConfirm) resolveConfirm(false)
+  confirmText.value = text
+  confirmOpen.value = true
+  return new Promise<boolean>((resolve) => {
+    resolveConfirm = resolve
+  })
+}
+
+function settleConfirm(ok: boolean) {
+  confirmOpen.value = false
+  const fn = resolveConfirm
+  resolveConfirm = null
+  fn?.(ok)
+}
+
+function serializeDraftState(n: string, g: string, ic: string, m: WfModel): string {
+  return JSON.stringify({
+    name: n.trim(),
+    groupName: g.trim() || null,
+    icon: ic.trim() || null,
+    model: m,
+  })
+}
+
+const isDirty = computed(() =>
+  defId.value !== null
+  && cleanSnapshot.value !== ''
+  && serializeDraftState(name.value, groupName.value, icon.value, model.value) !== cleanSnapshot.value,
+)
+
+function onBeforeUnload(event: BeforeUnloadEvent) {
+  if (!isDirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
 
 const zoom = shallowRef(100)
 const canvasRef = useTemplateRef<HTMLElement>('canvasRef')
@@ -116,11 +177,14 @@ async function load(id: WfId) {
     const detail = await wfDefinitionApi.get(id)
     if (request !== loadRequest || !wfIdEquals(id, readId())) return
     defId.value = normalizeWfId(detail.id) ?? id
+    status.value = detail.status == null ? null : Number(detail.status)
     name.value = detail.name ?? ''
-    groupName.value = detail.groupName ?? null
-    icon.value = detail.icon ?? null
+    groupName.value = detail.groupName ?? ''
+    icon.value = detail.icon ?? ''
     rememberParticipantNames(detail.participantNames)
-    model.value = cloneModel((detail.model as unknown as WfModel | undefined) ?? createDefaultModel())
+    const nextModel = cloneModel((detail.model as unknown as WfModel | undefined) ?? createDefaultModel())
+    model.value = nextModel
+    cleanSnapshot.value = serializeDraftState(name.value, groupName.value, icon.value, nextModel)
     setTabTitle(detail.name ?? '')
   } catch (e) {
     if (request !== loadRequest || !wfIdEquals(id, readId())) return
@@ -130,7 +194,11 @@ async function load(id: WfId) {
   }
 }
 
-onBeforeUnmount(() => { ++loadRequest })
+onBeforeUnmount(() => {
+  ++loadRequest
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  settleConfirm(false)
+})
 
 watch(
   () => readId(),
@@ -139,12 +207,16 @@ watch(
       ++loadRequest
       loading.value = false
       defId.value = null
+      status.value = null
+      cleanSnapshot.value = ''
       selectedId.value = null
       drawerShow.value = false
       return
     }
     if (!wfIdEquals(id, defId.value)) {
       defId.value = null
+      status.value = null
+      cleanSnapshot.value = ''
       selectedId.value = null
       drawerShow.value = false
       void load(id)
@@ -152,6 +224,47 @@ watch(
   },
   { immediate: true },
 )
+
+function onModelUpdate(next: WfModel) {
+  model.value = next
+  if (selectedId.value && !findNode(next.root, selectedId.value)) {
+    selectedId.value = null
+    drawerShow.value = false
+  }
+}
+
+function hasNestedChildren(node: WfNode): boolean {
+  if (node.type === 'branch') return (node.conditions ?? []).some((arm) => Boolean(arm.next))
+  if (node.type === 'parallel') return (node.parallelArms ?? []).some((arm) => Boolean(arm.next))
+  return false
+}
+
+async function confirmRemoveNode(node: WfNode): Promise<boolean> {
+  if (!hasNestedChildren(node)) return true
+  const label = node.name?.trim() || t(`workflow.node.${node.type}`)
+  return askConfirm(t('workflow.designer.deleteNodeConfirm', { name: label }))
+}
+
+async function confirmRemoveArm(owner: WfNode, armId: string): Promise<boolean> {
+  const arms = owner.type === 'branch' ? owner.conditions : owner.type === 'parallel' ? owner.parallelArms : undefined
+  const arm = arms?.find((item) => item.id === armId)
+  if (!arm?.next) return true
+  const label = arm.name?.trim() || t('workflow.designer.armName')
+  return askConfirm(t('workflow.designer.deleteNodeConfirm', { name: label }))
+}
+
+async function openVersions() {
+  if (!defId.value) return
+  versionsOpen.value = true
+  versionsLoading.value = true
+  try {
+    versions.value = await wfDefinitionApi.versions(defId.value)
+  } catch (e) {
+    message.error(translateError(e))
+  } finally {
+    versionsLoading.value = false
+  }
+}
 
 function onSelect(node: WfNode) {
   selectedId.value = node.id
@@ -167,18 +280,23 @@ async function save(options?: { quiet?: boolean }): Promise<boolean> {
     return false
   }
   const targetName = name.value
+  const targetGroup = groupName.value
+  const targetIcon = icon.value
   const targetModel = model.value
   saving.value = true
   try {
     await wfDefinitionApi.update({
       id: workflowPathId(targetId),
       name: targetName.trim() || t('workflow.designer.untitled'),
-      groupName: groupName.value,
-      icon: icon.value,
+      groupName: targetGroup.trim() || null,
+      icon: targetIcon.trim() || null,
       model: targetModel as unknown as WfDefinitionInput['model'],
     })
     if (!options?.quiet) message.success(t('common.success'))
-    if (isViewing(targetId)) setTabTitle(targetName)
+    if (isViewing(targetId)) {
+      cleanSnapshot.value = serializeDraftState(targetName, targetGroup, targetIcon, targetModel)
+      setTabTitle(targetName)
+    }
     return true
   } catch (e) {
     message.error(translateError(withDesignerNodeName(e, targetModel.root)))
@@ -233,9 +351,12 @@ async function createDraft() {
   }
 }
 
-function onBack() {
+async function onBack() {
+  if (isDirty.value && !(await askConfirm(t('workflow.designer.unsavedLeaveConfirm')))) return
   router.back()
 }
+
+const statusTag = computed(() => (status.value == null ? null : STATUS_TAG[status.value] ?? null))
 </script>
 
 <template>
@@ -248,18 +369,46 @@ function onBack() {
   >
     <template v-if="defId" #actions>
       <div class="wf-toolbar">
-        <n-input
-          v-model:value="name"
-          class="wf-name"
-          :bordered="false"
-          :placeholder="t('workflow.designer.name')"
-        />
-        <n-space :size="8">
-          <n-button :loading="saving" @click="save()">
+        <n-space align="center" :size="8" wrap>
+          <n-input
+            v-model:value="name"
+            class="wf-name"
+            :bordered="false"
+            :placeholder="t('workflow.designer.name')"
+          />
+          <n-input
+            v-model:value="groupName"
+            size="small"
+            clearable
+            style="width: 150px"
+            :placeholder="t('workflow.designer.groupPlaceholder')"
+          />
+          <div style="width: 170px">
+            <IconPicker v-model="icon" :placeholder="t('workflow.designer.icon')" />
+          </div>
+        </n-space>
+        <n-space align="center" :size="8">
+          <n-tag v-if="statusTag" size="small" :type="statusTag.type" :bordered="false">
+            {{ t(statusTag.key) }}
+          </n-tag>
+          <n-button quaternary size="small" @click="openVersions">
+            <template #icon><AppIcon icon="ph:clock-counter-clockwise" :size="16" /></template>
+            {{ t('workflow.designer.versions') }}
+          </n-button>
+          <n-button
+            v-if="canPerm('POST:/api/v1/workflow/definition/update')"
+            :loading="saving"
+            @click="save()"
+          >
             <template #icon><AppIcon icon="ph:floppy-disk" :size="16" /></template>
             {{ t('common.save') }}
           </n-button>
-          <n-button type="primary" :loading="saving" @click="publish">
+          <n-button
+            v-if="canPerm('POST:/api/v1/workflow/definition/update') && canPerm('POST:/api/v1/workflow/definition/publish')"
+            type="primary"
+            :loading="saving"
+            @click="publish"
+          >
             <template #icon><AppIcon icon="ph:paper-plane-tilt" :size="16" /></template>
             {{ t('workflow.designer.publish') }}
           </n-button>
@@ -270,7 +419,7 @@ function onBack() {
     <div v-if="!defId && !loading" class="wf-empty">
       <div class="wf-empty-icon"><AppIcon icon="ph:tree-structure" :size="36" /></div>
       <p class="wf-empty-title">{{ t('workflow.designer.needId') }}</p>
-      <n-space>
+      <n-space v-if="canPerm('POST:/api/v1/workflow/definition/add')">
         <n-input
           v-model:value="newName"
           :placeholder="t('workflow.designer.name')"
@@ -293,7 +442,9 @@ function onBack() {
                 :selected-id="selectedId"
                 :error-ids="errorIds"
                 :error-messages="errorMessages"
-                @update:model="model = $event"
+                :confirm-remove-node="confirmRemoveNode"
+                :confirm-remove-arm="confirmRemoveArm"
+                @update:model="onModelUpdate"
                 @select="onSelect"
               />
             </div>
@@ -319,8 +470,41 @@ function onBack() {
       v-model:show="drawerShow"
       :model="model"
       :node-id="selectedId"
-      @update:model="model = $event"
+      @update:model="onModelUpdate"
     />
+
+    <n-drawer v-model:show="versionsOpen" :width="360" placement="right">
+      <n-drawer-content :title="t('workflow.designer.versionHistory')" closable>
+        <n-spin :show="versionsLoading">
+          <n-list v-if="versions.length" bordered>
+            <n-list-item v-for="ver in versions" :key="String(ver.id ?? ver.version)">
+              <n-space justify="space-between" align="center" style="width: 100%">
+                <n-tag size="small" type="info" :bordered="false">v{{ ver.version }}</n-tag>
+                <span style="font-size: 12px; color: var(--color-text-secondary)">
+                  {{ t('workflow.designer.publishedAt') }}：{{ formatWorkflowDateTime(ver.publishTime) }}
+                </span>
+              </n-space>
+            </n-list-item>
+          </n-list>
+          <n-empty v-else :description="t('workflow.designer.versionEmpty')" size="small" />
+        </n-spin>
+      </n-drawer-content>
+    </n-drawer>
+
+    <n-modal
+      :show="confirmOpen"
+      preset="dialog"
+      type="warning"
+      :title="t('common.confirm')"
+      :positive-text="t('common.confirm')"
+      :negative-text="t('common.cancel')"
+      @positive-click="settleConfirm(true)"
+      @negative-click="settleConfirm(false)"
+      @close="settleConfirm(false)"
+      @mask-click="settleConfirm(false)"
+    >
+      {{ confirmText }}
+    </n-modal>
   </DetailPage>
 </template>
 

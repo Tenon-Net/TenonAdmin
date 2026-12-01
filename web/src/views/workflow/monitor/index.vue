@@ -1,121 +1,50 @@
 <script setup lang="ts">
 /**
  * 流程监控。菜单 component 填 `workflow/monitor/index`。
- * 参与筛选是业务过滤,不是数据权限;行点击进同一详情。
+ * 参与筛选是业务过滤,不是数据权限;行点击进同一详情;工具栏提供外发死信查看与重放。
  */
-import { computed, h, ref, shallowRef, useTemplateRef } from 'vue'
+import { h, onActivated, ref, shallowRef, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { NButton, NEmpty, NForm, NFormItem, NInput, NModal, NSelect, NSpace, NTag, useMessage } from 'naive-ui'
+import {
+  NButton, NDrawer, NDrawerContent, NDropdown, NEmpty, NList, NListItem,
+  NSpace, NSpin, NTag, useMessage,
+} from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pro-table'
+import AppIcon from '@/components/AppIcon.vue'
 import UserSelect from '@/components/UserSelect/index.vue'
-import { wfInstanceApi } from '@/api/workflow'
+import { wfInstanceApi, wfOutboxApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { translateError } from '@/utils/error'
-import { defaultMonitorNodeId, monitorNodeOptions } from './nodes'
-import type { WfInstanceListItem } from '@/types/workflow'
+import type { WfInstanceListItem, WfOutboxItem } from '@/types/workflow'
 import { normalizeWfId, wfInstanceDetailPath, type WfId } from '@/workflow/id'
 import { displayedInstanceStatusKey, displayedInstanceStatusTagType } from '@/workflow/statusLabels'
+import WfAdminActionModal, { type WfAdminInterventionKind } from './WfAdminActionModal.vue'
 
 const { t } = useI18n()
 const router = useRouter()
 const message = useMessage()
 const authStore = useAuthStore()
 const tableRef = useTemplateRef<ProTableInst<WfInstanceListItem>>('tableRef')
+const adminModalRef = useTemplateRef<InstanceType<typeof WfAdminActionModal>>('adminModalRef')
 
-type AdminKind = 'transfer' | 'terminate' | 'skip'
-const adminPerm: Record<AdminKind, string> = {
+const skipRefresh = shallowRef(true)
+onActivated(() => {
+  if (skipRefresh.value) {
+    skipRefresh.value = false
+    return
+  }
+  void tableRef.value?.refresh()
+})
+
+const adminPerm: Record<WfAdminInterventionKind, string> = {
   transfer: 'POST:/api/v1/workflow/instance/force-transfer',
   terminate: 'POST:/api/v1/workflow/instance/terminate',
   skip: 'POST:/api/v1/workflow/instance/skip',
 }
-const showAdmin = shallowRef(false)
-const adminKind = shallowRef<AdminKind>('terminate')
-const adminRow = ref<WfInstanceListItem | null>(null)
-const reason = shallowRef('')
-const toUserId = shallowRef<WfId | null>(null)
-const nodeId = shallowRef<string | null>(null)
-const activeNodes = ref<{ id: string; name: string }[]>([])
-const nodesLoading = shallowRef(false)
-const submitting = shallowRef(false)
-let nodeSeq = 0
-const modalTitle = computed(() => t(`workflow.monitor.${adminKind.value === 'transfer' ? 'forceTransfer' : adminKind.value}`))
 
 function isRunning(r: WfInstanceListItem) {
   return Number(r.status) === 1
-}
-
-function openAdmin(kind: AdminKind, row: WfInstanceListItem, event: MouseEvent) {
-  event.stopPropagation()
-  adminKind.value = kind
-  adminRow.value = row
-  reason.value = ''
-  toUserId.value = null
-  nodeId.value = null
-  activeNodes.value = []
-  showAdmin.value = true
-  const instanceId = normalizeWfId(row.id)
-  if (kind === 'terminate' || instanceId == null) return
-  const seq = ++nodeSeq
-  nodesLoading.value = true
-  void wfInstanceApi.get(instanceId).then((detail) => {
-    if (seq !== nodeSeq) return
-    activeNodes.value = monitorNodeOptions(detail)
-    nodeId.value = defaultMonitorNodeId(activeNodes.value)
-  }).catch((e) => {
-    if (seq === nodeSeq) message.error(translateError(e))
-  }).finally(() => {
-    if (seq === nodeSeq) nodesLoading.value = false
-  })
-}
-
-async function submitAdmin() {
-  const row = adminRow.value
-  if (row?.id == null) return
-  const text = reason.value.trim()
-  if (!text) {
-    message.warning(t('workflow.monitor.reasonRequired'))
-    return
-  }
-  const instanceId = normalizeWfId(row.id)
-  if (instanceId == null) {
-    message.warning(t('workflow.monitor.unsafeId'))
-    return
-  }
-  const userId = normalizeWfId(toUserId.value)
-  if (adminKind.value === 'transfer' && userId == null) {
-    message.warning(t(toUserId.value == null
-      ? 'workflow.monitor.admin.issue.targetRequired'
-      : 'workflow.monitor.unsafeId'))
-    return
-  }
-  if (adminKind.value !== 'terminate' && activeNodes.value.length > 0 && !nodeId.value) {
-    message.warning(t('workflow.monitor.admin.issue.ambiguousNode'))
-    return
-  }
-  submitting.value = true
-  try {
-    const node = nodeId.value?.trim() || null
-    if (adminKind.value === 'transfer') {
-      await wfInstanceApi.forceTransfer({
-        instanceId,
-        toUserId: userId!,
-        reason: text,
-        nodeId: node,
-      })
-    } else if (adminKind.value === 'terminate') {
-      await wfInstanceApi.terminate({ instanceId, reason: text })
-    } else {
-      await wfInstanceApi.skip({ instanceId, reason: text, nodeId: node })
-    }
-    message.success(t('common.success'))
-    showAdmin.value = false
-    await tableRef.value?.refresh()
-  } catch (e) {
-    message.error(translateError(e))
-  } finally {
-    submitting.value = false
-  }
 }
 
 function openDetail(r: WfInstanceListItem) {
@@ -133,6 +62,44 @@ function statusLabel(row: WfInstanceListItem | undefined): string {
 }
 
 const statusType = displayedInstanceStatusTagType
+
+// 外发死信监控抽屉(status=3 表示重试耗尽/失败的死信消息)
+const outboxOpen = shallowRef(false)
+const outboxLoading = shallowRef(false)
+const replayingId = shallowRef<string | null>(null)
+const outboxItems = ref<WfOutboxItem[]>([])
+
+async function loadOutbox() {
+  outboxLoading.value = true
+  try {
+    const res = await wfOutboxApi.page({ page: 1, pageSize: 50, status: 3 })
+    outboxItems.value = res.items ?? []
+  } catch (e) {
+    message.error(translateError(e))
+  } finally {
+    outboxLoading.value = false
+  }
+}
+
+function openOutbox() {
+  outboxOpen.value = true
+  void loadOutbox()
+}
+
+async function replayOutbox(item: WfOutboxItem) {
+  const id = normalizeWfId(item.id)
+  if (id == null) return
+  replayingId.value = String(id)
+  try {
+    await wfOutboxApi.replay(id)
+    message.success(t('common.success'))
+    await loadOutbox()
+  } catch (e) {
+    message.error(translateError(e))
+  } finally {
+    replayingId.value = null
+  }
+}
 
 const columns: ProTableColumn<WfInstanceListItem>[] = [
   { key: 'definitionName', title: () => t('workflow.monitor.definition'), minWidth: 160, ellipsis: { tooltip: true } },
@@ -163,6 +130,13 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
         }),
     },
     render: (r) => r.starterName?.trim() || '—',
+  },
+  {
+    key: 'currentNodeSummary',
+    title: () => t('workflow.monitor.currentNode'),
+    minWidth: 170,
+    ellipsis: { tooltip: true },
+    render: (r) => r.currentNodeSummary?.trim() || '—',
   },
   {
     key: 'actorUserId',
@@ -219,7 +193,7 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
   {
     key: 'status',
     title: () => t('common.status'),
-    width: 96,
+    width: 110,
     search: true,
     options: [
       { label: () => t('workflow.status.running'), value: 1 },
@@ -235,45 +209,57 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
   {
     key: 'op',
     title: () => t('common.operation'),
-    width: 280,
+    width: 150,
+    fixed: 'right',
     hideInSetting: true,
-    render: (r) =>
-      h(NSpace, { size: 4, wrapItem: false }, () => {
-        const buttons = [
-          h(
-            NButton,
-            {
-              size: 'small',
-              quaternary: true,
-              type: 'primary',
-              onClick: (e: MouseEvent) => {
-                e.stopPropagation()
-                openDetail(r)
-              },
+    render: (r) => {
+      const adminOptions = isRunning(r)
+        ? (['transfer', 'skip', 'terminate'] as WfAdminInterventionKind[])
+            .filter((kind) => authStore.hasPerm(adminPerm[kind]))
+            .map((kind) => ({
+              key: kind,
+              label: t(`workflow.monitor.${kind === 'transfer' ? 'forceTransfer' : kind}`),
+            }))
+        : []
+
+      return h(NSpace, { size: 4, wrapItem: false }, () => [
+        h(
+          NButton,
+          {
+            size: 'small',
+            quaternary: true,
+            type: 'primary',
+            onClick: (e: MouseEvent) => {
+              e.stopPropagation()
+              openDetail(r)
             },
-            () => t('workflow.monitor.view'),
-          ),
-        ]
-        if (isRunning(r)) {
-          const kinds: AdminKind[] = ['transfer', 'terminate', 'skip']
-          for (const kind of kinds) {
-            if (!authStore.hasPerm(adminPerm[kind])) continue
-            buttons.push(
-              h(
-                NButton,
-                {
-                  size: 'small',
-                  quaternary: true,
-                  type: kind === 'terminate' ? 'error' : 'warning',
-                  onClick: (e: MouseEvent) => openAdmin(kind, r, e),
+          },
+          () => t('workflow.monitor.view'),
+        ),
+        adminOptions.length
+          ? h(
+              NDropdown,
+              {
+                trigger: 'click',
+                options: adminOptions,
+                onSelect: (key: string) => {
+                  adminModalRef.value?.open(key as WfAdminInterventionKind, r.id)
                 },
-                () => t(`workflow.monitor.${kind === 'transfer' ? 'forceTransfer' : kind}`),
-              ),
+              },
+              () =>
+                h(
+                  NButton,
+                  {
+                    size: 'small',
+                    quaternary: true,
+                    onClick: (e: MouseEvent) => e.stopPropagation(),
+                  },
+                  () => t('common.more'),
+                ),
             )
-          }
-        }
-        return buttons
-      }),
+          : null,
+      ])
+    },
   },
 ]
 </script>
@@ -288,42 +274,54 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
     @row-click="(row: WfInstanceListItem) => openDetail(row)"
     @error="(e) => message.error(translateError(e))"
   >
+    <template #toolbar>
+      <n-button
+        v-if="authStore.hasPerm('GET:/api/v1/workflow/outbox/page')"
+        @click="openOutbox"
+      >
+        <template #icon><AppIcon icon="ph:warning-circle" :size="16" /></template>
+        {{ t('workflow.monitor.outbox') }}
+      </n-button>
+    </template>
     <template #empty>
       <n-empty :description="t('workflow.monitor.empty')" size="small" />
     </template>
   </ProTable>
 
-  <n-modal
-    v-model:show="showAdmin"
-    preset="card"
-    :title="modalTitle"
-    style="width: min(480px, calc(100vw - 32px))"
-  >
-    <n-form>
-      <n-form-item v-if="adminKind === 'transfer'" :label="t('workflow.monitor.targetUser')" required>
-        <UserSelect v-model:value="toUserId" source="workflow" :placeholder="t('workflow.monitor.targetUser')" />
-      </n-form-item>
-      <n-form-item
-        v-if="adminKind !== 'terminate'"
-        :label="t('workflow.monitor.nodeId')"
-        required
-      >
-        <n-select
-          v-model:value="nodeId"
-          :loading="nodesLoading"
-          :options="activeNodes.map((node) => ({ label: node.name, value: node.id }))"
-          :placeholder="t('workflow.monitor.nodeId')"
-        />
-      </n-form-item>
-      <n-form-item :label="t('workflow.monitor.reason')" required>
-        <n-input v-model:value="reason" type="textarea" :maxlength="512" show-count />
-      </n-form-item>
-    </n-form>
-    <template #footer>
-      <n-space justify="end">
-        <n-button @click="showAdmin = false">{{ t('common.cancel') }}</n-button>
-        <n-button type="primary" :loading="submitting" :disabled="nodesLoading" @click="submitAdmin">{{ t('common.confirm') }}</n-button>
-      </n-space>
-    </template>
-  </n-modal>
+  <WfAdminActionModal ref="adminModalRef" @completed="tableRef?.refresh?.()" />
+
+  <n-drawer v-model:show="outboxOpen" :width="520" placement="right">
+    <n-drawer-content :title="t('workflow.monitor.outboxTitle')" closable>
+      <n-spin :show="outboxLoading">
+        <n-list v-if="outboxItems.length" bordered>
+          <n-list-item v-for="item in outboxItems" :key="String(item.id)">
+            <n-space vertical size="small" style="width: 100%">
+              <n-space justify="space-between" align="center" style="width: 100%">
+                <n-space size="small" align="center">
+                  <n-tag size="small" type="error" :bordered="false">{{ item.messageType || '—' }}</n-tag>
+                  <span style="font-size: 12px; color: var(--color-text-secondary)">
+                    #{{ item.instanceId }} · {{ t('workflow.monitor.attempts') }} {{ item.attemptCount ?? 0 }}
+                  </span>
+                </n-space>
+                <n-button
+                  v-if="authStore.hasPerm('POST:/api/v1/workflow/outbox/{id:long}/replay')"
+                  size="tiny"
+                  type="primary"
+                  secondary
+                  :loading="replayingId === String(item.id)"
+                  @click="replayOutbox(item)"
+                >
+                  {{ t('workflow.monitor.outboxReplay') }}
+                </n-button>
+              </n-space>
+              <div v-if="item.lastError" style="font-size: 12px; color: var(--color-danger); word-break: break-all">
+                {{ t('workflow.monitor.lastError') }}：{{ item.lastError }}
+              </div>
+            </n-space>
+          </n-list-item>
+        </n-list>
+        <n-empty v-else :description="t('workflow.monitor.outboxEmpty')" size="small" />
+      </n-spin>
+    </n-drawer-content>
+  </n-drawer>
 </template>

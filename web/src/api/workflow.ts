@@ -3,14 +3,19 @@ import { client } from './client'
 import { pageParams, toPage, unwrap } from './index'
 import { workflowPathId, type WfId } from '@/workflow/id'
 import type {
+  WfAiDecisionAudit,
   WfDefinitionDetail,
   WfDefinitionInput,
   WfDefinitionRow,
+  WfDefinitionVersion,
   WfDoneItem,
   WfEngineResult,
   WfInstanceDetail,
+  WfInstanceResubmitInput,
   WfHistoryItem,
   WfInstanceListItem,
+  WfOutboxItem,
+  WfOutboxStatus,
   WfStartableDefinition,
   WfStartableDefinitionDetail,
   WfStartInput,
@@ -47,6 +52,11 @@ export const wfDefinitionApi = {
     client
       .GET('/api/v1/workflow/definition/{id}', { params: { path: { id: workflowPathId(id) } } })
       .then((r) => unwrap<WfDefinitionDetail>(r)),
+
+  versions: (id: WfId) =>
+    client
+      .GET('/api/v1/workflow/definition/versions/{id}', { params: { path: { id: workflowPathId(id) } } })
+      .then((r) => unwrap<WfDefinitionVersion[]>(r)),
 
   add: (body: WfDefinitionInput) =>
     client
@@ -99,6 +109,11 @@ export const wfInstanceApi = {
     client
       .GET('/api/v1/workflow/instance/history/{id}', { params: { path: { id: workflowPathId(id) } } })
       .then((r) => unwrap<WfHistoryItem[]>(r)),
+
+  aiDecisions: (id: WfId) =>
+    client
+      .GET('/api/v1/workflow/instance/ai-decisions/{id}', { params: { path: { id: workflowPathId(id) } } })
+      .then((r) => unwrap<WfAiDecisionAudit[]>(r)),
 
   page: (params: {
     page: number
@@ -172,32 +187,34 @@ export const wfInstanceApi = {
       .POST('/api/v1/workflow/instance/cancel', { body })
       .then((r) => unwrap<WfEngineResult>(r)),
 
-  resubmit: (body: { instanceId: WfId; variablesJson?: string | null; requestId?: string | null }) =>
+  resubmit: (body: WfInstanceResubmitInput) =>
     client
       .POST('/api/v1/workflow/instance/resubmit', { body })
       .then((r) => unwrap<WfEngineResult>(r)),
 }
 
 export const wfTaskApi = {
-  todo: (params: { page: number; pageSize: number; definitionId?: WfId }) =>
+  todo: (params: { page: number; pageSize: number; definitionId?: WfId; businessKey?: string }) =>
     client
       .GET('/api/v1/workflow/task/todo', {
         params: {
           query: {
             ...pageParams(params),
             DefinitionId: params.definitionId,
+            BusinessKey: params.businessKey,
           },
         },
       })
       .then((r) => toPage<WfTodoItem>(r)),
 
-  done: (params: { page: number; pageSize: number; definitionId?: WfId }) =>
+  done: (params: { page: number; pageSize: number; definitionId?: WfId; businessKey?: string }) =>
     client
       .GET('/api/v1/workflow/task/done', {
         params: {
           query: {
             ...pageParams(params),
             DefinitionId: params.definitionId,
+            BusinessKey: params.businessKey,
           },
         },
       })
@@ -295,15 +312,44 @@ export const wfParticipantApi = {
 }
 
 export const wfCcApi = {
-  page: (params: { page: number; pageSize: number; onlyUnread?: boolean }) =>
+  page: (params: { page: number; pageSize: number; definitionId?: WfId; onlyUnread?: boolean; businessKey?: string }) =>
     client
       .GET('/api/v1/workflow/cc/page', {
         params: {
           query: {
             ...pageParams(params),
+            DefinitionId: params.definitionId,
             OnlyUnread: params.onlyUnread,
+            BusinessKey: params.businessKey,
           },
         },
       })
       .then((r) => toPage<WfCcItem>(r)),
+
+  read: (id: WfId) =>
+    client
+      .POST('/api/v1/workflow/cc/read', { body: { id: workflowPathId(id) } })
+      .then((r) => unwrap<boolean>(r)),
+}
+
+export const wfOutboxApi = {
+  page: (params: { page: number; pageSize: number; status?: WfOutboxStatus; messageType?: string }) =>
+    client
+      .GET('/api/v1/workflow/outbox/page', {
+        params: {
+          query: {
+            ...pageParams(params),
+            Status: params.status,
+            MessageType: params.messageType,
+          },
+        },
+      })
+      .then((r) => toPage<WfOutboxItem>(r)),
+
+  replay: (id: WfId, requestId?: string) =>
+    client
+      .POST('/api/v1/workflow/outbox/{id}/replay', {
+        params: { path: { id: workflowPathId(id) }, query: { requestId } },
+      })
+      .then((r) => unwrap<WfOutboxItem>(r)),
 }

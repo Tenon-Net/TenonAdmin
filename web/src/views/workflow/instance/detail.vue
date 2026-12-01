@@ -26,7 +26,7 @@ import { useTabTitle } from '@/composables/useTabTitle'
 import { useTabsStore } from '@/stores/tabs'
 import { useAuthStore } from '@/stores/auth'
 import { useUserStore } from '@/stores/user'
-import { wfInstanceApi } from '@/api/workflow'
+import { wfInstanceApi } from '@/api'
 import { translateError } from '@/utils/error'
 import type {
   WfCurrentTask,
@@ -58,6 +58,7 @@ import WfFormMount from '../components/WfFormMount.vue'
 import WfNodeTree from '../definition/components/WfNodeTree.vue'
 import WfApprovalProgress from './components/WfApprovalProgress.vue'
 import WfTaskActionModal from './components/WfTaskActionModal.vue'
+import WfAdminActionModal, { type WfAdminInterventionKind } from '../monitor/WfAdminActionModal.vue'
 import type { WfInstanceActionKind } from './components/actionTypes'
 
 const props = defineProps<{ id?: number | string }>()
@@ -83,6 +84,7 @@ const history = ref<WfHistoryItem[]>([])
 const formVariablesJson = shallowRef<string | null>(null)
 const formRuntime = useTemplateRef<{ validate: () => boolean }>('formRuntime')
 const actionModal = useTemplateRef<InstanceType<typeof WfTaskActionModal>>('actionModal')
+const adminModal = useTemplateRef<InstanceType<typeof WfAdminActionModal>>('adminModal')
 
 const replayModel = computed(() => projectWfRuntimeModel(detail.value?.model))
 
@@ -212,6 +214,25 @@ const moreActions = computed(() => {
 
 function onMoreAction(key: string) {
   openAction(key as WfInstanceActionKind)
+}
+
+const adminActions = computed(() => {
+  if (!isRunning.value) return []
+  const items: { key: WfAdminInterventionKind; label: string }[] = []
+  if (!canResubmit.value && auth.hasPerm('POST:/api/v1/workflow/instance/force-transfer')) {
+    items.push({ key: 'transfer', label: t('workflow.monitor.forceTransfer') })
+  }
+  if (!canResubmit.value && auth.hasPerm('POST:/api/v1/workflow/instance/skip')) {
+    items.push({ key: 'skip', label: t('workflow.monitor.skip') })
+  }
+  if (auth.hasPerm('POST:/api/v1/workflow/instance/terminate')) {
+    items.push({ key: 'terminate', label: t('workflow.monitor.terminate') })
+  }
+  return items
+})
+
+function onAdminAction(key: string) {
+  adminModal.value?.open(key as WfAdminInterventionKind, uid.value, detail.value)
 }
 
 const title = computed(() => detail.value?.definitionName || t('workflow.detail.title'))
@@ -552,7 +573,7 @@ function timelineType(item: WfHisTask): 'default' | 'success' | 'error' | 'info'
 
 <template>
   <DetailPage :title="title" :loading="loading" @back="onBack">
-    <template v-if="detail && (myPendingTasks.length || canUrge || canCancel || canResubmit || canTakeBack)" #actions>
+    <template v-if="detail && (myPendingTasks.length || canUrge || canCancel || canResubmit || canTakeBack || adminActions.length)" #actions>
       <div class="wf-action-bar">
         <n-button v-if="myPendingTasks.length" type="primary" @click="openAction('approve')">
           {{ btnText('approve', 'workflow.detail.approve') }}
@@ -578,6 +599,9 @@ function timelineType(item: WfHisTask): 'default' | 'success' | 'error' | 'info'
         <n-button v-if="canResubmit" type="primary" @click="openAction('resubmit')">
           {{ t('workflow.detail.resubmit') }}
         </n-button>
+        <n-dropdown v-if="adminActions.length" trigger="click" :options="adminActions" @select="onAdminAction">
+          <n-button>{{ t('workflow.monitor.adminActions') }}</n-button>
+        </n-dropdown>
       </div>
     </template>
 
@@ -791,6 +815,11 @@ function timelineType(item: WfHisTask): 'default' | 'success' | 'error' | 'info'
       :validate-current-form="() => formRuntime?.validate() ?? true"
       @completed="load(uid)"
     />
+    <WfAdminActionModal
+      v-if="detail && uid != null"
+      ref="adminModal"
+      @completed="load(uid)"
+    />
   </DetailPage>
 </template>
 
@@ -870,7 +899,7 @@ function timelineType(item: WfHisTask): 'default' | 'success' | 'error' | 'info'
 .wf-fork + .wf-fork {
   margin-top: 16px;
   padding-top: 16px;
-  border-top: 1px solid var(--color-divider);
+  border-top: 1px solid var(--color-border);
 }
 .wf-fork-heading,
 .wf-arm {
@@ -887,5 +916,11 @@ function timelineType(item: WfHisTask): 'default' | 'success' | 'error' | 'info'
   cursor: pointer;
   color: var(--color-text-secondary);
   font-weight: 600;
+}
+@media (max-width: 640px) {
+  :deep(.n-descriptions-table-row) {
+    display: flex;
+    flex-direction: column;
+  }
 }
 </style>

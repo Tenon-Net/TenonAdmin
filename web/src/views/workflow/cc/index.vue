@@ -8,8 +8,9 @@ import { useRouter } from 'vue-router'
 import { NButton, NEmpty, NSpace, NTag, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pro-table'
-import { wfCcApi } from '@/api/workflow'
+import { wfCcApi } from '@/api'
 import { translateError } from '@/utils/error'
+import { normalizeWfId } from '@/workflow/id'
 import type { WfCcItem } from '@/types/workflow'
 
 const { t } = useI18n()
@@ -18,10 +19,22 @@ const message = useMessage()
 const tableRef = useTemplateRef<ProTableInst<WfCcItem>>('tableRef')
 
 function openDetail(r: WfCcItem) {
+  if (r.instanceId == null) return
   void router.push({
     path: `/workflow/instance/${r.instanceId}/detail`,
     query: { from: '/workflow/cc' },
   })
+}
+
+async function markRead(r: WfCcItem) {
+  const id = normalizeWfId(r.id)
+  if (id == null) return
+  try {
+    await wfCcApi.read(id)
+    await tableRef.value?.refresh()
+  } catch (e) {
+    message.error(translateError(e))
+  }
 }
 
 // 打开详情会标已读,但本页被 keep-alive。回到本页时重拉已读状态和总数。
@@ -60,7 +73,14 @@ const columns: ProTableColumn<WfCcItem>[] = [
   {
     key: 'isRead',
     title: () => t('workflow.cc.readState'),
-    width: 88,
+    width: 96,
+    search: {
+      key: 'onlyUnread',
+      label: () => t('workflow.cc.readState'),
+    },
+    options: [
+      { label: () => t('workflow.cc.onlyUnread'), value: true },
+    ],
     render: (r) =>
       h(
         NTag,
@@ -73,21 +93,45 @@ const columns: ProTableColumn<WfCcItem>[] = [
     title: () => t('workflow.cc.businessKey'),
     width: 140,
     ellipsis: { tooltip: true },
+    search: { props: { clearable: true } },
     render: (r) => r.businessKey || '—',
   },
   { key: 'createTime', title: () => t('workflow.cc.createTime'), width: 170, format: 'datetime' },
   {
     key: 'op',
     title: () => t('common.operation'),
-    width: 100,
+    width: 140,
+    fixed: 'right',
     hideInSetting: true,
     render: (r) =>
       h(NSpace, { size: 4, wrapItem: false }, () => [
         h(
           NButton,
-          { size: 'small', quaternary: true, type: 'primary', onClick: () => openDetail(r) },
+          {
+            size: 'small',
+            quaternary: true,
+            type: 'primary',
+            onClick: (e: MouseEvent) => {
+              e.stopPropagation()
+              openDetail(r)
+            },
+          },
           () => t('workflow.cc.view'),
         ),
+        !r.isRead
+          ? h(
+              NButton,
+              {
+                size: 'small',
+                quaternary: true,
+                onClick: (e: MouseEvent) => {
+                  e.stopPropagation()
+                  void markRead(r)
+                },
+              },
+              () => t('workflow.cc.markRead'),
+            )
+          : null,
       ]),
   },
 ]
@@ -100,6 +144,7 @@ const columns: ProTableColumn<WfCcItem>[] = [
     row-key="id"
     :columns="columns"
     :fetcher="wfCcApi.page"
+    @row-click="(row: WfCcItem) => openDetail(row)"
     @error="(e) => message.error(translateError(e))"
   >
     <template #empty>

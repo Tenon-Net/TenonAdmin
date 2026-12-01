@@ -8,7 +8,7 @@ import { useRouter } from 'vue-router'
 import { NButton, NEmpty, NSpace, NTag, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pro-table'
-import { wfTaskApi } from '@/api/workflow'
+import { wfTaskApi } from '@/api'
 import { formatWorkflowDateTime } from '@/workflow/statusLabels'
 import { workflowTodoBus } from '@/composables/useRealtime'
 import { translateError } from '@/utils/error'
@@ -83,6 +83,7 @@ const columns: ProTableColumn<WfTodoItem>[] = [
     title: () => t('workflow.todo.businessKey'),
     width: 140,
     ellipsis: { tooltip: true },
+    search: { props: { clearable: true } },
     render: (r) => r.businessKey || '—',
   },
   { key: 'createTime', title: () => t('workflow.todo.createTime'), width: 170, format: 'datetime' },
@@ -101,10 +102,23 @@ const columns: ProTableColumn<WfTodoItem>[] = [
     key: 'op',
     title: () => t('common.operation'),
     width: 100,
+    fixed: 'right',
     hideInSetting: true,
     render: (r) =>
       h(NSpace, { size: 4, wrapItem: false }, () => [
-        h(NButton, { size: 'small', quaternary: true, type: 'primary', onClick: () => openDetail(r) }, () => t('workflow.todo.handle')),
+        h(
+          NButton,
+          {
+            size: 'small',
+            quaternary: true,
+            type: 'primary',
+            onClick: (e: MouseEvent) => {
+              e.stopPropagation()
+              openDetail(r)
+            },
+          },
+          () => t('workflow.todo.handle'),
+        ),
       ]),
   },
 ]
@@ -117,6 +131,7 @@ const columns: ProTableColumn<WfTodoItem>[] = [
     row-key="taskId"
     :columns="columns"
     :fetcher="wfTaskApi.todo"
+    @row-click="(row: WfTodoItem) => openDetail(row)"
     @error="(e) => message.error(translateError(e))"
   >
     <template #empty>

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, inject, provide, type InjectionKey, shallowRef } from 'vue'
-import { NCollapse, NCollapseItem, NDynamicTags, NInput, NInputNumber, NSelect } from 'naive-ui'
+import { NAutoComplete, NCollapse, NCollapseItem, NDynamicTags, NInput, NInputNumber, NSelect } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import type { WfConditionExpr, WfConditionLogic, WfConditionOp } from '@/workflow/schema'
+import { getWfFormFieldProp } from '@/workflow/formSchema'
+import type { WfConditionExpr, WfConditionLogic, WfConditionOp, WfFormField, WfFormOption } from '@/workflow/schema'
 import {
   WF_CONDITION_OPERATOR_META,
   appendConditionChild,
@@ -15,6 +16,9 @@ import {
   setConditionOp,
 } from '@/workflow/configuration'
 
+const props = defineProps<{
+  formFields?: readonly WfFormField[]
+}>()
 const modelValue = defineModel<WfConditionExpr>({ required: true })
 
 const { t } = useI18n()
@@ -36,9 +40,44 @@ const opOptions = computed(() => WF_CONDITION_OPERATOR_META.map(({ op }) => ({
   value: op,
 })))
 
+const validFormFields = computed(() => (props.formFields ?? []).filter((f) => f.key.trim()))
+
+const filteredFieldOptions = computed(() => {
+  const kw = (modelValue.value.field ?? '').trim().toLowerCase()
+  return validFormFields.value
+    .filter((f) => !kw || f.key.toLowerCase().includes(kw) || (f.label ?? '').toLowerCase().includes(kw))
+    .map((f) => ({
+      label: f.label?.trim() && f.label.trim() !== f.key ? `${f.label.trim()} (${f.key})` : f.key,
+      value: f.key,
+    }))
+})
+
+const selectedFieldOptions = computed<WfFormOption[]>(() => {
+  const key = (modelValue.value.field ?? '').trim()
+  if (!key) return []
+  const matched = validFormFields.value.find((f) => f.key === key)
+  if (!matched || (matched.type !== 'select' && matched.type !== 'multiSelect')) return []
+  const raw = getWfFormFieldProp(matched, 'options')
+  return Array.isArray(raw) ? (raw as WfFormOption[]).filter((o) => o.value) : []
+})
+
+const filteredValueOptions = computed(() => {
+  const kw = typeof modelValue.value.value === 'string' ? modelValue.value.value.trim().toLowerCase() : ''
+  return selectedFieldOptions.value
+    .filter((o) => !kw || o.value.toLowerCase().includes(kw) || (o.label ?? '').toLowerCase().includes(kw))
+    .map((o) => ({
+      label: o.label?.trim() && o.label.trim() !== o.value ? `${o.label.trim()} (${o.value})` : o.value,
+      value: o.value,
+    }))
+})
+
 function childSummary(child: WfConditionExpr) {
   if (child.children != null) return t(`workflow.condition.logic.${child.logic ?? 'and'}`)
-  return child.field || t('workflow.condition.addCondition')
+  if (!child.field) return t('workflow.condition.addCondition')
+  const matched = validFormFields.value.find((f) => f.key === child.field)
+  return matched?.label?.trim() && matched.label.trim() !== child.field
+    ? `${matched.label.trim()} (${child.field})`
+    : child.field
 }
 
 function updateLogic(value: string | number | null) {
@@ -139,6 +178,7 @@ function updateValue(value: unknown) {
           <WfConditionEditor
             class="wf-condition-child-editor"
             :model-value="modelValue.children![index]!"
+            :form-fields="props.formFields"
             @update:model-value="updateChild(index, $event)"
           />
           <button
@@ -158,7 +198,18 @@ function updateValue(value: unknown) {
 
     <template v-else>
       <div class="wf-condition-leaf">
+        <n-auto-complete
+          v-if="validFormFields.length"
+          size="small"
+          :value="modelValue.field ?? ''"
+          :options="filteredFieldOptions"
+          :placeholder="t('workflow.condition.field')"
+          :input-props="{ 'aria-label': t('workflow.condition.field') }"
+          :clear-after-select="false"
+          @update:value="updateField"
+        />
         <n-input
+          v-else
           size="small"
           :value="modelValue.field ?? ''"
           :placeholder="t('workflow.condition.field')"
@@ -191,6 +242,17 @@ function updateValue(value: unknown) {
         <span v-else-if="valueKind === 'none'" class="wf-condition-no-value">
           {{ t('workflow.condition.noValue') }}
         </span>
+        <n-auto-complete
+          v-else-if="selectedFieldOptions.length"
+          class="wf-condition-value"
+          size="small"
+          :value="typeof modelValue.value === 'string' ? modelValue.value : ''"
+          :options="filteredValueOptions"
+          :placeholder="t('workflow.condition.value')"
+          :input-props="{ 'aria-label': t('workflow.condition.value') }"
+          :clear-after-select="false"
+          @update:value="updateValue"
+        />
         <n-input
           v-else
           class="wf-condition-value"

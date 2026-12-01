@@ -37,12 +37,17 @@ vi.mock('vue-router', async () => {
     useRouter: () => ({ replace, back: vi.fn() }),
   }
 })
-vi.mock('@/api/workflow', () => ({
-  wfDefinitionApi: { get, update, publish, add },
+vi.mock('@/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api')>(),
+  wfDefinitionApi: { get, update, publish, add, versions: vi.fn().mockResolvedValue([]) },
 }))
 vi.mock('@/composables/useTabTitle', () => ({ useTabTitle: () => setTabTitle }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPerm: () => true }) }))
 vi.mock('@/components/AppIcon.vue', () => ({
   default: defineComponent({ name: 'AppIcon', setup: () => () => h('span') }),
+}))
+vi.mock('@/components/IconPicker/index.vue', () => ({
+  default: defineComponent({ name: 'IconPicker', setup: () => () => h('span') }),
 }))
 vi.mock('./components/WfNodeTree.vue', () => ({
   default: defineComponent({
