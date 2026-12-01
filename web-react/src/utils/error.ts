@@ -37,6 +37,22 @@ const CODE_MSG_KEY: Record<number, string> = {
  * —— 一句英文 debug 文本,会被这里当成文案弹给用户。`te()` 对子树返回 false,于是退回后端原文。
  * (语义对齐 Vue 侧 `i18n.global.te`;唯一有意不对齐的是 message function,见 `locales/index.ts`。)
  */
+function toI18nArgs(args?: Record<string, unknown>): Record<string, string | number> | undefined {
+  if (!args) return undefined
+  const out: Record<string, string | number> = {}
+  let has = false
+  for (const [k, v] of Object.entries(args)) {
+    if (typeof v === 'string' || typeof v === 'number') {
+      out[k] = v
+      has = true
+    } else if (typeof v === 'boolean') {
+      out[k] = String(v)
+      has = true
+    }
+  }
+  return has ? out : undefined
+}
+
 export function translateError(err: unknown): string {
   if (typeof err === 'number') {
     const key = CODE_MSG_KEY[err]
@@ -62,7 +78,10 @@ export function translateError(err: unknown): string {
       const seconds = err.args?.retryAfterSeconds
       return seconds != null ? t(detailKey, { seconds: String(seconds) }) : t(detailKey)
     }
-    if (err.msgKey && te(err.msgKey)) return t(err.msgKey)
+    if (err.msgKey && te(err.msgKey)) {
+      const params = toI18nArgs(err.args)
+      return params ? t(err.msgKey, params) : t(err.msgKey)
+    }
     // 无 msgKey 时用数字码兜底(下载失败信封偶发只有 code)
     if (!err.msgKey && CODE_MSG_KEY[err.code] && te(CODE_MSG_KEY[err.code])) {
       return t(CODE_MSG_KEY[err.code])

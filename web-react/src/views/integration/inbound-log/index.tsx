@@ -6,7 +6,8 @@ import { App, Button, Descriptions, Drawer, Tag } from 'antd'
 import { useTranslation } from 'react-i18next'
 import type { ProColumns } from '@ant-design/pro-components'
 import { DataTable, type PageFetcher } from '@/components/DataTable'
-import { integrationAppApi, integrationInboundLogApi } from '@/api/integration'
+import { useCachedPageActive } from '@/layouts/CachedPageActive'
+import { integrationAppApi, integrationInboundLogApi } from '@/api'
 import { useHasPerm } from '@/stores/auth'
 import { translateError } from '@/utils/error'
 import type { InboundLogRow } from '@/types/integration'
@@ -16,6 +17,7 @@ export default function IntegrationInboundLogPage() {
   const { t } = useTranslation()
   const { message } = App.useApp()
   const has = useHasPerm()
+  const active = useCachedPageActive()
   const [searchParams, setSearchParams] = useSearchParams()
   const [appOptions, setAppOptions] = useState<{ label: string; value: string }[]>([])
   const [detailRow, setDetailRow] = useState<InboundLogRow | null>(null)
@@ -23,12 +25,16 @@ export default function IntegrationInboundLogPage() {
   /** 应用下拉要「接入应用-分页」权限;没有就不取、也不给按应用筛选(深链带入的 ?appId= 仍然生效)。 */
   const canListApps = has(PERM.appPage)
   useEffect(() => {
-    if (!canListApps) return
+    if (!canListApps || !active) return
     integrationAppApi
       .page({ page: 1, pageSize: 200 })
       .then((p) => setAppOptions(p.items.map((a) => ({ label: `${a.name}(${a.code})`, value: String(a.id) }))))
       .catch((e: unknown) => message.error(translateError(e)))
-  }, [message, canListApps])
+  }, [message, canListApps, active])
+
+  useEffect(() => {
+    if (!active && detailRow) setDetailRow(null)
+  }, [active, detailRow])
 
   /** 深链筛选:?appId= 由接入应用页「调用记录」带入;清除即回到全部。 */
   const linkedAppId = searchParams.get('appId') || null
@@ -49,13 +55,18 @@ export default function IntegrationInboundLogPage() {
       route: typeof q.route === 'string' ? q.route : undefined,
       outcome: typeof q.outcome === 'number' ? q.outcome : undefined,
       traceId: typeof q.traceId === 'string' ? q.traceId : undefined,
+      clientRequestId: typeof q.clientRequestId === 'string' ? q.clientRequestId : undefined,
+      keyId: typeof q.keyId === 'string' ? q.keyId : undefined,
+      resultCode: typeof q.resultCode === 'string' || typeof q.resultCode === 'number' ? q.resultCode : undefined,
       createTime: (q.createTime as [string, string] | undefined) ?? null,
+      sortField: q.sortField,
+      sortOrder: q.sortOrder,
     })
 
   const columns: ProColumns<InboundLogRow>[] = [
     { title: t('integration.inboundLog.time'), dataIndex: 'createTime', valueType: 'dateRange', width: 170, render: (_, r) => fmtDateTime(r.createTime) },
     {
-      title: t('integration.inboundLog.app'), dataIndex: 'appId', valueType: 'select', search: canListApps ? undefined : false,
+      title: t('integration.inboundLog.app'), dataIndex: 'appId', valueType: 'select', search: canListApps && !linkedAppId ? undefined : false,
       fieldProps: { allowClear: true, showSearch: true, options: appOptions },
       render: (_, r) => r.appCode || '—',
     },
@@ -65,15 +76,17 @@ export default function IntegrationInboundLogPage() {
     },
     { title: t('integration.inboundLog.route'), dataIndex: 'route', ellipsis: true, render: (_, r) => r.route || r.path },
     { title: t('integration.inboundLog.status'), dataIndex: 'statusCode', search: false, width: 90 },
-    { title: t('integration.inboundLog.resultCode'), dataIndex: 'resultCode', search: false, width: 100 },
+    { title: t('integration.inboundLog.resultCode'), dataIndex: 'resultCode', width: 100 },
     {
       title: t('integration.inboundLog.outcome'), dataIndex: 'outcome', valueType: 'select', width: 110,
       fieldProps: { allowClear: true, options: outcomeOptions },
       render: (_, r) => outcomeTag(r.outcome),
     },
     { title: t('integration.inboundLog.reason'), dataIndex: 'failureReason', search: false, ellipsis: true, render: (_, r) => r.failureReason || '—' },
-    { title: t('integration.inboundLog.elapsed'), dataIndex: 'elapsedMs', search: false, width: 100, render: (_, r) => `${r.elapsedMs} ms` },
+    { title: t('integration.inboundLog.elapsed'), dataIndex: 'elapsedMs', search: false, sorter: true, width: 100, render: (_, r) => `${r.elapsedMs} ms` },
     { title: t('integration.inboundLog.traceId'), dataIndex: 'traceId', ellipsis: true },
+    { title: t('integration.inboundLog.requestId'), dataIndex: 'clientRequestId', hideInTable: true },
+    { title: t('integration.inboundLog.keyId'), dataIndex: 'keyId', hideInTable: true },
     {
       title: t('common.operation'), key: 'op', search: false, hideInSetting: true, width: 90, fixed: 'right',
       render: (_, r) => <Button type="link" size="small" onClick={() => setDetailRow(r)}>{t('integration.inboundLog.detail')}</Button>,
@@ -87,9 +100,10 @@ export default function IntegrationInboundLogPage() {
         fetcher={fetchLogs}
         params={params}
         persistKey="integration-inbound-log"
+        emptyText={t('integration.inboundLog.empty')}
         toolbar={
           linkedAppId ? (
-            <Tag closable color="processing" onClose={() => setSearchParams({})}>
+            <Tag closable color="processing" onClose={() => setSearchParams({}, { replace: true })}>
               {t('integration.inboundLog.app')}:{linkedAppLabel}
             </Tag>
           ) : null

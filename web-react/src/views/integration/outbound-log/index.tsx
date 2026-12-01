@@ -1,13 +1,15 @@
 // 出站调用记录 = 只读 DataTable + 详情抽屉 + 出站目标清单。记录不含请求/响应正文与任何请求头(出站秘密只在请求头里);
 // 地址不含查询串。支持从「可靠投递」详情带 ?deliveryId= / ?callId= 深链进入(刷新保持筛选)。
-import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { Alert, App, Button, Descriptions, Drawer, Space, Table, Tag, type TableColumnsType } from 'antd'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Alert, App, Button, Descriptions, Drawer, Result, Space, Table, Tag, type TableColumnsType } from 'antd'
 import { useTranslation } from 'react-i18next'
 import type { ProColumns } from '@ant-design/pro-components'
 import { DataTable, type PageFetcher } from '@/components/DataTable'
 import { Can } from '@/components/Can'
-import { integrationOutboundLogApi } from '@/api/integration'
+import { useCachedPageActive } from '@/layouts/CachedPageActive'
+import { integrationOutboundLogApi } from '@/api'
+import { useHasPerm } from '@/stores/auth'
 import { translateError } from '@/utils/error'
 import type { OutboundLogRow, OutboundTarget } from '@/types/integration'
 import { PERM, fmtDateTime, methodTagType, outboundAuthTypeKey, outboundOutcomeTag } from '../shared'
@@ -15,6 +17,9 @@ import { PERM, fmtDateTime, methodTagType, outboundAuthTypeKey, outboundOutcomeT
 export default function IntegrationOutboundLogPage() {
   const { t } = useTranslation()
   const { message } = App.useApp()
+  const has = useHasPerm()
+  const active = useCachedPageActive()
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const [detailRow, setDetailRow] = useState<OutboundLogRow | null>(null)
 
@@ -48,6 +53,8 @@ export default function IntegrationOutboundLogPage() {
       callId: typeof q.callId === 'string' ? q.callId : undefined,
       traceId: typeof q.traceId === 'string' ? q.traceId : undefined,
       createTime: (q.createTime as [string, string] | undefined) ?? null,
+      sortField: q.sortField,
+      sortOrder: q.sortOrder,
     })
 
   const columns: ProColumns<OutboundLogRow>[] = [
@@ -66,7 +73,7 @@ export default function IntegrationOutboundLogPage() {
       render: (_, r) => outcomeTag(r.outcome),
     },
     { title: t('integration.outboundLog.reason'), dataIndex: 'reason', search: false, width: 150, ellipsis: true, render: (_, r) => r.reason || '—' },
-    { title: t('integration.outboundLog.elapsed'), dataIndex: 'elapsedMs', search: false, width: 100, render: (_, r) => `${r.elapsedMs} ms` },
+    { title: t('integration.outboundLog.elapsed'), dataIndex: 'elapsedMs', search: false, sorter: true, width: 100, render: (_, r) => `${r.elapsedMs} ms` },
     { title: t('integration.outboundLog.callId'), dataIndex: 'callId', hideInTable: true },
     { title: t('integration.outboundLog.traceId'), dataIndex: 'traceId', hideInTable: true },
     {
@@ -79,16 +86,39 @@ export default function IntegrationOutboundLogPage() {
   const [targetsOpen, setTargetsOpen] = useState(false)
   const [targets, setTargets] = useState<OutboundTarget[]>([])
   const [targetsLoading, setTargetsLoading] = useState(false)
-  const openTargets = async () => {
-    setTargetsOpen(true)
-    setTargetsLoading(true)
-    try {
-      setTargets(await integrationOutboundLogApi.targets())
-    } catch (e) {
-      message.error(translateError(e))
-    } finally {
-      setTargetsLoading(false)
+  const [targetsError, setTargetsError] = useState<string | null>(null)
+  const targetsSeq = useRef(0)
+
+  useEffect(() => {
+    if (!active) {
+      if (detailRow) setDetailRow(null)
+      if (targetsOpen) setTargetsOpen(false)
     }
+  }, [active, detailRow, targetsOpen])
+
+  const loadTargets = async () => {
+    const seq = ++targetsSeq.current
+    setTargetsLoading(true)
+    setTargetsError(null)
+    try {
+      const list = await integrationOutboundLogApi.targets()
+      if (seq === targetsSeq.current) setTargets(list)
+    } catch (e) {
+      if (seq !== targetsSeq.current) return
+      const text = translateError(e)
+      setTargetsError(text)
+      message.error(text)
+    } finally {
+      if (seq === targetsSeq.current) setTargetsLoading(false)
+    }
+  }
+  const openTargets = () => {
+    setTargetsOpen(true)
+    void loadTargets()
+  }
+  const viewDelivery = (deliveryId: number | string) => {
+    setDetailRow(null)
+    navigate(`/integration/delivery?deliveryId=${encodeURIComponent(String(deliveryId))}`)
   }
   const targetColumns: TableColumnsType<OutboundTarget> = [
     { title: t('integration.outboundLog.targetName'), dataIndex: 'name', width: 140 },
@@ -125,10 +155,11 @@ export default function IntegrationOutboundLogPage() {
         fetcher={fetchLogs}
         params={params}
         persistKey="integration-outbound-log"
+        emptyText={t('integration.outboundLog.empty')}
         toolbar={
           <Space size={8}>
             <Can code={PERM.outboundTargets}>
-              <Button data-testid="outbound-targets" onClick={() => void openTargets()}>{t('integration.outboundLog.targets')}</Button>
+              <Button data-testid="outbound-targets" onClick={openTargets}>{t('integration.outboundLog.targets')}</Button>
             </Can>
             {linkedDeliveryId && (
               <Tag closable color="processing" onClose={() => clearLink('deliveryId')}>
@@ -160,21 +191,34 @@ export default function IntegrationOutboundLogPage() {
             { key: 'traceId', label: t('integration.outboundLog.traceId'), children: detailRow.traceId || '—' },
             {
               key: 'delivery', label: t('integration.outboundLog.delivery'),
-              children: detailRow.deliveryId ? `${detailRow.deliveryId} · #${detailRow.attemptNo ?? '—'}` : '—',
+              children: detailRow.deliveryId
+                ? has(PERM.deliveryPage)
+                  ? <Button type="link" size="small" style={{ padding: 0 }} onClick={() => viewDelivery(detailRow.deliveryId!)}>{`${detailRow.deliveryId} · #${detailRow.attemptNo ?? '—'}`}</Button>
+                  : `${detailRow.deliveryId} · #${detailRow.attemptNo ?? '—'}`
+                : '—',
             },
           ]} />
         )}
       </Drawer>
       <Drawer open={targetsOpen} onClose={() => setTargetsOpen(false)} title={t('integration.outboundLog.targetsTitle')} size={860}>
         <Alert type="info" title={t('integration.outboundLog.targetsHint')} style={{ marginBottom: 12 }} />
-        <Table<OutboundTarget>
-          rowKey={(r) => r.name ?? ''}
-          columns={targetColumns}
-          dataSource={targets}
-          loading={targetsLoading}
-          pagination={false}
-          size="small"
-        />
+        {targetsError ? (
+          <Result
+            status="error"
+            title={t('integration.outboundLog.targetsLoadFailed')}
+            subTitle={targetsError}
+            extra={<Button type="primary" onClick={() => void loadTargets()}>{t('integration.outboundLog.retry')}</Button>}
+          />
+        ) : (
+          <Table<OutboundTarget>
+            rowKey={(r) => r.name ?? ''}
+            columns={targetColumns}
+            dataSource={targets}
+            loading={targetsLoading}
+            pagination={false}
+            size="small"
+          />
+        )}
       </Drawer>
     </>
   )

@@ -1,20 +1,21 @@
 // 授权与数据范围抽屉:勾选应用可调用的开放端点(默认拒绝),并为端点声明的范围维度绑定取值。
 // 全量须显式勾选「全部数据」;未绑定的范围会让声明它的端点被拒(49003),页面提前提示。
 // 只有本应用的授权(及有权查看的范围)完整加载后才能保存:加载失败或别的应用迟到的响应绝不能当基线写回。
-import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import {
   Alert, App, Button, Card, Drawer, Empty, Input, Radio, Result, Select, Space, Spin, Switch, Table, Tag, TreeSelect,
   type TableColumnsType,
 } from 'antd'
 import { useTranslation } from 'react-i18next'
+import { useCachedPageActive } from '@/layouts/CachedPageActive'
 import { useAuthStore, useHasPerm } from '@/stores/auth'
-import { integrationAppApi, integrationCatalogApi } from '@/api/integration'
+import { integrationAppApi, integrationCatalogApi } from '@/api'
 import { translateError } from '@/utils/error'
 import {
   SCOPE_NONE, SCOPE_ORG, type IntegrationAppRow, type OpenApiEndpoint, type OpenApiScopeOption, type OpenApiScopePolicy,
   type OpenAppScopeBinding,
 } from '@/types/integration'
-import { PERM, methodTagType } from '../../shared'
+import { PERM, methodTagType, snapshotPermissionList } from '../../shared'
 
 export interface GrantDrawerHandle {
   open: (row: IntegrationAppRow) => void
@@ -25,6 +26,7 @@ interface ScopeState {
   all: boolean
   values: string[]
   options: OpenApiScopeOption[]
+  searching?: boolean
 }
 
 interface TreeNode {
@@ -61,6 +63,7 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
   const { message } = App.useApp()
   const has = useHasPerm()
   const isSuperAdmin = useAuthStore((s) => s.isSuperAdmin)
+  const active = useCachedPageActive()
   // 授权区的读权限由入口(「更多」菜单)把关;范围区要「范围策略清单 + 查看数据范围」两个权限才加载
   const canViewScopes = has(PERM.catalogScopes) && has(PERM.scopeGet)
   const canLoadOptions = has(PERM.scopeOptions)
@@ -85,6 +88,22 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
   const original = useRef({ grants: '', scopes: '' })
   const loadSeq = useRef(0)
   const currentAppId = useRef<number | string | null>(null)
+  const searchTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const searchSeqs = useRef(new Map<string, number>())
+
+  const clearSearchTimers = useCallback(() => {
+    for (const timer of searchTimers.current.values()) clearTimeout(timer)
+    searchTimers.current.clear()
+  }, [])
+
+  useEffect(() => () => clearSearchTimers(), [clearSearchTimers])
+  useEffect(() => {
+    if (!active && open) {
+      currentAppId.current = null
+      clearSearchTimers()
+      setOpen(false)
+    }
+  }, [active, open, clearSearchTimers])
 
   const load = useCallback(async (row: IntegrationAppRow) => {
     if (!row.id) return
@@ -105,18 +124,20 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
         : pols.map(() => [])
       if (seq !== loadSeq.current || currentAppId.current !== row.id) return
       const staleCodes = grants.stale ?? []
-      const granted = (grants.permissions ?? []).filter((p) => !staleCodes.includes(p))
+      const rawPermissions = grants.permissions ?? []
+      const granted = rawPermissions.filter((p) => !staleCodes.includes(p))
       const next: Record<string, ScopeState> = {}
       pols.forEach((p, i) => {
         const b = bound.find((x) => x.scopeKey === p.key)
-        next[p.key ?? ''] = { bound: !!b, all: !!b?.allValues, values: [...(b?.values ?? [])], options: optionLists[i] }
+        next[p.key ?? ''] = { bound: !!b, all: !!b?.allValues, values: [...(b?.values ?? [])], options: optionLists[i], searching: false }
       })
       setEndpoints(eps)
       setPolicies(pols)
       setStale(staleCodes)
       setChecked(granted)
       setScopes(next)
-      original.current = { grants: JSON.stringify([...granted].sort()), scopes: JSON.stringify(bindingsOf(next)) }
+      // 基线保留原始全量权限(含 stale),因此即使不改动勾选项,直接点保存也会清理 stale 授权
+      original.current = { grants: snapshotPermissionList(rawPermissions), scopes: JSON.stringify(bindingsOf(next)) }
       setScopesLoaded(canViewScopes)
       setLoadedAppId(row.id)
     } catch (e) {
@@ -172,12 +193,56 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
     return [...need].filter((k) => !scopes[k]?.bound)
   }, [endpoints, checked, scopes, scopesLoaded])
 
+  /** 勾选了机构范围的写(POST)接口但应用未配置归属机构:提前提示管理员。 */
+  const missingOwnerOrgForWrite = useMemo(
+    () =>
+      loaded &&
+      !app?.ownerOrgId &&
+      endpoints.some(
+        (e) => checked.includes(e.permission ?? '') && e.scopeKey === SCOPE_ORG && (e.httpMethod ?? '').toUpperCase() === 'POST',
+      ),
+    [loaded, app?.ownerOrgId, endpoints, checked],
+  )
+
   /** 机构候选树:候选只在加载时换引用(patchScope 沿用原 options),勾选取值等编辑不会重建。 */
   const orgOptions = scopes[SCOPE_ORG]?.options
   const orgTree = useMemo(() => toTree(orgOptions ?? []), [orgOptions])
 
   const patchScope = (key: string, patch: Partial<ScopeState>) =>
     setScopes((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }))
+
+  const onScopeSearch = (scopeKey: string, query: string) => {
+    if (!canLoadOptions || !scopeKey) return
+    const prev = searchTimers.current.get(scopeKey)
+    if (prev) clearTimeout(prev)
+    const timer = setTimeout(() => {
+      const seq = (searchSeqs.current.get(scopeKey) ?? 0) + 1
+      searchSeqs.current.set(scopeKey, seq)
+      setScopes((cur) => (cur[scopeKey] ? { ...cur, [scopeKey]: { ...cur[scopeKey], searching: true } } : cur))
+      void integrationCatalogApi
+        .scopeOptions(scopeKey, query.trim() || undefined)
+        .then((list) => {
+          if (searchSeqs.current.get(scopeKey) !== seq) return
+          setScopes((cur) => (cur[scopeKey] ? { ...cur, [scopeKey]: { ...cur[scopeKey], options: list, searching: false } } : cur))
+        })
+        .catch(() => {
+          if (searchSeqs.current.get(scopeKey) !== seq) return
+          setScopes((cur) => (cur[scopeKey] ? { ...cur, [scopeKey]: { ...cur[scopeKey], searching: false } } : cur))
+        })
+    }, 300)
+    searchTimers.current.set(scopeKey, timer)
+  }
+
+  const scopeSelectOptions = (s: ScopeState) => {
+    const map = new Map<string, string>()
+    for (const o of s.options) {
+      if (o.value) map.set(o.value, o.label || o.value)
+    }
+    for (const v of s.values) {
+      if (v && !map.has(v)) map.set(v, v)
+    }
+    return [...map.entries()].map(([value, label]) => ({ label, value }))
+  }
 
   const save = async () => {
     if (!app?.id || !loaded) return
@@ -189,13 +254,26 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
     }
     // 写什么在第一次 await 之前定下来:保存途中抽屉可能被关掉或换成别的应用(original 随之重置),之后只认这份快照
     const appId = app.id
-    const grants = canSaveGrants && JSON.stringify([...checked].sort()) !== original.current.grants ? [...checked] : null
+    const grants = canSaveGrants && snapshotPermissionList(checked) !== original.current.grants ? [...checked] : null
     const nextBindings = bindingsOf(scopes)
     const bindings = scopesLoaded && canSaveScopes && JSON.stringify(nextBindings) !== original.current.scopes ? nextBindings : null
     setSaving(true)
+    let grantsSaved = false
     try {
-      if (grants) await integrationAppApi.setGrants(appId, grants)
-      if (bindings) await integrationAppApi.setScopes(appId, bindings)
+      if (grants) {
+        await integrationAppApi.setGrants(appId, grants)
+        grantsSaved = true
+        if (currentAppId.current === appId) {
+          original.current.grants = snapshotPermissionList(grants)
+          setStale([])
+        }
+      }
+      if (bindings) {
+        await integrationAppApi.setScopes(appId, bindings)
+        if (currentAppId.current === appId) {
+          original.current.scopes = JSON.stringify(bindings)
+        }
+      }
       // 抽屉已关或已换成别的应用:不再提示、不再替那边关抽屉
       if (currentAppId.current === appId) {
         message.success(t('integration.grant.saved'))
@@ -203,6 +281,7 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
         close()
       }
     } catch (e) {
+      if (grantsSaved) onSaved()
       message.error(translateError(e))
     } finally {
       setSaving(false)
@@ -211,10 +290,11 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
 
   const columns: TableColumnsType<OpenApiEndpoint> = [
     {
-      title: t('integration.grant.method'), dataIndex: 'httpMethod', width: 90,
+      title: t('integration.grant.method'), dataIndex: 'httpMethod', width: 84,
       render: (_, r) => <Tag variant="filled" color={methodTagType(r.httpMethod)}>{r.httpMethod}</Tag>,
     },
     { title: t('integration.grant.route'), dataIndex: 'route', ellipsis: true, render: (_, r) => `/${r.route}` },
+    { title: t('integration.grant.group'), dataIndex: 'group', width: 100, ellipsis: true, render: (_, r) => r.group || '—' },
     { title: t('integration.grant.summary'), dataIndex: 'summary', ellipsis: true, render: (_, r) => r.summary || '—' },
     {
       title: t('integration.grant.scope'), dataIndex: 'scopeKey', width: 110,
@@ -229,7 +309,7 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
     <Drawer
       open={open}
       onClose={close}
-      size={880}
+      size={900}
       title={t('integration.grant.title', { app: app?.name ?? '' })}
       footer={
         <Space style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -252,10 +332,22 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
           />
         ) : (
           <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+            {loaded && !canSaveGrants && !canSaveScopes && (
+              <Alert type="info" showIcon={false} title={t('integration.grant.readonlyBanner')} />
+            )}
             <Card
               size="small"
               title={t('integration.grant.endpoints')}
-              extra={<Input size="small" allowClear value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder={t('integration.grant.search')} style={{ width: 220 }} />}
+              extra={
+                <Space size={8} align="center">
+                  {endpoints.length > 0 && (
+                    <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                      {t('integration.grant.selectedCount', { checked: checked.length, total: endpoints.length })}
+                    </span>
+                  )}
+                  <Input size="small" allowClear value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder={t('integration.grant.search')} style={{ width: 220 }} />
+                </Space>
+              }
             >
               {stale.length > 0 && (
                 <Alert
@@ -264,6 +356,9 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
                   title={t('integration.grant.staleHint')}
                   description={stale.map((s) => <div key={s} style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 12 }}>{s}</div>)}
                 />
+              )}
+              {missingOwnerOrgForWrite && (
+                <Alert type="warning" style={{ marginBottom: 12 }} title={t('integration.grant.missingOwnerOrgHint')} />
               )}
               {endpoints.length ? (
                 <Table<OpenApiEndpoint>
@@ -331,11 +426,14 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
                         )}
                         {!s.all && key !== SCOPE_ORG && (
                           <Select
-                            mode={s.options.length ? 'multiple' : 'tags'}
+                            mode="tags"
                             allowClear
+                            filterOption={!canLoadOptions}
+                            showSearch={canLoadOptions ? { onSearch: (q) => onScopeSearch(key, q) } : true}
+                            loading={!!s.searching}
                             style={{ width: '100%' }}
                             value={s.values}
-                            options={s.options.map((o) => ({ label: o.label, value: o.value }))}
+                            options={scopeSelectOptions(s)}
                             disabled={!canSaveScopes}
                             placeholder={t('integration.grant.valuesPlaceholder')}
                             onChange={(v) => patchScope(key, { values: v })}

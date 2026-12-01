@@ -2,20 +2,20 @@
 // 按钮先按权限显示,是否可点只看服务端返回的 allowedActions——页面不自行判断「这次重试安全不安全」;
 // 执行时回传页面看到的栅栏值;记录已被投递器或他人改动(49046)或状态已不允许(49045)时关掉操作弹窗并刷新,
 // 由操作人按最新状态重新判断。
-import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Alert, App, Button, Descriptions, Drawer, Empty, Form, Input, Space, Spin, Table, Tag, type TableColumnsType } from 'antd'
+import { Alert, App, Button, Descriptions, Drawer, Empty, Form, Input, Result, Space, Spin, Table, Tag, Tooltip, type TableColumnsType } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { CodeBlock } from '@/components/CodeBlock'
 import { FormContainer } from '@/components/FormContainer'
+import { useCachedPageActive } from '@/layouts/CachedPageActive'
 import { useHasPerm } from '@/stores/auth'
-import { ApiError } from '@/api'
-import { integrationDeliveryApi } from '@/api/integration'
+import { ApiError, integrationDeliveryApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { DeliveryActions, DeliveryStatus, type DeliveryAction, type DeliveryAttempt, type DeliveryDetail } from '@/types/integration'
 import {
-  DELIVERY_ACTION_PERM, PERM, attemptKindKey, attemptOutcomeKey, attemptTriggerKey, deliveryActionKey, deliveryStatusHint,
-  deliveryStatusTag, enumLabel, fmtDateTime, outboundOutcomeTag, type TagType,
+  DELIVERY_ACTION_PERM, PERM, attemptKindKey, attemptOutcomeKey, attemptTriggerKey, copyText, deliveryActionKey,
+  deliveryStatusHint, deliveryStatusTag, enumLabel, fmtDateTime, outboundOutcomeTag, type TagType,
 } from '../../shared'
 
 export interface DeliveryDrawerHandle {
@@ -44,22 +44,32 @@ export const DeliveryDrawer = forwardRef<DeliveryDrawerHandle, { onChanged: () =
   const { message } = App.useApp()
   const navigate = useNavigate()
   const has = useHasPerm()
+  const active = useCachedPageActive()
 
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [detail, setDetail] = useState<DeliveryDetail | null>(null)
   const currentId = useRef<number | string>(0)
   const loadSeq = useRef(0)
+
+  useEffect(() => {
+    if (!active && open) setOpen(false)
+  }, [active, open])
 
   /** 取详情:只认最后一次请求且仍是当前记录的响应,快速切换记录时迟到的旧响应一律丢弃。 */
   const load = useCallback(async (id: number | string) => {
     const seq = ++loadSeq.current
     setLoading(true)
+    setLoadError(null)
     try {
       const loaded = await integrationDeliveryApi.get(id)
       if (seq === loadSeq.current && id === currentId.current) setDetail(loaded)
     } catch (e) {
-      if (seq === loadSeq.current) message.error(translateError(e))
+      if (seq !== loadSeq.current) return
+      const text = translateError(e)
+      setLoadError(text)
+      message.error(text)
     } finally {
       if (seq === loadSeq.current) setLoading(false)
     }
@@ -69,6 +79,7 @@ export const DeliveryDrawer = forwardRef<DeliveryDrawerHandle, { onChanged: () =
     open: (id) => {
       currentId.current = id
       setDetail(null)
+      setLoadError(null)
       setOpen(true)
       void load(id)
     },
@@ -110,11 +121,17 @@ export const DeliveryDrawer = forwardRef<DeliveryDrawerHandle, { onChanged: () =
     } catch (e) {
       message.error(translateError(e))
       if (e instanceof ApiError && STALE_VIEW_CODES.includes(e.code)) {
-        void load(target.id)   // 关弹窗并刷新详情,操作人按最新状态重新判断,不带着新栅栏静默重发
+        void load(target.id)   // 关弹窗并刷新详情与列表,操作人按最新状态重新判断,不带着新栅栏静默重发
+        onChanged()
         return
       }
       return false   // 其他错误(如 49047 缺说明)留在弹窗里修改
     }
+  }
+
+  const copyCallId = async (callId: string) => {
+    if (await copyText(callId)) message.success(t('integration.credential.copied'))
+    else message.error(t('integration.credential.copyFailed'))
   }
 
   const viewCalls = (query: Record<string, string>) => {
@@ -154,11 +171,26 @@ export const DeliveryDrawer = forwardRef<DeliveryDrawerHandle, { onChanged: () =
     { title: t('integration.delivery.attemptOutcome'), dataIndex: 'outcome', width: 120, render: (_, r) => outcomeText(r.outcome) },
     { title: t('integration.delivery.httpStatus'), dataIndex: 'httpStatus', width: 90, render: (_, r) => (r.httpStatus == null ? '—' : String(r.httpStatus)) },
     {
-      title: t('integration.delivery.callId'), dataIndex: 'callId', width: 110,
-      render: (_, r) =>
-        r.callId && has(PERM.outboundLog)
-          ? <Button type="link" size="small" style={{ padding: 0 }} onClick={() => viewCalls({ callId: r.callId! })}>{r.callId.slice(0, 8)}</Button>
-          : r.callId ? r.callId.slice(0, 8) : '—',
+      title: t('integration.delivery.callId'), dataIndex: 'callId', width: 150,
+      render: (_, r) => {
+        if (!r.callId) return '—'
+        const full = r.callId
+        const short = full.slice(0, 8)
+        return (
+          <Space size={4}>
+            <Tooltip title={full}>
+              {has(PERM.outboundLog) ? (
+                <Button type="link" size="small" style={{ padding: 0 }} onClick={() => viewCalls({ callId: full })}>{short}</Button>
+              ) : (
+                <code style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 12 }}>{short}</code>
+              )}
+            </Tooltip>
+            <Button type="link" size="small" style={{ padding: 0, fontSize: 12 }} onClick={() => void copyCallId(full)}>
+              {t('integration.credential.copy')}
+            </Button>
+          </Space>
+        )
+      },
     },
     { title: t('integration.delivery.operator'), dataIndex: 'operatorName', width: 100, render: (_, r) => r.operatorName || '—' },
     { title: t('integration.delivery.attemptNote'), dataIndex: 'note', ellipsis: true, render: (_, r) => r.note || '—' },
@@ -179,7 +211,14 @@ export const DeliveryDrawer = forwardRef<DeliveryDrawerHandle, { onChanged: () =
         }
       >
         <Spin spinning={loading}>
-          {detail && (
+          {loadError ? (
+            <Result
+              status="error"
+              title={t('integration.delivery.loadFailed')}
+              subTitle={loadError}
+              extra={<Button type="primary" onClick={() => void load(currentId.current)}>{t('integration.delivery.retryLoad')}</Button>}
+            />
+          ) : detail ? (
             <>
               {hintKey && <Alert type={hintType} title={t(hintKey)} style={{ marginBottom: 12 }} data-testid="delivery-hint" />}
 
@@ -239,13 +278,33 @@ export const DeliveryDrawer = forwardRef<DeliveryDrawerHandle, { onChanged: () =
                 ...(detail.leaseUntil
                   ? [{ key: 'lease', label: t('integration.delivery.lease'), span: 2, children: `${detail.leaseOwner || '—'} · ${fmtDateTime(detail.leaseUntil)}` }]
                   : []),
-                ...(detail.resolutionNote
-                  ? [{ key: 'resolutionNote', label: t('integration.delivery.resolutionNote'), span: 2, children: detail.resolutionNote }]
+                ...(detail.resolvedByName || detail.resolutionNote
+                  ? [{
+                      key: 'resolutionNote',
+                      label: t('integration.delivery.resolutionNote'),
+                      span: 2,
+                      children: (
+                        <>
+                          {detail.resolvedByName && (
+                            <span style={{ color: 'var(--color-text-secondary)' }}>
+                              {t('integration.delivery.resolvedBy')}:{detail.resolvedByName}{' · '}
+                            </span>
+                          )}
+                          {detail.resolutionNote || '—'}
+                        </>
+                      ),
+                    }]
                   : []),
               ]} />
 
-              <h4 style={sectionTitle}>{t('integration.delivery.payload')}</h4>
-              {payloadText && <CodeBlock code={payloadText} />}
+              {payloadText && (
+                <>
+                  <h4 style={sectionTitle}>{t('integration.delivery.payload')}</h4>
+                  <div style={{ maxHeight: 280, overflow: 'auto', borderRadius: 6 }}>
+                    <CodeBlock code={payloadText} />
+                  </div>
+                </>
+              )}
 
               <h4 style={sectionTitle}>{t('integration.delivery.attempts')}</h4>
               {detail.attempts?.length ? (
@@ -255,14 +314,14 @@ export const DeliveryDrawer = forwardRef<DeliveryDrawerHandle, { onChanged: () =
                   dataSource={detail.attempts}
                   pagination={false}
                   size="small"
-                  scroll={{ x: 1100 }}
+                  scroll={{ x: 1140 }}
                   data-testid="delivery-attempts"
                 />
               ) : (
                 <Empty description={t('integration.delivery.noAttempts')} />
               )}
             </>
-          )}
+          ) : null}
         </Spin>
       </Drawer>
 
@@ -272,6 +331,7 @@ export const DeliveryDrawer = forwardRef<DeliveryDrawerHandle, { onChanged: () =
         variant="modal"
         title={t(deliveryActionKey[pending])}
         width={480}
+        confirmDanger={pending === DeliveryActions.Cancel}
         onConfirm={doAction}
         confirmText={t(deliveryActionKey[pending])}
       >

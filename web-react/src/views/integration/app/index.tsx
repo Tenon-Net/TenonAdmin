@@ -1,6 +1,6 @@
 // 接入应用管理 = DataTable(列表/搜索/分页)+ AppFormModal(新增/编辑)+ CredentialDrawer(凭据生命周期)
 // + GrantDrawer(开放端点授权与数据范围)。启停走专用接口:停用即令该应用全部凭据立即失效。
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { App, Button, Dropdown, Space, Tag, type MenuProps } from 'antd'
 import { useTranslation } from 'react-i18next'
@@ -11,10 +11,10 @@ import { Can } from '@/components/Can'
 import { StatusSwitch } from '@/components/StatusSwitch'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useAuthStore, useHasPerm } from '@/stores/auth'
-import { integrationAppApi, integrationCatalogApi } from '@/api/integration'
+import { integrationAppApi, integrationCatalogApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { triggerBlobDownload } from '@/utils/download'
-import type { IntegrationAppRow } from '@/types/integration'
+import type { IntegrationAppRow, IntegrationCatalogMeta } from '@/types/integration'
 import { PERM, fmtDateTime } from '../shared'
 import { AppFormModal, type AppFormModalHandle } from './components/AppFormModal'
 import { CredentialDrawer, type CredentialDrawerHandle } from './components/CredentialDrawer'
@@ -32,12 +32,20 @@ export default function IntegrationAppPage() {
   const credentialRef = useRef<CredentialDrawerHandle>(null)
   const grantRef = useRef<GrantDrawerHandle>(null)
   const [downloading, setDownloading] = useState(false)
+  const [catalogMeta, setCatalogMeta] = useState<IntegrationCatalogMeta | null>(null)
   const reload = () => tableRef.current?.reload()
 
-  const downloadDoc = async () => {
+  useEffect(() => {
+    void integrationCatalogApi.meta().then(setCatalogMeta).catch(() => { /* 只读元信息失败静默回退默认值 */ })
+  }, [])
+
+  const openApiVersions = catalogMeta?.openApiVersions?.length ? catalogMeta.openApiVersions : ['v1']
+
+  const downloadDoc = async (version?: string) => {
+    const targetVersion = version ?? openApiVersions[0] ?? 'v1'
     setDownloading(true)
     try {
-      triggerBlobDownload(await integrationCatalogApi.openApiDocument('v1'), 'open-v1.json')
+      triggerBlobDownload(await integrationCatalogApi.openApiDocument(targetVersion), `open-${targetVersion}.json`)
     } catch (e) {
       message.error(translateError(e))
     } finally {
@@ -60,6 +68,8 @@ export default function IntegrationAppPage() {
       pageSize: q.pageSize,
       keyword: typeof q.keyword === 'string' ? q.keyword : undefined,
       enabled: typeof q.enabled === 'boolean' ? q.enabled : undefined,
+      sortField: q.sortField,
+      sortOrder: q.sortOrder,
     })
 
   const columns: ProColumns<IntegrationAppRow>[] = [
@@ -74,10 +84,12 @@ export default function IntegrationAppPage() {
     { title: t('integration.app.name'), dataIndex: 'name', search: false, ellipsis: true },
     { title: t('integration.app.ownerOrg'), dataIndex: 'ownerOrgName', search: false, render: (_, r) => r.ownerOrgName || '—' },
     {
-      title: t('integration.app.rateLimit'), dataIndex: 'rateLimitPerMinute', search: false, width: 120,
+      title: t('integration.app.rateLimit'), dataIndex: 'rateLimitPerMinute', search: false, width: 130,
       render: (_, r) =>
         r.rateLimitPerMinute == null
-          ? t('integration.app.rateLimitDefault')
+          ? catalogMeta?.defaultRateLimitPerMinute != null && Number(catalogMeta.defaultRateLimitPerMinute) > 0
+            ? t('integration.app.rateLimitDefaultWithVal', { n: catalogMeta.defaultRateLimitPerMinute })
+            : t('integration.app.rateLimitDefault')
           : Number(r.rateLimitPerMinute) === 0 ? t('integration.app.rateLimitUnlimited') : `${r.rateLimitPerMinute}/min`,
     },
     {
@@ -92,13 +104,17 @@ export default function IntegrationAppPage() {
         <StatusSwitch
           value={!!r.enabled}
           disabled={!has(r.enabled ? PERM.appDisable : PERM.appEnable) || (!r.enabled && !isSuperAdmin)}
-          confirm={(next) => (next ? null : t('integration.app.disableConfirm', { name: r.name }))}
+          confirm={(next) =>
+            next
+              ? null
+              : t(isSuperAdmin ? 'integration.app.disableConfirm' : 'integration.app.disableNonSuperConfirm', { name: r.name })
+          }
           request={(next) => integrationAppApi.setEnabled(r.id!, next)}
           onChange={() => reload()}
         />
       ),
     },
-    { title: t('common.createTime'), dataIndex: 'createTime', search: false, width: 170, render: (_, r) => fmtDateTime(r.createTime) },
+    { title: t('common.createTime'), dataIndex: 'createTime', search: false, sorter: true, width: 170, render: (_, r) => fmtDateTime(r.createTime) },
     {
       title: t('common.operation'), key: 'op', search: false, hideInSetting: true, width: 170, fixed: 'right',
       render: (_, r) => {
@@ -141,6 +157,7 @@ export default function IntegrationAppPage() {
         columns={columns}
         fetcher={fetchApps}
         persistKey="integration-app"
+        emptyText={t('integration.app.empty')}
         toolbar={
           <Space>
             <Can code={PERM.appAdd}>
@@ -149,15 +166,29 @@ export default function IntegrationAppPage() {
               </Button>
             </Can>
             <Can code={PERM.openApiDoc}>
-              <Button icon={<AppIcon icon="ph:file-arrow-down" size={16} />} loading={downloading} onClick={() => void downloadDoc()}>
-                {t('integration.app.downloadDoc')}
-              </Button>
+              {openApiVersions.length <= 1 ? (
+                <Button icon={<AppIcon icon="ph:file-arrow-down" size={16} />} loading={downloading} onClick={() => void downloadDoc()}>
+                  {t('integration.app.downloadDoc')}
+                </Button>
+              ) : (
+                <Dropdown
+                  trigger={['click']}
+                  menu={{
+                    items: openApiVersions.map((ver) => ({ key: ver, label: t('integration.app.downloadDocVersion', { version: ver }) })),
+                    onClick: ({ key }) => void downloadDoc(key),
+                  }}
+                >
+                  <Button icon={<AppIcon icon="ph:file-arrow-down" size={16} />} loading={downloading}>
+                    {t('integration.app.downloadDoc')} ▾
+                  </Button>
+                </Dropdown>
+              )}
             </Can>
           </Space>
         }
       />
-      <AppFormModal ref={formRef} onSaved={reload} />
-      <CredentialDrawer ref={credentialRef} onChanged={reload} />
+      <AppFormModal ref={formRef} meta={catalogMeta} onSaved={reload} />
+      <CredentialDrawer ref={credentialRef} meta={catalogMeta} onChanged={reload} />
       <GrantDrawer ref={grantRef} onSaved={reload} />
     </>
   )

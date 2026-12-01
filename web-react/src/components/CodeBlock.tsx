@@ -37,12 +37,34 @@ export function CodeBlock({ code, language = 'json', wordWrap = true, copyable =
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   async function copy() {
+    let ok = false
     try {
-      await navigator.clipboard.writeText(code)
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code)
+        ok = true
+      }
+    } catch {
+      ok = false
+    }
+    if (!ok && typeof document !== 'undefined') {
+      const ta = document.createElement('textarea')
+      ta.value = code
+      ta.setAttribute('readonly', '')
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      try {
+        ok = document.execCommand('copy')
+      } catch {
+        ok = false
+      } finally {
+        document.body.removeChild(ta)
+      }
+    }
+    if (ok) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* 剪贴板不可用(非 https / 无权限)静默 */
     }
   }
   const preStyle: CSSProperties = {

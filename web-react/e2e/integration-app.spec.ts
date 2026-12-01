@@ -16,7 +16,8 @@ const WHOAMI = '/api/open/v1/whoami'
 const ROOT_MENU_ID = 50000
 const APP_MENU_ID = 50001
 const APP_PAGE_BUTTON_ID = 50002
-const APP_MANAGEMENT_BUTTON_IDS = Array.from({ length: 20 }, (_, i) => APP_PAGE_BUTTON_ID + i)
+// 50002..50022 共 21 个按钮权限(包含 50022 删除已撤销凭据)
+const APP_MANAGEMENT_BUTTON_IDS = Array.from({ length: 21 }, (_, i) => APP_PAGE_BUTTON_ID + i)
 
 async function callWhoami(request: APIRequestContext, key: string) {
   const res = await request.get(`${apiBase()}${WHOAMI}`, { headers: { 'X-Api-Key': key } })
@@ -128,13 +129,21 @@ test.describe('第三方接入 · 接入应用管理(React)', () => {
     await dup.getByRole('button', { name: /^(取\s*消|Cancel)$/i }).click()
     await expect(dup).toBeHidden()
 
-    // ③ 发放凭据:空状态 → 一次性展示,不落前端存储
+    // ③ 发放凭据:空状态 → 一次性展示,不落前端存储,未保存点关闭钮先二次确认拦住
     await tableRow(page, code).getByTestId('integration-credentials').click()
     const credDrawer = dialogWith(page, /凭据 ·|Credentials ·/)
     await expect(credDrawer).toBeVisible()
     await expect(credDrawer.getByText(/还没有凭据|No credentials yet/)).toBeVisible()
     await page.getByTestId('integration-issue').click()
     await dialogWith(page, /发放接入凭据|Issue integration credential/).getByRole('button', { name: /^(发放凭据|Issue credential)$/ }).click()
+    const secretDialog = dialogWith(page, /请立即保存接入凭据|Save the integration credential now/)
+    await expect(secretDialog).toBeVisible()
+    await expect(secretDialog.getByRole('button', { name: /^(取\s*消|Cancel)$/i })).toBeHidden()
+    await secretDialog.locator('.ant-modal-close').first().click()
+    const closeGuard = page.locator('.ant-modal-confirm').filter({ hasText: /关闭后将无法再次查看|cannot be viewed again/ })
+    await expect(closeGuard).toBeVisible()
+    await closeGuard.getByRole('button', { name: /^(取\s*消|Cancel)$/i }).click()
+    await expect(secretDialog).toBeVisible()
     const key1 = await takeSecret(page)
     await expectNotStored(page, key1)
     await closeDrawer(credDrawer)

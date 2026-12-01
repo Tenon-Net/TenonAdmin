@@ -930,3 +930,4 @@ export const recycleApi = {
 }
 
 export * from './workflow'
+export * from './integration'

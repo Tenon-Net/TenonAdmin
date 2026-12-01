@@ -33,6 +33,10 @@ export interface FormContainerProps {
   onConfirm?: () => unknown | Promise<unknown>
   confirmText?: string
   cancelText?: string
+  /** 隐藏取消按钮(如一次性凭据展示弹窗只有一个明确确认出口) */
+  hideCancel?: boolean
+  /** 确认按钮使用危险语义色(如取消投递等不可逆操作) */
+  confirmDanger?: boolean
   /** 默认 false:表单防误触丢输入 */
   maskClosable?: boolean
   /**
@@ -50,7 +54,7 @@ export interface FormContainerProps {
  * 对齐 Vue 侧 FormContainer；缓存页失活时通过 useCachedPageActive 强制收起，避免隐藏页残留弹层。
  */
 export function FormContainer({
-  open, onOpenChange, title, variant, width, onConfirm, confirmText, cancelText, maskClosable, centered, children,
+  open, onOpenChange, title, variant, width, onConfirm, confirmText, cancelText, hideCancel, confirmDanger, maskClosable, centered, children,
 }: FormContainerProps) {
   const { t } = useTranslation()
   const mode = useAppStore((s) => variant ?? s.formStyle)
@@ -100,7 +104,8 @@ export function FormContainer({
         mask={{ closable: maskClose }}
         keyboard={!loading}
         closable={!loading}
-        cancelButtonProps={{ disabled: loading }}
+        okButtonProps={{ danger: confirmDanger }}
+        cancelButtonProps={{ disabled: loading, style: hideCancel ? { display: 'none' } : undefined }}
         destroyOnHidden
       >
         {children}
@@ -120,10 +125,12 @@ export function FormContainer({
       destroyOnHidden
       footer={
         <Space style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <Button disabled={loading} onClick={close}>
-            {cancelText ?? t('common.cancel')}
-          </Button>
-          <Button type="primary" loading={loading} onClick={handleConfirm}>
+          {!hideCancel && (
+            <Button disabled={loading} onClick={close}>
+              {cancelText ?? t('common.cancel')}
+            </Button>
+          )}
+          <Button type="primary" danger={confirmDanger} loading={loading} onClick={handleConfirm}>
             {confirmText ?? t('common.confirm')}
           </Button>
         </Space>

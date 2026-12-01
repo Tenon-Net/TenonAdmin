@@ -4,10 +4,10 @@ import { App, Form, Input, InputNumber, Switch } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { FormContainer } from '@/components/FormContainer'
 import { OrgTreeSelect } from '@/components/OrgTreeSelect'
-import { integrationAppApi } from '@/api/integration'
+import { integrationAppApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { translateError } from '@/utils/error'
-import type { IntegrationAppRow } from '@/types/integration'
+import type { IntegrationAppRow, IntegrationCatalogMeta } from '@/types/integration'
 import type { ApiId } from '@/types/api'
 
 export interface AppFormModalHandle {
@@ -26,35 +26,46 @@ interface AppForm {
 
 const CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/
 
-export const AppFormModal = forwardRef<AppFormModalHandle, { onSaved: () => void }>(function AppFormModal({ onSaved }, ref) {
+export const AppFormModal = forwardRef<AppFormModalHandle, { meta?: IntegrationCatalogMeta | null; onSaved: () => void }>(function AppFormModal({ meta, onSaved }, ref) {
   const { t } = useTranslation()
   const { message } = App.useApp()
   const isSuperAdmin = useAuthStore((s) => s.isSuperAdmin)
   const [form] = Form.useForm<AppForm>()
   const [open, setOpen] = useState(false)
   const [editingId, setEditingId] = useState<number | string | null>(null)
+  const [originalRateLimit, setOriginalRateLimit] = useState<number | null>(null)
 
   useImperativeHandle(ref, () => ({
     openAdd: () => {
       setEditingId(null)
+      setOriginalRateLimit(null)
       form.resetFields()
       form.setFieldsValue({ code: '', name: '', description: '', ownerOrgId: null, rateLimitPerMinute: null, enabled: isSuperAdmin })
       setOpen(true)
     },
     openEdit: (r) => {
+      const rate = r.rateLimitPerMinute == null ? null : Number(r.rateLimitPerMinute)
       setEditingId(r.id ?? null)
+      setOriginalRateLimit(rate)
       form.resetFields()
       form.setFieldsValue({
         code: r.code ?? '',
         name: r.name ?? '',
         description: r.description ?? '',
         ownerOrgId: r.ownerOrgId ?? null,
-        rateLimitPerMinute: r.rateLimitPerMinute == null ? null : Number(r.rateLimitPerMinute),
+        rateLimitPerMinute: rate,
         enabled: !!r.enabled,
       })
       setOpen(true)
     },
   }), [form, isSuperAdmin])
+
+  const rateLimitMin = isSuperAdmin || originalRateLimit === 0 ? 0 : 1
+  const defLimit = meta?.defaultRateLimitPerMinute
+  const rateLimitExtra = (() => {
+    const base = isSuperAdmin ? t('integration.app.rateLimitHint') : t('integration.app.rateLimitHintNonSuper')
+    return defLimit != null && Number(defLimit) > 0 ? `${t('integration.app.rateLimitDefaultWithVal', { n: defLimit })} · ${base}` : base
+  })()
 
   const save = async () => {
     const v = await form.validateFields()
@@ -100,11 +111,11 @@ export const AppFormModal = forwardRef<AppFormModalHandle, { onSaved: () => void
         <Form.Item name="description" label={t('integration.app.description')}>
           <Input.TextArea maxLength={256} autoSize={{ minRows: 2, maxRows: 4 }} />
         </Form.Item>
-        <Form.Item name="ownerOrgId" label={t('integration.app.ownerOrg')}>
+        <Form.Item name="ownerOrgId" label={t('integration.app.ownerOrg')} extra={!isSuperAdmin ? t('integration.app.ownerOrgDisabledHint') : undefined}>
           <OrgTreeSelect placeholder={t('integration.app.ownerOrgHint')} allowClear disabled={!isSuperAdmin} />
         </Form.Item>
-        <Form.Item name="rateLimitPerMinute" label={t('integration.app.rateLimit')} extra={t('integration.app.rateLimitHint')}>
-          <InputNumber min={0} max={1000000} style={{ width: '100%' }} />
+        <Form.Item name="rateLimitPerMinute" label={t('integration.app.rateLimit')} extra={rateLimitExtra}>
+          <InputNumber min={rateLimitMin} max={1000000} precision={0} style={{ width: '100%' }} />
         </Form.Item>
         {editingId === null && isSuperAdmin && (
           <Form.Item name="enabled" label={t('integration.app.enabled')} valuePropName="checked">

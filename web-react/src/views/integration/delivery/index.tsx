@@ -7,11 +7,11 @@ import { useTranslation } from 'react-i18next'
 import type { ProColumns } from '@ant-design/pro-components'
 import { DataTable, type DataTableHandle, type PageFetcher } from '@/components/DataTable'
 import { useHasPerm } from '@/stores/auth'
-import { integrationDeliveryApi } from '@/api/integration'
+import { integrationDeliveryApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { DeliveryStatus, type DeliveryRow } from '@/types/integration'
 import { DeliveryDrawer, type DeliveryDrawerHandle } from './components/DeliveryDrawer'
-import { PERM, deliveryStatusTag, enumLabel, fmtDateTime, outboundOutcomeTag } from '../shared'
+import { ATTENTION_STATUSES, PERM, deliveryStatusTag, enumLabel, fmtDateTime, outboundOutcomeTag } from '../shared'
 
 const STATUS_ORDER = [
   DeliveryStatus.NeedsReconciliation, DeliveryStatus.Exhausted, DeliveryStatus.Failed, DeliveryStatus.AwaitingConfirmation,
@@ -44,27 +44,35 @@ export default function IntegrationDeliveryPage() {
     }
   }
 
-  // 深链 ?status= 只认已知状态值,非法值忽略(不把 NaN 发给后端)
+  // 深链 ?status= 只认已知状态值,非法值忽略(不把 NaN 发给后端);?attention=1 为「待人工处理」聚合筛选
+  const attentionFilter = searchParams.get('attention') === '1'
   const statusText = searchParams.get('status')
   const statusValue = statusText ? Number(statusText) : Number.NaN
-  const statusFilter = deliveryStatusTag[statusValue] ? statusValue : null
-  // 深链带入的投递标识 / 业务键优先于搜索表单,所以以可关闭的标签显示出来,关掉即回到表单筛选
+  const statusFilter = !attentionFilter && deliveryStatusTag[statusValue] ? statusValue : null
+  const attentionCount = ATTENTION_STATUSES.reduce((acc, s) => acc + (counts[s] ?? 0), 0)
+  // 深链带入的投递 Id / 投递标识 / 业务键优先于搜索表单,以可关闭标签展示
+  const deliveryId = searchParams.get('deliveryId') || null
   const deliveryKey = searchParams.get('deliveryKey') || null
   const businessKey = searchParams.get('businessKey') || null
-  const setParam = (key: string, value: string | null) => {
+  const setParams = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(searchParams)
-    if (value == null) next.delete(key)
-    else next.set(key, value)
+    for (const [key, value] of Object.entries(patch)) {
+      if (value == null) next.delete(key)
+      else next.set(key, value)
+    }
     setSearchParams(next, { replace: true })
   }
-  const setStatus = (status: number | null) => setParam('status', status == null ? null : String(status))
+  const setStatus = (status: number | null) => setParams({ status: status == null ? null : String(status), attention: null })
+  const setAttention = () => setParams({ status: null, attention: '1' })
   const params = useMemo(
     () => ({
+      ...(deliveryId ? { id: deliveryId } : {}),
+      ...(attentionFilter ? { statuses: [...ATTENTION_STATUSES] } : {}),
       ...(statusFilter != null ? { status: statusFilter } : {}),
       ...(deliveryKey ? { deliveryKey } : {}),
       ...(businessKey ? { businessKey } : {}),
     }),
-    [statusFilter, deliveryKey, businessKey],
+    [deliveryId, attentionFilter, statusFilter, deliveryKey, businessKey],
   )
 
   // fetcher 不 memo(ProTable 经 ref 读 request);搜索表单值逐字段收敛类型。
@@ -72,12 +80,16 @@ export default function IntegrationDeliveryPage() {
     const page = await integrationDeliveryApi.page({
       page: q.page,
       pageSize: q.pageSize,
+      id: typeof q.id === 'string' || typeof q.id === 'number' ? q.id : undefined,
       status: typeof q.status === 'number' ? q.status : undefined,
+      statuses: Array.isArray(q.statuses) ? (q.statuses as number[]) : undefined,
       adapter: typeof q.adapter === 'string' ? q.adapter : undefined,
       operation: typeof q.operation === 'string' ? q.operation : undefined,
       deliveryKey: typeof q.deliveryKey === 'string' ? q.deliveryKey : undefined,
       businessKey: typeof q.businessKey === 'string' ? q.businessKey : undefined,
       createTime: (q.createTime as [string, string] | undefined) ?? null,
+      sortField: q.sortField,
+      sortOrder: q.sortOrder,
     })
     void loadSummary()
     return page
@@ -122,12 +134,18 @@ export default function IntegrationDeliveryPage() {
         fetcher={fetchDeliveries}
         params={params}
         persistKey="integration-delivery"
+        emptyText={t('integration.delivery.empty')}
         toolbar={
           <Space size={8} wrap>
             <Space size={6} wrap data-testid="delivery-status-filter">
-              <Button size="small" type={statusFilter == null ? 'primary' : 'default'} onClick={() => setStatus(null)}>
+              <Button size="small" type={statusFilter == null && !attentionFilter ? 'primary' : 'default'} onClick={() => setStatus(null)}>
                 {t('integration.delivery.all')}
               </Button>
+              <Badge count={attentionCount} overflowCount={999} size="small" color="red">
+                <Button size="small" type={attentionFilter ? 'primary' : 'default'} onClick={setAttention}>
+                  {t('integration.delivery.needsAttention')}
+                </Button>
+              </Badge>
               {STATUS_ORDER.map((s) => (
                 <Badge key={s} count={counts[s] ?? 0} overflowCount={999} size="small" color={badgeColor(s)}>
                   <Button size="small" type={statusFilter === s ? 'primary' : 'default'} onClick={() => setStatus(s)}>
@@ -136,13 +154,18 @@ export default function IntegrationDeliveryPage() {
                 </Badge>
               ))}
             </Space>
+            {deliveryId && (
+              <Tag closable color="processing" onClose={() => setParams({ deliveryId: null })}>
+                {t('integration.delivery.deliveryId')}:{deliveryId}
+              </Tag>
+            )}
             {deliveryKey && (
-              <Tag closable color="processing" onClose={() => setParam('deliveryKey', null)}>
+              <Tag closable color="processing" onClose={() => setParams({ deliveryKey: null })}>
                 {t('integration.delivery.deliveryKey')}:{deliveryKey}
               </Tag>
             )}
             {businessKey && (
-              <Tag closable color="processing" onClose={() => setParam('businessKey', null)}>
+              <Tag closable color="processing" onClose={() => setParams({ businessKey: null })}>
                 {t('integration.delivery.businessKey')}:{businessKey}
               </Tag>
             )}
