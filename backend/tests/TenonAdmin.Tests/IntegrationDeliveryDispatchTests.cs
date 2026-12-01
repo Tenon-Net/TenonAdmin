@@ -575,9 +575,12 @@ public class IntegrationDeliveryDispatchTests(MockPartnerFixture mock) : IClassF
         var dbPath = Path.Combine(Path.GetTempPath(), $"tenon-itg-dlv-race-{Guid.NewGuid():N}.db");
         try
         {
-            using var hostA = NewHost(clockA, dbPath: dbPath, workerId: 41);
+            // 四路同时领取。默认 3 秒出站超时在满负载 CI 上会把已经送达的调用判成结果未知。
+            Action<Dictionary<string, string?>> timeout = static s =>
+                s["TenonAdmin:Integration:Outbound:Targets:partner:TimeoutSeconds"] = "30";
+            using var hostA = NewHost(clockA, dbPath: dbPath, workerId: 41, extra: timeout);
             _ = hostA.CreateClient();
-            using var hostB = NewHost(clockB, dbPath: dbPath, reset: false, workerId: 42, resetMock: false);
+            using var hostB = NewHost(clockB, dbPath: dbPath, reset: false, workerId: 42, resetMock: false, extra: timeout);
             _ = hostB.CreateClient();
 
             var keys = Enumerable.Range(1, 12).Select(i => $"race-{i}").ToList();
@@ -589,8 +592,10 @@ public class IntegrationDeliveryDispatchTests(MockPartnerFixture mock) : IClassF
             {
                 Assert.Equal(1, Executions(key));
                 var row = await RowAsync(hostB, key);
-                Assert.Equal(DeliveryStatus.Succeeded, row.Status);
-                Assert.Equal(["Send:Succeeded"], Kinds(await AttemptsAsync(hostA, row.Id)));
+                var attempts = await AttemptsAsync(hostA, row.Id);
+                Assert.True(row.Status == DeliveryStatus.Succeeded,
+                    $"{key} status={row.Status} error={row.LastError} attempts={string.Join(",", Kinds(attempts))}");
+                Assert.Equal(["Send:Succeeded"], Kinds(attempts));
             }
             Assert.Equal(keys.Count, Requests("tickets-nodedupe"));
         }
