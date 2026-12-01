@@ -25,6 +25,22 @@ const CODE_MSG_KEY: Record<number, string> = {
   46013: 'error.export.columnInvalid',
 }
 
+function toI18nArgs(args?: Record<string, unknown>): Record<string, string | number> | undefined {
+  if (!args) return undefined
+  const out: Record<string, string | number> = {}
+  let has = false
+  for (const [k, v] of Object.entries(args)) {
+    if (typeof v === 'string' || typeof v === 'number') {
+      out[k] = v
+      has = true
+    } else if (typeof v === 'boolean') {
+      out[k] = String(v)
+      has = true
+    }
+  }
+  return has ? out : undefined
+}
+
 /**
  * 把任意错误翻成用户可读文案:
  *   - 数字 ErrorCode(CellError.code) → 按码查 i18n
@@ -56,7 +72,10 @@ export function translateError(err: unknown): string {
       const seconds = err.args?.retryAfterSeconds
       return seconds != null ? t(detailKey, { seconds: String(seconds) }) : t(detailKey)
     }
-    if (err.msgKey && i18n.global.te(err.msgKey)) return t(err.msgKey)
+    if (err.msgKey && i18n.global.te(err.msgKey)) {
+      const params = toI18nArgs(err.args)
+      return params ? t(err.msgKey, params) : t(err.msgKey)
+    }
     // 无 msgKey 时用数字码兜底(下载失败信封偶发只有 code)
     if (!err.msgKey && CODE_MSG_KEY[err.code] && i18n.global.te(CODE_MSG_KEY[err.code])) {
       return t(CODE_MSG_KEY[err.code])

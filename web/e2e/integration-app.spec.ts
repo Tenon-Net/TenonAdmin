@@ -15,7 +15,8 @@ const WHOAMI = '/api/open/v1/whoami'
 const APP_MENU_ID = 50001
 const APP_PAGE_BUTTON_ID = 50002
 const ROOT_MENU_ID = 50000
-const APP_MANAGEMENT_BUTTON_IDS = Array.from({ length: 20 }, (_, i) => APP_PAGE_BUTTON_ID + i)
+// 50002..50022 共 21 个按钮权限(包含 50022 删除已撤销凭据)
+const APP_MANAGEMENT_BUTTON_IDS = Array.from({ length: 21 }, (_, i) => APP_PAGE_BUTTON_ID + i)
 
 /** 按标题取表单弹层(弹窗或抽屉,随全局表单形态),不依赖遮罩层在 DOM 里的先后。 */
 function formContainer(page: Page, title: RegExp) {
@@ -130,13 +131,22 @@ test.describe('第三方接入 · 接入应用管理(Vue)', () => {
     await expectAppMessage(page, /接入应用编码已存在|already exists/)
     await dup.getByRole('button', { name: /^取消$|^Cancel$/ }).click()
 
-    // ③ 发放凭据:一次性展示,不落前端存储
+    // ③ 发放凭据:一次性展示,不落前端存储,未复制/未确认直接关闭时先二次确认拦住
     await appRow(page, code).getByTestId('integration-credentials').click()
     const credentialDrawer = page.locator('.n-drawer').filter({ hasText: /凭据 ·|Credentials ·/ })
     await expect(credentialDrawer).toBeVisible()
     await expect(credentialDrawer.getByText(/还没有凭据|No credentials yet/)).toBeVisible()   // 空状态
     await page.getByTestId('integration-issue').click()
     await formContainer(page, /发放接入凭据|Issue integration credential/).getByRole('button', { name: /^发放凭据$|^Issue credential$/ }).click()
+    const secretModal = page.locator('.n-modal').filter({ hasText: /请立即保存接入凭据|Save the integration credential now/ })
+    await expect(secretModal).toBeVisible()
+    // 一次性凭据弹窗只保留确认保存出口,不显示误导性的「取消」按钮
+    await expect(secretModal.getByRole('button', { name: /^取消$|^Cancel$/ })).toHaveCount(0)
+    await secretModal.locator('.n-base-close').first().click()
+    const closeGuard = page.locator('.n-dialog').filter({ hasText: /关闭后将无法再次查看|cannot be viewed again/ })
+    await expect(closeGuard).toBeVisible()
+    await closeGuard.getByRole('button', { name: /^取消$|^Cancel$/ }).click()
+    await expect(secretModal).toBeVisible()
     const key1 = await takeSecret(page)
     await expectNotStored(page, key1)
     await closeDrawer(credentialDrawer)

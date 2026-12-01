@@ -8559,6 +8559,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integration/catalog/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfIntegrationCatalogMeta"];
+                        "application/json": components["schemas"]["ResultOfIntegrationCatalogMeta"];
+                        "text/json": components["schemas"]["ResultOfIntegrationCatalogMeta"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integration/catalog/endpoints": {
         parameters: {
             query?: never;
@@ -8721,7 +8758,9 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    Id?: null | number | string;
                     Status?: components["schemas"]["DeliveryStatus"];
+                    Statuses?: components["schemas"]["DeliveryStatus"][];
                     Adapter?: string;
                     Operation?: string;
                     DeliveryKey?: string;
@@ -9076,6 +9115,8 @@ export interface paths {
                     Outcome?: components["schemas"]["InboundCallOutcome"];
                     TraceId?: string;
                     ClientRequestId?: string;
+                    KeyId?: string;
+                    ResultCode?: number | string;
                     StartTime?: string;
                     EndTime?: string;
                     Current?: number | string;
@@ -9449,6 +9490,7 @@ export interface components {
             leaseOwner?: null | string;
             /** Format: int64 */
             resolvedBy?: null | number | string;
+            resolvedByName?: null | string;
             resolutionNote?: null | string;
             adapterRegistered?: boolean;
             supportsIdempotency?: boolean;
@@ -9806,6 +9848,19 @@ export interface components {
             ownerOrgId?: null | number | string;
             /** Format: int32 */
             rateLimitPerMinute?: null | number | string;
+        };
+        IntegrationCatalogMeta: {
+            openApiVersions?: string[];
+            /** Format: int32 */
+            defaultCredentialLifetimeDays?: number | string;
+            /** Format: int32 */
+            maxCredentialLifetimeDays?: number | string;
+            /** Format: int32 */
+            defaultRotationOverlapHours?: number | string;
+            /** Format: int32 */
+            maxRotationOverlapHours?: number | string;
+            /** Format: int32 */
+            defaultRateLimitPerMinute?: number | string;
         };
         /** @description 并发模式:上一次触发未结束时,本次怎么办(刻意不做「排队」,§16) */
         JobConcurrencyMode: number;
@@ -10239,6 +10294,7 @@ export interface components {
             revokedAt?: null | string;
             /** Format: int64 */
             revokedBy?: null | number | string;
+            revokedByName?: null | string;
             /** Format: int64 */
             rotatedFromId?: null | number | string;
             /** Format: date-time */
@@ -11484,6 +11540,27 @@ export interface components {
             /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
             message?: null | string;
             data?: null | components["schemas"]["IntegrationAppDetail"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
+        ResultOfIntegrationCatalogMeta: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["IntegrationCatalogMeta"];
         };
         /**
          * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。

@@ -2,20 +2,20 @@
 // 授权与数据范围抽屉:勾选应用可调用的开放端点(默认拒绝),并为端点声明的范围维度绑定取值。
 // 全量须显式勾选「全部数据」;未绑定的范围会让声明它的端点被拒(49003),页面提前提示。
 // 只有本应用的授权(及有权查看的范围)完整加载后才能保存:加载失败或别的应用迟到的响应绝不能当基线写回。
-import { computed, h, reactive, ref, shallowRef } from 'vue'
+import { computed, h, onDeactivated, onUnmounted, reactive, shallowRef } from 'vue'
 import {
   NAlert, NButton, NCard, NDataTable, NDrawer, NDrawerContent, NEmpty, NInput, NRadio, NRadioGroup, NResult, NSelect,
   NSpace, NSpin, NSwitch, NTag, NTreeSelect, useMessage, type DataTableColumns, type TreeSelectOption,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
-import { integrationAppApi, integrationCatalogApi } from '@/api/integration'
+import { integrationAppApi, integrationCatalogApi } from '@/api'
 import { translateError } from '@/utils/error'
 import {
   SCOPE_NONE, SCOPE_ORG, type IntegrationAppRow, type OpenApiEndpoint, type OpenApiScopeOption, type OpenApiScopePolicy,
   type OpenAppScopeBinding,
 } from '@/types/integration'
-import { PERM, methodTagType } from '../../shared'
+import { PERM, methodTagType, snapshotPermissionList } from '../../shared'
 
 const emit = defineEmits<{ saved: [] }>()
 const { t } = useI18n()
@@ -25,11 +25,11 @@ const authStore = useAuthStore()
 const show = shallowRef(false)
 const loading = shallowRef(false)
 const saving = shallowRef(false)
-const app = ref<IntegrationAppRow | null>(null)
-const endpoints = ref<OpenApiEndpoint[]>([])
-const policies = ref<OpenApiScopePolicy[]>([])
-const checked = ref<string[]>([])
-const stale = ref<string[]>([])
+const app = shallowRef<IntegrationAppRow | null>(null)
+const endpoints = shallowRef<OpenApiEndpoint[]>([])
+const policies = shallowRef<OpenApiScopePolicy[]>([])
+const checked = shallowRef<string[]>([])
+const stale = shallowRef<string[]>([])
 const keyword = shallowRef('')
 /** 完整加载成功的应用;与当前应用不符(加载中、失败、换了应用)一律不许保存。 */
 const loadedAppId = shallowRef<number | string | null>(null)
@@ -42,13 +42,27 @@ interface ScopeState {
   all: boolean
   values: string[]
   options: OpenApiScopeOption[]
+  searching?: boolean
 }
 const scopes = reactive<Record<string, ScopeState>>({})
 let original = { grants: '', scopes: '' }
 let loadSeq = 0
+const searchTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const searchSeqs = new Map<string, number>()
+
+function clearSearchTimers() {
+  for (const timer of searchTimers.values()) clearTimeout(timer)
+  searchTimers.clear()
+}
+onDeactivated(() => {
+  show.value = false
+  clearSearchTimers()
+})
+onUnmounted(clearSearchTimers)
 
 // 授权区的读权限由入口(「更多」菜单)把关;范围区要「范围策略清单 + 查看数据范围」两个权限才加载
 const canViewScopes = computed(() => authStore.hasPerm(PERM.catalogScopes) && authStore.hasPerm(PERM.scopeGet))
+const canLoadOptions = computed(() => authStore.hasPerm(PERM.scopeOptions))
 const canSaveGrants = computed(() => authStore.isSuperAdmin && authStore.hasPerm(PERM.grantSet))
 const canSaveScopes = computed(() => authStore.isSuperAdmin && canViewScopes.value && authStore.hasPerm(PERM.scopeSet))
 const loaded = computed(() => app.value?.id != null && loadedAppId.value === app.value.id)
@@ -91,16 +105,18 @@ async function load() {
       : pols.map(() => [])
     if (seq !== loadSeq || app.value?.id !== target.id) return
     const staleCodes = grants.stale ?? []
+    const rawPermissions = grants.permissions ?? []
     endpoints.value = eps
     policies.value = pols
     stale.value = staleCodes
-    checked.value = (grants.permissions ?? []).filter((p) => !staleCodes.includes(p))
+    checked.value = rawPermissions.filter((p) => !staleCodes.includes(p))
     for (const key of Object.keys(scopes)) delete scopes[key]
     pols.forEach((p, i) => {
       const b = bound.find((x) => x.scopeKey === p.key)
-      scopes[p.key ?? ''] = { bound: !!b, all: !!b?.allValues, values: [...(b?.values ?? [])], options: optionLists[i] }
+      scopes[p.key ?? ''] = { bound: !!b, all: !!b?.allValues, values: [...(b?.values ?? [])], options: optionLists[i], searching: false }
     })
-    original = { grants: snapshotGrants(), scopes: snapshotScopes() }
+    // 基线保留原始全量权限(含 stale),因此即使管理员不改动任何勾选项,直接点保存也会清理 stale 授权
+    original = { grants: snapshotPermissionList(rawPermissions), scopes: snapshotScopes() }
     scopesLoaded.value = withScopes
     loadedAppId.value = target.id
   } catch (e) {
@@ -112,7 +128,7 @@ async function load() {
   }
 }
 
-const snapshotGrants = () => JSON.stringify([...checked.value].sort())
+const snapshotGrants = () => snapshotPermissionList(checked.value)
 const snapshotScopes = () => JSON.stringify(scopeBindings())
 
 function scopeBindings() {
@@ -120,6 +136,43 @@ function scopeBindings() {
     .filter(([, s]) => s.bound)
     .map(([scopeKey, s]) => ({ scopeKey, allValues: s.all, values: s.all ? [] : [...s.values].sort() }))
     .sort((a, b) => a.scopeKey.localeCompare(b.scopeKey))
+}
+
+function scopeSelectOptions(s: ScopeState) {
+  const map = new Map<string, string>()
+  for (const o of s.options) {
+    if (o.value) map.set(o.value, o.label || o.value)
+  }
+  for (const v of s.values) {
+    if (v && !map.has(v)) map.set(v, v)
+  }
+  return [...map.entries()].map(([value, label]) => ({ label, value }))
+}
+
+function onScopeSearch(scopeKey: string, query: string) {
+  if (!canLoadOptions.value || !scopeKey) return
+  const prev = searchTimers.get(scopeKey)
+  if (prev) clearTimeout(prev)
+  const timer = setTimeout(async () => {
+    const s = scopes[scopeKey]
+    if (!s) return
+    const seq = (searchSeqs.get(scopeKey) ?? 0) + 1
+    searchSeqs.set(scopeKey, seq)
+    s.searching = true
+    try {
+      const list = await integrationCatalogApi.scopeOptions(scopeKey, query.trim() || undefined)
+      if (searchSeqs.get(scopeKey) === seq && scopes[scopeKey]) {
+        scopes[scopeKey].options = list
+      }
+    } catch {
+      /* 远端搜索失败保留现有候选,仍可自由输入取值 */
+    } finally {
+      if (searchSeqs.get(scopeKey) === seq && scopes[scopeKey]) {
+        scopes[scopeKey].searching = false
+      }
+    }
+  }, 300)
+  searchTimers.set(scopeKey, timer)
 }
 
 const filteredEndpoints = computed(() => {
@@ -139,6 +192,13 @@ const missingScopes = computed(() => {
   need.delete(SCOPE_NONE)
   return [...need].filter((k) => !scopes[k]?.bound)
 })
+
+/** 勾选了机构范围的写(POST)接口但应用未配置归属机构:提前提示管理员。 */
+const missingOwnerOrgForWrite = computed(() =>
+  loaded.value && !app.value?.ownerOrgId && endpoints.value.some((e) =>
+    checked.value.includes(e.permission ?? '') && e.scopeKey === SCOPE_ORG && (e.httpMethod ?? '').toUpperCase() === 'POST',
+  ),
+)
 
 const policyName = (key: string) => policies.value.find((p) => p.key === key)?.name ?? key
 
@@ -178,9 +238,22 @@ async function save() {
   const nextBindings = scopeBindings()
   const bindings = scopesLoaded.value && canSaveScopes.value && JSON.stringify(nextBindings) !== original.scopes ? nextBindings : null
   saving.value = true
+  let grantsSaved = false
   try {
-    if (grants) await integrationAppApi.setGrants(appId, grants)
-    if (bindings) await integrationAppApi.setScopes(appId, bindings)
+    if (grants) {
+      await integrationAppApi.setGrants(appId, grants)
+      grantsSaved = true
+      if (app.value?.id === appId) {
+        original.grants = snapshotPermissionList(grants)
+        stale.value = []
+      }
+    }
+    if (bindings) {
+      await integrationAppApi.setScopes(appId, bindings)
+      if (app.value?.id === appId) {
+        original.scopes = JSON.stringify(bindings)
+      }
+    }
     // 抽屉已关或已换成别的应用:不再提示、不再替那边关抽屉
     if (show.value && app.value?.id === appId) {
       message.success(t('integration.grant.saved'))
@@ -188,6 +261,7 @@ async function save() {
       show.value = false
     }
   } catch (e) {
+    if (grantsSaved) emit('saved')
     message.error(translateError(e))
   } finally {
     saving.value = false
@@ -199,10 +273,11 @@ const columns: DataTableColumns<OpenApiEndpoint> = [
   {
     title: () => t('integration.grant.method'),
     key: 'httpMethod',
-    width: 90,
+    width: 84,
     render: (r) => h(NTag, { size: 'small', bordered: false, type: methodTagType(r.httpMethod) }, () => r.httpMethod),
   },
   { title: () => t('integration.grant.route'), key: 'route', ellipsis: { tooltip: true }, render: (r) => `/${r.route}` },
+  { title: () => t('integration.grant.group'), key: 'group', width: 100, ellipsis: { tooltip: true }, render: (r) => r.group || '—' },
   { title: () => t('integration.grant.summary'), key: 'summary', ellipsis: { tooltip: true }, render: (r) => r.summary || '—' },
   {
     title: () => t('integration.grant.scope'),
@@ -217,7 +292,7 @@ const columns: DataTableColumns<OpenApiEndpoint> = [
 </script>
 
 <template>
-  <n-drawer v-model:show="show" :width="880" placement="right">
+  <n-drawer v-model:show="show" :width="900" placement="right">
     <n-drawer-content :title="t('integration.grant.title', { app: app?.name ?? '' })" closable>
       <n-spin :show="loading">
         <n-result v-if="loadError" status="error" size="small" :title="t('integration.grant.loadFailed')" :description="loadError">
@@ -226,13 +301,24 @@ const columns: DataTableColumns<OpenApiEndpoint> = [
           </template>
         </n-result>
         <n-space v-else vertical :size="16">
+          <n-alert v-if="loaded && !canSaveGrants && !canSaveScopes" type="info" :bordered="false" :show-icon="false">
+            {{ t('integration.grant.readonlyBanner') }}
+          </n-alert>
           <n-card size="small" :title="t('integration.grant.endpoints')">
             <template #header-extra>
-              <n-input v-model:value="keyword" size="small" clearable :placeholder="t('integration.grant.search')" style="width: 220px" />
+              <n-space :size="8" align="center">
+                <span v-if="endpoints.length" class="grant-count">
+                  {{ t('integration.grant.selectedCount', { checked: checked.length, total: endpoints.length }) }}
+                </span>
+                <n-input v-model:value="keyword" size="small" clearable :placeholder="t('integration.grant.search')" style="width: 220px" />
+              </n-space>
             </template>
             <n-alert v-if="stale.length" type="warning" :bordered="false" class="grant-alert">
               {{ t('integration.grant.staleHint') }}
               <div v-for="s in stale" :key="s" class="stale-code">{{ s }}</div>
+            </n-alert>
+            <n-alert v-if="missingOwnerOrgForWrite" type="warning" :bordered="false" class="grant-alert">
+              {{ t('integration.grant.missingOwnerOrgHint') }}
             </n-alert>
             <n-data-table
               v-if="endpoints.length"
@@ -284,10 +370,14 @@ const columns: DataTableColumns<OpenApiEndpoint> = [
                       v-model:value="s.values"
                       multiple
                       filterable
-                      :tag="!s.options.length"
-                      :options="s.options.map((o) => ({ label: o.label, value: o.value }))"
+                      clearable
+                      tag
+                      :remote="canLoadOptions"
+                      :loading="!!s.searching"
+                      :options="scopeSelectOptions(s)"
                       :disabled="!canSaveScopes"
                       :placeholder="t('integration.grant.valuesPlaceholder')"
+                      @search="(q: string) => onScopeSearch(p.key ?? '', q)"
                     />
                   </template>
                   <n-alert v-else type="warning" :bordered="false">{{ t('integration.grant.allValuesHint') }}</n-alert>
@@ -317,6 +407,10 @@ const columns: DataTableColumns<OpenApiEndpoint> = [
 </template>
 
 <style scoped>
+.grant-count {
+  font-size: var(--font-size-xs, 12px);
+  color: var(--color-text-secondary);
+}
 .grant-alert {
   margin-bottom: var(--space-12, 12px);
 }

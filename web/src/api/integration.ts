@@ -14,6 +14,7 @@ import {
   type IntegrationAppCreateInput,
   type IntegrationAppRow,
   type IntegrationAppUpdateInput,
+  type IntegrationCatalogMeta,
   type OpenApiEndpoint,
   type OpenApiScopeOption,
   type OpenApiScopePolicy,
@@ -29,11 +30,30 @@ import {
 
 type Id = number | string
 
+/** 把粘贴的完整/脱敏凭据(如 tna_abc123.****)剥壳为纯 keyId;已是纯 keyId 则原样去空白返回。 */
+export function normalizeKeyIdInput(raw?: string | null): string | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  let value = trimmed
+  if (value.startsWith('tna_')) value = value.slice(4)
+  const dot = value.indexOf('.')
+  if (dot > 0) value = value.slice(0, dot)
+  return value || undefined
+}
+
 export const integrationAppApi = {
-  page: (params: { page: number; pageSize: number; keyword?: string; enabled?: boolean }) =>
+  page: (params: { page: number; pageSize: number; keyword?: string; enabled?: boolean; sortField?: string; sortOrder?: string }) =>
     client
       .GET('/api/v1/integration/app/page', {
-        params: { query: { ...pageParams(params), Keyword: params.keyword || undefined, Enabled: params.enabled } },
+        params: {
+          query: {
+            ...pageParams(params),
+            Keyword: params.keyword || undefined,
+            Enabled: params.enabled,
+            SortField: params.sortField || undefined,
+            SortOrder: params.sortOrder || undefined,
+          },
+        },
       })
       .then((r) => toPage<IntegrationAppRow>(r)),
 
@@ -105,6 +125,8 @@ export const integrationAppApi = {
 }
 
 export const integrationCatalogApi = {
+  meta: () => client.GET('/api/v1/integration/catalog/meta', {}).then((r) => unwrap<IntegrationCatalogMeta>(r)),
+
   endpoints: () => client.GET('/api/v1/integration/catalog/endpoints', {}).then((r) => unwrap<OpenApiEndpoint[]>(r)),
 
   scopes: () => client.GET('/api/v1/integration/catalog/scopes', {}).then((r) => unwrap<OpenApiScopePolicy[]>(r)),
@@ -125,9 +147,13 @@ export const integrationCatalogApi = {
     if (!res.response.ok) throw fileDownloadHttpError(res.response, res.error)
     const blob = res.data as Blob
     const text = await blob.text()
-    const parsed = JSON.parse(text) as { code?: number; msgKey?: string; args?: Record<string, unknown>; message?: string; openapi?: string }
-    if (typeof parsed.code === 'number' && parsed.openapi === undefined)
-      throw new ApiError(parsed.code, parsed.msgKey, parsed.args, parsed.message)
+    try {
+      const parsed = JSON.parse(text) as { code?: number; msgKey?: string; args?: Record<string, unknown>; message?: string; openapi?: string }
+      if (typeof parsed.code === 'number' && parsed.openapi === undefined)
+        throw new ApiError(parsed.code, parsed.msgKey, parsed.args, parsed.message)
+    } catch (e) {
+      if (e instanceof ApiError) throw e
+    }
     return new Blob([text], { type: 'application/json' })
   },
 }
@@ -147,9 +173,14 @@ export const integrationInboundLogApi = {
     outcome?: number
     traceId?: string
     clientRequestId?: string
+    keyId?: string
+    resultCode?: number | string | null
     createTime?: [string, string] | null
-  }) =>
-    client
+    sortField?: string
+    sortOrder?: string
+  }) => {
+    const parsedCode = params.resultCode === '' || params.resultCode == null ? undefined : Number(params.resultCode)
+    return client
       .GET('/api/v1/integration/inbound-log/page', {
         params: {
           query: {
@@ -159,11 +190,16 @@ export const integrationInboundLogApi = {
             Outcome: params.outcome ?? undefined,
             TraceId: params.traceId || undefined,
             ClientRequestId: params.clientRequestId || undefined,
+            KeyId: normalizeKeyIdInput(params.keyId),
+            ResultCode: parsedCode !== undefined && !Number.isNaN(parsedCode) ? parsedCode : undefined,
+            SortField: params.sortField || undefined,
+            SortOrder: params.sortOrder || undefined,
             ...rangeQuery(params.createTime),
           },
         },
       })
-      .then((r) => toPage<InboundLogRow>(r)),
+      .then((r) => toPage<InboundLogRow>(r))
+  },
 }
 
 export const integrationOutboundLogApi = {
@@ -177,6 +213,8 @@ export const integrationOutboundLogApi = {
     callId?: string
     traceId?: string
     createTime?: [string, string] | null
+    sortField?: string
+    sortOrder?: string
   }) =>
     client
       .GET('/api/v1/integration/outbound-log/page', {
@@ -189,6 +227,8 @@ export const integrationOutboundLogApi = {
             DeliveryId: params.deliveryId ?? undefined,
             CallId: params.callId || undefined,
             TraceId: params.traceId || undefined,
+            SortField: params.sortField || undefined,
+            SortOrder: params.sortOrder || undefined,
             ...rangeQuery(params.createTime),
           },
         },
@@ -203,23 +243,31 @@ export const integrationDeliveryApi = {
   page: (params: {
     page: number
     pageSize: number
+    id?: Id
     status?: number
+    statuses?: number[]
     adapter?: string
     operation?: string
     deliveryKey?: string
     businessKey?: string
     createTime?: [string, string] | null
+    sortField?: string
+    sortOrder?: string
   }) =>
     client
       .GET('/api/v1/integration/delivery/page', {
         params: {
           query: {
             ...pageParams(params),
+            Id: params.id ?? undefined,
             Status: params.status ?? undefined,
+            Statuses: params.statuses?.length ? params.statuses : undefined,
             Adapter: params.adapter || undefined,
             Operation: params.operation || undefined,
             DeliveryKey: params.deliveryKey || undefined,
             BusinessKey: params.businessKey || undefined,
+            SortField: params.sortField || undefined,
+            SortOrder: params.sortOrder || undefined,
             ...rangeQuery(params.createTime),
           },
         },

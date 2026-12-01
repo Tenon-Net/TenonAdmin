@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 接入应用管理 = ProTable(列表/搜索/分页)+ AppFormModal(新增/编辑)+ CredentialDrawer(凭据生命周期)
 // + GrantDrawer(开放端点授权与数据范围)。启停走专用接口:停用即令该应用全部凭据立即失效。
-import { h, shallowRef, useTemplateRef } from 'vue'
+import { computed, h, onMounted, shallowRef, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NDropdown, NSpace, NTag, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
@@ -13,10 +13,10 @@ import CredentialDrawer from './components/CredentialDrawer.vue'
 import GrantDrawer from './components/GrantDrawer.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useAuthStore } from '@/stores/auth'
-import { integrationAppApi, integrationCatalogApi } from '@/api/integration'
+import { integrationAppApi, integrationCatalogApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { triggerBlobDownload } from '@/utils/download'
-import type { IntegrationAppRow } from '@/types/integration'
+import type { IntegrationAppRow, IntegrationCatalogMeta } from '@/types/integration'
 import { PERM, fmtDateTime } from '../shared'
 
 const { t } = useI18n()
@@ -30,11 +30,24 @@ const credentialRef = useTemplateRef<InstanceType<typeof CredentialDrawer> | nul
 const grantRef = useTemplateRef<InstanceType<typeof GrantDrawer> | null>('grantRef')
 const refresh = () => tableRef.value?.refresh()
 
+const catalogMeta = shallowRef<IntegrationCatalogMeta | null>(null)
+onMounted(() => {
+  void integrationCatalogApi.meta().then((m) => { catalogMeta.value = m }).catch(() => { /* 只读元信息失败静默回退默认值 */ })
+})
+const openApiVersions = computed(() => {
+  const list = catalogMeta.value?.openApiVersions
+  return list?.length ? list : ['v1']
+})
+const docMenuOptions = computed(() =>
+  openApiVersions.value.map((ver) => ({ key: ver, label: t('integration.app.downloadDocVersion', { version: ver }) })),
+)
+
 const downloading = shallowRef(false)
-async function downloadDoc() {
+async function downloadDoc(version?: string) {
+  const targetVersion = version ?? openApiVersions.value[0] ?? 'v1'
   downloading.value = true
   try {
-    triggerBlobDownload(await integrationCatalogApi.openApiDocument('v1'), 'open-v1.json')
+    triggerBlobDownload(await integrationCatalogApi.openApiDocument(targetVersion), `open-${targetVersion}.json`)
   } catch (e) {
     message.error(translateError(e))
   } finally {
@@ -59,7 +72,7 @@ function onMore(key: string, r: IntegrationAppRow) {
   else if (key === 'delete') void remove(r)
 }
 
-const columns: ProTableColumn<IntegrationAppRow>[] = [
+const columns = computed<ProTableColumn<IntegrationAppRow>[]>(() => [
   {
     key: 'keyword',
     title: () => t('integration.app.keyword'),
@@ -72,10 +85,12 @@ const columns: ProTableColumn<IntegrationAppRow>[] = [
   {
     key: 'rateLimitPerMinute',
     title: () => t('integration.app.rateLimit'),
-    width: 120,
+    width: 130,
     render: (r) =>
       r.rateLimitPerMinute == null
-        ? t('integration.app.rateLimitDefault')
+        ? catalogMeta.value?.defaultRateLimitPerMinute != null && Number(catalogMeta.value.defaultRateLimitPerMinute) > 0
+          ? t('integration.app.rateLimitDefaultWithVal', { n: catalogMeta.value.defaultRateLimitPerMinute })
+          : t('integration.app.rateLimitDefault')
         : Number(r.rateLimitPerMinute) === 0
           ? t('integration.app.rateLimitUnlimited')
           : `${r.rateLimitPerMinute}/min`,
@@ -103,14 +118,17 @@ const columns: ProTableColumn<IntegrationAppRow>[] = [
       h(StatusSwitch, {
         value: !!r.enabled,
         disabled: !authStore.hasPerm(r.enabled ? PERM.appDisable : PERM.appEnable) || (!r.enabled && !authStore.isSuperAdmin),
-        confirm: (next: boolean) => (next ? null : t('integration.app.disableConfirm', { name: r.name })),
+        confirm: (next: boolean) =>
+          next
+            ? null
+            : t(authStore.isSuperAdmin ? 'integration.app.disableConfirm' : 'integration.app.disableNonSuperConfirm', { name: r.name }),
         request: (next: boolean) => integrationAppApi.setEnabled(r.id!, next),
         'onUpdate:value': (v: boolean) => {
           r.enabled = v
         },
       }),
   },
-  { key: 'createTime', title: () => t('common.createTime'), width: 170, render: (r) => fmtDateTime(r.createTime) },
+  { key: 'createTime', title: () => t('common.createTime'), width: 170, sorter: true, render: (r) => fmtDateTime(r.createTime) },
   {
     key: 'op',
     title: () => t('common.operation'),
@@ -144,7 +162,7 @@ const columns: ProTableColumn<IntegrationAppRow>[] = [
       ])
     },
   },
-]
+])
 </script>
 
 <template>
@@ -159,15 +177,20 @@ const columns: ProTableColumn<IntegrationAppRow>[] = [
       <n-button v-auth="PERM.appAdd" type="primary" @click="formRef?.openAdd()">
         <template #icon><AppIcon icon="ph:plus" :size="16" /></template>{{ t('common.add') }}
       </n-button>
-      <n-button v-auth="PERM.openApiDoc" :loading="downloading" @click="downloadDoc">
+      <n-button v-if="openApiVersions.length <= 1" v-auth="PERM.openApiDoc" :loading="downloading" @click="downloadDoc()">
         <template #icon><AppIcon icon="ph:file-arrow-down" :size="16" /></template>{{ t('integration.app.downloadDoc') }}
       </n-button>
+      <n-dropdown v-else v-auth="PERM.openApiDoc" trigger="click" :options="docMenuOptions" @select="(key: string) => void downloadDoc(key)">
+        <n-button :loading="downloading">
+          <template #icon><AppIcon icon="ph:file-arrow-down" :size="16" /></template>{{ t('integration.app.downloadDoc') }} ▾
+        </n-button>
+      </n-dropdown>
     </template>
     <template #empty>{{ t('integration.app.empty') }}</template>
   </ProTable>
 
-  <AppFormModal ref="formRef" @saved="refresh" />
-  <CredentialDrawer ref="credentialRef" @changed="refresh" />
+  <AppFormModal ref="formRef" :meta="catalogMeta" @saved="refresh" />
+  <CredentialDrawer ref="credentialRef" :meta="catalogMeta" @changed="refresh" />
   <GrantDrawer ref="grantRef" @saved="refresh" />
 </template>
 

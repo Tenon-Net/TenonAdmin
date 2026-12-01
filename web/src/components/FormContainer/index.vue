@@ -21,6 +21,10 @@ const props = defineProps<{
   onConfirm?: () => unknown | Promise<unknown>
   confirmText?: string
   cancelText?: string
+  /** 隐藏取消按钮(如一次性凭据展示弹窗只有一个明确确认出口) */
+  hideCancel?: boolean
+  /** 确认按钮使用危险语义色(如取消投递等不可逆操作) */
+  confirmDanger?: boolean
   /** 默认 false:表单防误触丢输入 */
   maskClosable?: boolean
   /** Naive UI 官方过渡生命周期扩展点。 */
@@ -97,8 +101,8 @@ onDeactivated(() => {
     <template #footer>
       <slot name="footer">
         <n-space justify="end">
-          <n-button :disabled="loading" @click="show = false">{{ cancelText ?? t('common.cancel') }}</n-button>
-          <n-button type="primary" :loading="loading" @click="handleConfirm">
+          <n-button v-if="!hideCancel" :disabled="loading" @click="show = false">{{ cancelText ?? t('common.cancel') }}</n-button>
+          <n-button :type="confirmDanger ? 'error' : 'primary'" :loading="loading" @click="handleConfirm">
             {{ confirmText ?? t('common.confirm') }}
           </n-button>
         </n-space>
@@ -127,8 +131,8 @@ onDeactivated(() => {
       <template #footer>
         <slot name="footer">
           <n-space justify="end">
-            <n-button :disabled="loading" @click="show = false">{{ cancelText ?? t('common.cancel') }}</n-button>
-            <n-button type="primary" :loading="loading" @click="handleConfirm">
+            <n-button v-if="!hideCancel" :disabled="loading" @click="show = false">{{ cancelText ?? t('common.cancel') }}</n-button>
+            <n-button :type="confirmDanger ? 'error' : 'primary'" :loading="loading" @click="handleConfirm">
               {{ confirmText ?? t('common.confirm') }}
             </n-button>
           </n-space>

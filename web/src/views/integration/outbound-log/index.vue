@@ -1,15 +1,15 @@
 <script setup lang="ts">
 // 出站调用记录 = 只读 ProTable + 详情抽屉 + 出站目标清单。记录不含请求/响应正文与任何请求头(出站秘密只在请求头里);
 // 地址不含查询串。支持从「可靠投递」详情带 ?deliveryId= / ?callId= 深链进入(刷新保持筛选)。
-import { computed, h, ref, shallowRef } from 'vue'
+import { computed, h, onDeactivated, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  NAlert, NButton, NDataTable, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NSpace, NTag, useMessage,
+  NAlert, NButton, NDataTable, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NResult, NSpace, NTag, useMessage,
   type DataTableColumns,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn } from 'tenon-naive-pro-table'
-import { integrationOutboundLogApi } from '@/api/integration'
+import { integrationOutboundLogApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { translateError } from '@/utils/error'
 import type { OutboundLogRow, OutboundTarget } from '@/types/integration'
@@ -61,40 +61,59 @@ const columns: ProTableColumn<OutboundLogRow>[] = [
     search: { props: { clearable: true } },
   },
   { key: 'reason', title: () => t('integration.outboundLog.reason'), width: 150, ellipsis: { tooltip: true }, render: (r) => r.reason || '—' },
-  { key: 'elapsedMs', title: () => t('integration.outboundLog.elapsed'), width: 100, render: (r) => `${r.elapsedMs} ms` },
+  { key: 'elapsedMs', title: () => t('integration.outboundLog.elapsed'), width: 100, sorter: true, render: (r) => `${r.elapsedMs} ms` },
   { key: 'callId', title: () => t('integration.outboundLog.callId'), hideInTable: true, search: true },
   { key: 'traceId', title: () => t('integration.outboundLog.traceId'), hideInTable: true, search: true },
   {
     key: 'op',
     title: () => t('common.operation'),
     width: 90,
+    fixed: 'right',
     hideInSetting: true,
     render: (r) => h(NButton, { size: 'small', quaternary: true, type: 'primary', onClick: () => openDetail(r) }, () => t('integration.outboundLog.detail')),
   },
 ]
 
 const showDetail = shallowRef(false)
-const detailRow = ref<OutboundLogRow | null>(null)
+const detailRow = shallowRef<OutboundLogRow | null>(null)
 function openDetail(r: OutboundLogRow) {
   detailRow.value = r
   showDetail.value = true
 }
+function viewDelivery(deliveryId: number | string) {
+  showDetail.value = false
+  void router.push({ path: '/integration/delivery', query: { deliveryId: String(deliveryId) } })
+}
 
 // ── 出站目标清单(只回答是否取得到凭据,永不显示凭据)──
 const showTargets = shallowRef(false)
-const targets = ref<OutboundTarget[]>([])
+const targets = shallowRef<OutboundTarget[]>([])
 const targetsLoading = shallowRef(false)
-async function openTargets() {
-  showTargets.value = true
+const targetsError = shallowRef<string | null>(null)
+let targetsSeq = 0
+async function loadTargets() {
+  const seq = ++targetsSeq
   targetsLoading.value = true
+  targetsError.value = null
   try {
-    targets.value = await integrationOutboundLogApi.targets()
+    const list = await integrationOutboundLogApi.targets()
+    if (seq === targetsSeq) targets.value = list
   } catch (e) {
-    message.error(translateError(e))
+    if (seq !== targetsSeq) return
+    targetsError.value = translateError(e)
+    message.error(targetsError.value)
   } finally {
-    targetsLoading.value = false
+    if (seq === targetsSeq) targetsLoading.value = false
   }
 }
+function openTargets() {
+  showTargets.value = true
+  void loadTargets()
+}
+onDeactivated(() => {
+  showDetail.value = false
+  showTargets.value = false
+})
 const targetColumns = computed<DataTableColumns<OutboundTarget>>(() => [
   { key: 'name', title: t('integration.outboundLog.targetName'), width: 140 },
   { key: 'baseUrl', title: t('integration.outboundLog.baseUrl'), ellipsis: { tooltip: true } },
@@ -169,7 +188,19 @@ const targetColumns = computed<DataTableColumns<OutboundTarget>>(() => [
         <n-descriptions-item :label="t('integration.outboundLog.callId')">{{ detailRow.callId }}</n-descriptions-item>
         <n-descriptions-item :label="t('integration.outboundLog.traceId')">{{ detailRow.traceId || '—' }}</n-descriptions-item>
         <n-descriptions-item :label="t('integration.outboundLog.delivery')">
-          {{ detailRow.deliveryId ? `${detailRow.deliveryId} · #${detailRow.attemptNo ?? '—'}` : '—' }}
+          <template v-if="detailRow.deliveryId">
+            <n-button
+              v-if="authStore.hasPerm(PERM.deliveryPage)"
+              text
+              type="primary"
+              size="small"
+              @click="viewDelivery(detailRow.deliveryId)"
+            >
+              {{ `${detailRow.deliveryId} · #${detailRow.attemptNo ?? '—'}` }}
+            </n-button>
+            <span v-else>{{ `${detailRow.deliveryId} · #${detailRow.attemptNo ?? '—'}` }}</span>
+          </template>
+          <span v-else>—</span>
         </n-descriptions-item>
       </n-descriptions>
     </n-drawer-content>
@@ -178,7 +209,12 @@ const targetColumns = computed<DataTableColumns<OutboundTarget>>(() => [
   <n-drawer v-model:show="showTargets" :width="860" placement="right">
     <n-drawer-content :title="t('integration.outboundLog.targetsTitle')" closable>
       <n-alert type="info" :show-icon="false" style="margin-bottom: 12px">{{ t('integration.outboundLog.targetsHint') }}</n-alert>
-      <n-data-table :columns="targetColumns" :data="targets" :loading="targetsLoading" :row-key="(r: OutboundTarget) => r.name ?? ''" size="small" />
+      <n-result v-if="targetsError" status="error" size="small" :title="t('integration.outboundLog.targetsLoadFailed')" :description="targetsError">
+        <template #footer>
+          <n-button type="primary" @click="loadTargets">{{ t('integration.outboundLog.retry') }}</n-button>
+        </template>
+      </n-result>
+      <n-data-table v-else :columns="targetColumns" :data="targets" :loading="targetsLoading" :row-key="(r: OutboundTarget) => r.name ?? ''" size="small" />
     </n-drawer-content>
   </n-drawer>
 </template>
