@@ -91,10 +91,58 @@ public class WfReplayMonitorTests
         Assert.Equal(0, detail.GetProperty("code").GetInt32());
         var data = detail.GetProperty("data");
         var visited = NodeIds(data.GetProperty("visitedNodeIds"));
+        Assert.Contains("start", visited);
         Assert.Contains("node1", visited);
         Assert.DoesNotContain("node2", visited);
         var current = NodeIds(data.GetProperty("currentNodeIds"));
         Assert.Contains("node1", current);
+    }
+
+    [Fact]
+    public async Task Take_back_clears_recalled_downstream_node_from_visited_and_mine_reports_current_node()
+    {
+        using var f = new WorkflowAppFactory();
+        var admin = await ClientFor(f, "superAdmin");
+        await AddUser(admin, "wf-replay-tb-starter");
+        var aId = await AddUser(admin, "wf-replay-tb-a");
+        var bId = await AddUser(admin, "wf-replay-tb-b");
+        var definitionId = await Publish(admin, "回放-拿回与当前节点", TwoNodeReturnModel(aId, bId));
+
+        var starter = await ClientFor(f, "wf-replay-tb-starter");
+        var a = await ClientFor(f, "wf-replay-tb-a");
+
+        var start = await PostEnvelope(starter, "/api/v1/workflow/instance/start", new { definitionId });
+        var instanceId = start.GetProperty("data").GetProperty("instanceId").GetInt64();
+        var task1Id = start.GetProperty("data").GetProperty("createdTaskId").GetInt64();
+
+        var approve1 = await PostEnvelope(a, "/api/v1/workflow/task/approve", new { taskId = task1Id });
+        var task2Id = approve1.GetProperty("data").GetProperty("createdTaskId").GetInt64();
+
+        var mineBefore = await GetEnvelope(starter, "/api/v1/workflow/instance/page?Current=1&Size=20");
+        var rowBefore = Assert.Single(
+            mineBefore.GetProperty("data").GetProperty("items").EnumerateArray(),
+            i => i.GetProperty("id").GetInt64() == instanceId);
+        Assert.Contains("node2", rowBefore.GetProperty("currentNodeSummary").GetString());
+        Assert.Contains("wf-replay-tb-b", rowBefore.GetProperty("currentNodeSummary").GetString());
+
+        // 用 superAdmin 授权或直接让超管作 node1 审批人不可省，此处直接给角色 2 授 take-back 或由 superAdmin 测:
+        var tb = await PostEnvelope(admin, "/api/v1/workflow/definition/add", new { name = "tmp", model = TwoNodeReturnModel(1, bId) });
+        var def2 = tb.GetProperty("data").GetInt64();
+        await PostEnvelope(admin, "/api/v1/workflow/definition/publish", new { id = def2 });
+        var s2 = await PostEnvelope(starter, "/api/v1/workflow/instance/start", new { definitionId = def2 });
+        var inst2 = s2.GetProperty("data").GetProperty("instanceId").GetInt64();
+        var t1 = s2.GetProperty("data").GetProperty("createdTaskId").GetInt64();
+        var ap1 = await PostEnvelope(admin, "/api/v1/workflow/task/approve", new { taskId = t1 });
+        var t2 = ap1.GetProperty("data").GetProperty("createdTaskId").GetInt64();
+        var taken = await PostEnvelope(admin, "/api/v1/workflow/task/take-back",
+            new { taskId = t2, requestId = "tb-replay-1" });
+        Assert.Equal(0, taken.GetProperty("code").GetInt32());
+
+        var detail = await GetEnvelope(starter, $"/api/v1/workflow/instance/{inst2}");
+        var visited = NodeIds(detail.GetProperty("data").GetProperty("visitedNodeIds"));
+        Assert.Contains("start", visited);
+        Assert.Contains("node1", visited);
+        Assert.DoesNotContain("node2", visited);
     }
 
     /// <summary>

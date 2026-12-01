@@ -14,8 +14,10 @@ internal static class WfRuntimePause
     public static Snapshot Describe(
         WfModel? model,
         IEnumerable<WfToken> tokens,
-        IEnumerable<(long TokenId, string NodeId)> tasks)
+        IEnumerable<(long TokenId, string NodeId)> tasks,
+        bool returnedAwaitingResubmit = false)
     {
+        var tokenList = tokens as IReadOnlyList<WfToken> ?? tokens.ToList();
         var taskList = tasks.ToList();
         var taskTokenIds = taskList.Select(task => task.TokenId).ToHashSet();
         var current = taskList
@@ -26,8 +28,9 @@ internal static class WfRuntimePause
         var blocked = new List<string>();
         var returned = false;
         var index = model is null ? null : WfModelIndex.Build(model);
+        var isPausedReturn = returnedAwaitingResubmit && CanWaitForResubmit(tokenList, taskList.Count > 0);
 
-        foreach (var token in tokens)
+        foreach (var token in tokenList)
         {
             if (token.Status != WfTokenStatus.Active || taskTokenIds.Contains(token.Id))
                 continue;
@@ -37,7 +40,7 @@ internal static class WfRuntimePause
                 current.Add(token.NodeId);
 
             var type = index?.Find(token.NodeId)?.Type;
-            if (type == WfNodeType.Start)
+            if (type == WfNodeType.Start || isPausedReturn)
                 returned = true;
             else
                 blocked.Add(token.NodeId);
@@ -48,6 +51,47 @@ internal static class WfRuntimePause
             blocked.Distinct(StringComparer.Ordinal).ToList(),
             returned,
             taskList.Count > 0);
+    }
+
+    /// <summary>
+    /// 判定实例当前是否处于「主动退回后暂停、等待发起人重提」态（即便退回目标是非 start 的中间审批节点）。
+    /// </summary>
+    public static bool IsReturnedAwaitingResubmit(
+        IEnumerable<WfHistory> events,
+        IReadOnlyList<WfToken> tokens,
+        bool hasOpenTask)
+    {
+        if (!CanWaitForResubmit(tokens, hasOpenTask))
+            return false;
+
+        WfHistoryEventType? latest = null;
+        foreach (var item in events)
+        {
+            if (item.EventType is WfHistoryEventType.TaskReturned or WfHistoryEventType.InstanceResubmitted)
+                latest = item.EventType;
+        }
+
+        return latest == WfHistoryEventType.TaskReturned;
+    }
+
+    private static bool CanWaitForResubmit(IReadOnlyList<WfToken> tokens, bool hasOpenTask)
+    {
+        if (hasOpenTask)
+            return false;
+
+        WfToken? active = null;
+        foreach (var token in tokens)
+        {
+            if (token.Status == WfTokenStatus.WaitingJoin)
+                return false;
+            if (token.Status != WfTokenStatus.Active)
+                continue;
+            if (active is not null || token.ParentTokenId is not null || token.ForkId is not null)
+                return false;
+            active = token;
+        }
+
+        return active is not null;
     }
 
     /// <summary>审批节点的空人策略最终是阻断(含未配置转交人的转交)。</summary>

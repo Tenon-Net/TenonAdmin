@@ -6357,6 +6357,7 @@ export interface paths {
                 query?: {
                     DefinitionId?: null | number | string;
                     OnlyUnread?: boolean;
+                    BusinessKey?: string;
                     Current?: number | string;
                     Size?: number | string;
                     SortField?: string;
@@ -7462,6 +7463,7 @@ export interface paths {
             parameters: {
                 query?: {
                     DefinitionId?: null | number | string;
+                    BusinessKey?: string;
                     Current?: number | string;
                     Size?: number | string;
                     SortField?: string;
@@ -7505,6 +7507,7 @@ export interface paths {
             parameters: {
                 query?: {
                     DefinitionId?: null | number | string;
+                    BusinessKey?: string;
                     Current?: number | string;
                     Size?: number | string;
                     SortField?: string;
@@ -14573,6 +14576,7 @@ export interface components {
             blockedNodeIds?: string[];
             returnedToStarter?: boolean;
             hasPendingTask?: boolean;
+            currentNodeSummary?: null | string;
         };
         WfInstanceResubmitInput: {
             /** Format: int64 */

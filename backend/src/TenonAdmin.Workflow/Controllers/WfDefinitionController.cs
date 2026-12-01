@@ -10,6 +10,7 @@ namespace TenonAdmin.Workflow;
 /// </summary>
 [ApiController]
 [Route("api/v1/workflow/definition")]
+[ActiveSession]
 public class WfDefinitionController(IWfDefinitionService definitionService) : ControllerBase
 {
     /// <summary>分页查询流程定义</summary>

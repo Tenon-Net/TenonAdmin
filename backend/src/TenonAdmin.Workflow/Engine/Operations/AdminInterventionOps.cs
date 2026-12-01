@@ -51,6 +51,43 @@ internal static class AdminIntervention
 
     internal static string NodeName(WfNode node) =>
         string.IsNullOrWhiteSpace(node.Name) ? node.Id : node.Name;
+
+    internal static bool CanInterveneBlockedNode(WfNodeType type) =>
+        type is WfNodeType.Approval or WfNodeType.Webhook or WfNodeType.AiDecision;
+
+    internal static async Task EnsureNotReturnedAwaitingResubmitAsync(
+        WfExecutionContext ctx,
+        CancellationToken cancellationToken)
+    {
+        var tokens = await ctx.Db.Queryable<WfToken>()
+            .Where(t => t.InstanceId == ctx.Instance.Id)
+            .ToListAsync(cancellationToken);
+        var lifecycle = await ctx.Db.Queryable<WfHistory>()
+            .Where(h => h.InstanceId == ctx.Instance.Id
+                        && (h.EventType == WfHistoryEventType.TaskReturned
+                            || h.EventType == WfHistoryEventType.InstanceResubmitted))
+            .OrderBy(h => h.Sequence, OrderByType.Asc)
+            .OrderBy(h => h.CreateTime, OrderByType.Asc)
+            .OrderBy(h => h.Id, OrderByType.Asc)
+            .ToListAsync(cancellationToken);
+        if (WfRuntimePause.IsReturnedAwaitingResubmit(lifecycle, tokens, hasOpenTask: false))
+            throw Denied("returnedAwaitingResubmit");
+    }
+
+    internal static async Task EnsureNoActiveExecutionAsync(
+        WfExecutionContext ctx,
+        CancellationToken cancellationToken)
+    {
+        var hasActiveExecution = await ctx.Db.Queryable<WfNodeExecution>()
+            .Where(e => e.InstanceId == ctx.Instance.Id
+                        && e.TokenId == ctx.Token.Id
+                        && (e.Status == WfNodeExecutionStatus.Pending
+                            || e.Status == WfNodeExecutionStatus.RetryScheduled
+                            || e.Status == WfNodeExecutionStatus.Running))
+            .AnyAsync(cancellationToken);
+        if (hasActiveExecution)
+            throw Denied("executionStillActive");
+    }
 }
 
 /// <summary>
@@ -80,9 +117,12 @@ public class AdminForceTransferOp(long toUserId, string? reason) : IWfOperation
             .FirstAsync(cancellationToken);
         if (task is null)
         {
-            if (node.Type != WfNodeType.Approval)
+            if (!AdminIntervention.CanInterveneBlockedNode(node.Type))
                 throw AdminIntervention.Denied("notApprovalNode");
+            await AdminIntervention.EnsureNotReturnedAwaitingResubmitAsync(ctx, cancellationToken);
+            await AdminIntervention.EnsureNoActiveExecutionAsync(ctx, cancellationToken);
             await ctx.ClaimTokenAsync(WfTokenStatus.Active, cancellationToken);
+            await AdminIntervention.EnsureNoActiveExecutionAsync(ctx, cancellationToken);
             task = await ctx.Db.Queryable<WfTask>()
                 .Where(t => t.InstanceId == ctx.Instance.Id && t.TokenId == ctx.Token.Id)
                 .FirstAsync(cancellationToken);
@@ -364,7 +404,7 @@ public class AdminSkipNodeOp(string? reason) : IWfOperation
         var node = ctx.FindNode(ctx.Token.NodeId)
                    ?? throw WorkflowErrorCode.Exception(WorkflowErrorCode.ModelInvalid,
                        new Dictionary<string, object?> { ["nodeId"] = ctx.Token.NodeId });
-        if (node.Type != WfNodeType.Approval)
+        if (!AdminIntervention.CanInterveneBlockedNode(node.Type))
             throw AdminIntervention.Denied("notApprovalNode");
 
         var hasTask = await ctx.Db.Queryable<WfTask>()
@@ -373,8 +413,12 @@ public class AdminSkipNodeOp(string? reason) : IWfOperation
         if (hasTask)
             throw AdminIntervention.Denied("taskStillOpen");
 
+        await AdminIntervention.EnsureNotReturnedAwaitingResubmitAsync(ctx, cancellationToken);
+        await AdminIntervention.EnsureNoActiveExecutionAsync(ctx, cancellationToken);
+
         ctx.CurrentNode = node;
         await ctx.ClaimTokenAsync(WfTokenStatus.Active, cancellationToken);
+        await AdminIntervention.EnsureNoActiveExecutionAsync(ctx, cancellationToken);
 
         var nodeName = AdminIntervention.NodeName(node);
         await ctx.Db.Insertable(new WfHisTask

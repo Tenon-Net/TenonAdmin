@@ -265,66 +265,31 @@ public class WfInstanceService(
             }
         }
 
-        List<long>? actorInstanceIds = null;
-        if (input.ActorUserId is > 0)
-        {
-            var pendingTaskIds = await actors.AsQueryable()
-                .Where(a => a.UserId == input.ActorUserId.Value
-                            && a.ActorType == WfActorType.Approver
-                            && a.Status == WfActorStatus.Pending)
-                .Select(a => a.TaskId)
-                .ToListAsync();
-            var pendingIds = pendingTaskIds.Count == 0
-                ? []
-                : await tasks.AsQueryable()
-                    .Where(t => pendingTaskIds.Contains(t.Id))
-                    .Select(t => t.InstanceId)
-                    .ToListAsync();
-            var hisIds = await hisTasks.AsQueryable()
-                .Where(h => h.UserId == input.ActorUserId.Value)
-                .Select(h => h.InstanceId)
-                .ToListAsync();
-            actorInstanceIds = pendingIds.Union(hisIds).Distinct().ToList();
-            if (actorInstanceIds.Count == 0)
-            {
-                return new PagedList<WfInstanceListItemOutput>
-                {
-                    Current = input.Current <= 0 ? 1 : input.Current,
-                    Size = input.Size <= 0 ? 20 : input.Size,
-                    Total = 0,
-                    Items = [],
-                };
-            }
-        }
+        var actorId = input.ActorUserId.GetValueOrDefault();
+        var ccId = input.CcUserId.GetValueOrDefault();
+        var businessKey = string.IsNullOrWhiteSpace(input.BusinessKey) ? null : input.BusinessKey.Trim();
 
-        List<long>? ccInstanceIds = null;
-        if (input.CcUserId is > 0)
-        {
-            ccInstanceIds = await ccs.AsQueryable()
-                .Where(c => c.UserId == input.CcUserId.Value)
-                .Select(c => c.InstanceId)
-                .Distinct()
-                .ToListAsync();
-            if (ccInstanceIds.Count == 0)
-            {
-                return new PagedList<WfInstanceListItemOutput>
-                {
-                    Current = input.Current <= 0 ? 1 : input.Current,
-                    Size = input.Size <= 0 ? 20 : input.Size,
-                    Total = 0,
-                    Items = [],
-                };
-            }
-        }
-
-        // 不 ClearFilter<IOrgScoped>:监控叠在现有机构范围上,参与条件是业务谓词。
+        // 不 ClearFilter<IOrgScoped>:监控叠在现有机构范围上,参与条件通过 EXISTS 子查询过滤避免 IN 参数上限爆炸。
         var page = await instances.AsQueryable()
             .WhereIF(input.StarterUserId is > 0, i => i.StarterUserId == input.StarterUserId!.Value)
-            .WhereIF(actorInstanceIds is not null, i => actorInstanceIds!.Contains(i.Id))
-            .WhereIF(ccInstanceIds is not null, i => ccInstanceIds!.Contains(i.Id))
+            .WhereIF(actorId > 0, i =>
+                SqlFunc.Subqueryable<WfHisTask>()
+                    .Where(h => h.InstanceId == i.Id && h.UserId == actorId)
+                    .Any()
+                || SqlFunc.Subqueryable<WfTask>()
+                    .InnerJoin<WfTaskActor>((t, a) => t.Id == a.TaskId)
+                    .Where((t, a) => t.InstanceId == i.Id
+                                     && a.UserId == actorId
+                                     && a.ActorType == WfActorType.Approver
+                                     && a.Status == WfActorStatus.Pending)
+                    .Any())
+            .WhereIF(ccId > 0, i =>
+                SqlFunc.Subqueryable<WfCc>()
+                    .Where(c => c.InstanceId == i.Id && c.UserId == ccId)
+                    .Any())
             .WhereIF(input.Status.HasValue, i => i.Status == input.Status!.Value)
             .WhereIF(versionIds is not null, i => versionIds!.Contains(i.DefinitionVersionId))
-            .WhereIF(!string.IsNullOrWhiteSpace(input.BusinessKey), i => i.BusinessKey == input.BusinessKey)
+            .WhereIF(businessKey is not null, i => i.BusinessKey == businessKey)
             .ToPagedListAsync(input, q => q.OrderBy(i => i.Id, OrderByType.Desc));
 
         return await MapInstancePageAsync(page, cancellationToken);
@@ -405,10 +370,13 @@ public class WfInstanceService(
                 .OrderBy(arm => arm.ForkId, OrderByType.Asc)
                 .OrderBy(arm => arm.ArmId, OrderByType.Asc)
                 .ToListAsync();
+        var isReturnedAwaitingResubmit = instance.Status == WfInstanceStatus.Running
+            && WfRuntimePause.IsReturnedAwaitingResubmit(events, runtimeTokens, currentTasks.Count > 0);
         var pause = WfRuntimePause.Describe(
             model,
             runtimeTokens,
-            currentTasks.Select(task => (task.TokenId, task.NodeId)));
+            currentTasks.Select(task => (task.TokenId, task.NodeId)),
+            isReturnedAwaitingResubmit);
         var currentNodeIds = pause.CurrentNodeIds.ToList();
         long? currentTaskId = currentTasks.Count > 0 ? currentTasks[0].Id : null;
 
@@ -700,18 +668,17 @@ public class WfInstanceService(
         cancellationToken.ThrowIfCancellationRequested();
         if (userId <= 0) return;
 
-        var unread = await ccs.AsQueryable()
+        var unreadIds = await ccs.AsQueryable()
             .Where(c => c.InstanceId == instanceId && c.UserId == userId && c.IsRead == false)
+            .Select(c => c.Id)
             .ToListAsync();
-        if (unread.Count == 0) return;
+        if (unreadIds.Count == 0) return;
 
-        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-        foreach (var row in unread)
-        {
-            row.IsRead = true;
-            row.ReadTime = now;
-            await ccs.UpdateAsync(row);
-        }
+        var now = (timeProvider ?? TimeProvider.System).GetLocalNow().DateTime;
+        await ccs.Db.Updateable<WfCc>()
+            .SetColumns(c => new WfCc { IsRead = true, ReadTime = now })
+            .Where(c => unreadIds.Contains(c.Id))
+            .ExecuteCommandAsync(cancellationToken);
     }
 
     /// <summary>按 Id 取实例;不存在抛 <see cref="WorkflowErrorCode.InstanceNotFound"/>。</summary>
@@ -757,38 +724,112 @@ public class WfInstanceService(
                 .ToListAsync())
             .ToDictionary(d => d.Id);
 
-        var starterNames = await WfListText.UserNamesAsync(
-            instances.Db, page.Items.Select(i => i.StarterUserId), cancellationToken);
-
         var instanceIds = page.Items.Select(i => i.Id).ToList();
         var tokenRows = await instances.Db.Queryable<WfToken>()
             .Where(token => instanceIds.Contains(token.InstanceId))
             .ToListAsync(cancellationToken);
         var taskRows = await tasks.AsQueryable()
             .Where(task => instanceIds.Contains(task.InstanceId))
-            .Select(task => new { task.InstanceId, task.TokenId, task.NodeId })
+            .Select(task => new { task.Id, task.InstanceId, task.TokenId, task.NodeId })
             .ToListAsync(cancellationToken);
+        var openTaskIds = taskRows.Select(t => t.Id).ToList();
+        var pendingActorRows = openTaskIds.Count == 0
+            ? []
+            : await actors.AsQueryable()
+                .Where(a => openTaskIds.Contains(a.TaskId)
+                            && a.ActorType == WfActorType.Approver
+                            && a.Status == WfActorStatus.Pending)
+                .OrderBy(a => a.Sort, OrderByType.Asc)
+                .OrderBy(a => a.Id, OrderByType.Asc)
+                .Select(a => new { a.TaskId, a.UserId })
+                .ToListAsync(cancellationToken);
+        var runningIds = page.Items
+            .Where(i => i.Status == WfInstanceStatus.Running)
+            .Select(i => i.Id)
+            .ToList();
+        var lifecycleRows = runningIds.Count == 0
+            ? []
+            : await histories.AsQueryable()
+                .Where(h => runningIds.Contains(h.InstanceId)
+                            && (h.EventType == WfHistoryEventType.TaskReturned
+                                || h.EventType == WfHistoryEventType.InstanceResubmitted))
+                .OrderBy(h => h.Sequence, OrderByType.Asc)
+                .OrderBy(h => h.CreateTime, OrderByType.Asc)
+                .OrderBy(h => h.Id, OrderByType.Asc)
+                .ToListAsync(cancellationToken);
+
+        var userNames = await WfListText.UserNamesAsync(
+            instances.Db,
+            page.Items.Select(i => i.StarterUserId).Concat(pendingActorRows.Select(a => a.UserId)),
+            cancellationToken);
+
+        var parsedModels = new Dictionary<long, (WfModel? Model, WfModelIndex? Index)>();
+        foreach (var verRow in versionRows)
+        {
+            var parsed = WfModelJson.Deserialize(verRow.ModelJson);
+            parsedModels[verRow.Id] = (parsed, parsed is null ? null : WfModelIndex.Build(parsed));
+        }
+
+        var tokensByInstance = tokenRows.ToLookup(t => t.InstanceId);
+        var tasksByInstance = taskRows.ToLookup(t => t.InstanceId);
+        var actorsByTask = pendingActorRows.ToLookup(a => a.TaskId, a => a.UserId);
+        var lifecycleByInstance = lifecycleRows.ToLookup(h => h.InstanceId);
 
         var items = page.Items.Select(i =>
         {
             versionMap.TryGetValue(i.DefinitionVersionId, out var ver);
+            parsedModels.TryGetValue(i.DefinitionVersionId, out var cached);
             var defName = "";
             var defId = 0L;
             var verNo = 0;
-            WfModel? model = null;
+            var model = cached.Model;
             if (ver is not null)
             {
                 defId = ver.DefinitionId;
                 verNo = ver.Version;
                 if (defMap.TryGetValue(ver.DefinitionId, out var def))
                     defName = def.Name;
-                model = WfModelJson.Deserialize(ver.ModelJson);
             }
 
+            var instTokens = tokensByInstance[i.Id].ToList();
+            var instTasks = tasksByInstance[i.Id].ToList();
+            var isReturned = i.Status == WfInstanceStatus.Running
+                && WfRuntimePause.IsReturnedAwaitingResubmit(lifecycleByInstance[i.Id], instTokens, instTasks.Count > 0);
             var pause = WfRuntimePause.Describe(
                 model,
-                tokenRows.Where(token => token.InstanceId == i.Id),
-                taskRows.Where(task => task.InstanceId == i.Id).Select(task => (task.TokenId, task.NodeId)));
+                instTokens,
+                instTasks.Select(task => (task.TokenId, task.NodeId)),
+                isReturned);
+
+            string? currentNodeSummary = null;
+            if (i.Status == WfInstanceStatus.Running)
+            {
+                if (instTasks.Count > 0)
+                {
+                    var parts = instTasks.Select(task =>
+                    {
+                        var nodeTitle = cached.Index?.Find(task.NodeId)?.Name?.Trim();
+                        if (string.IsNullOrEmpty(nodeTitle))
+                            nodeTitle = task.NodeId;
+                        var names = actorsByTask[task.Id]
+                            .Select(uid => userNames.GetValueOrDefault(uid) ?? $"#{uid}")
+                            .Distinct(StringComparer.Ordinal)
+                            .ToList();
+                        return names.Count > 0 ? $"{nodeTitle}：{string.Join("、", names)}" : nodeTitle;
+                    }).Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+                    if (parts.Count > 0)
+                        currentNodeSummary = string.Join("；", parts);
+                }
+                else if (pause.CurrentNodeIds.Count > 0)
+                {
+                    var names = pause.CurrentNodeIds
+                        .Select(nodeId => cached.Index?.Find(nodeId)?.Name?.Trim() is { Length: > 0 } n ? n : nodeId)
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .ToList();
+                    if (names.Count > 0)
+                        currentNodeSummary = string.Join("；", names);
+                }
+            }
 
             return new WfInstanceListItemOutput
             {
@@ -800,12 +841,13 @@ public class WfInstanceService(
                 Status = i.Status,
                 VariablesJson = model?.FormSchema is null ? i.VariablesJson : null,
                 StarterUserId = i.StarterUserId,
-                StarterName = starterNames.GetValueOrDefault(i.StarterUserId),
+                StarterName = userNames.GetValueOrDefault(i.StarterUserId),
                 Summary = WfListText.Summarize(model, i.VariablesJson),
                 CreateTime = i.CreateTime,
                 BlockedNodeIds = pause.BlockedNodeIds,
                 ReturnedToStarter = pause.ReturnedToStarter,
                 HasPendingTask = pause.HasPendingTask,
+                CurrentNodeSummary = currentNodeSummary,
             };
         }).ToList();
 
@@ -1120,26 +1162,129 @@ public class WfInstanceService(
     /// </summary>
     protected virtual IReadOnlyList<string> CollectVisitedNodeIds(IReadOnlyList<WfHistory> events)
     {
-        var cutoff = -1;
-        for (var i = 0; i < events.Count; i++)
+        var pathsByToken = new Dictionary<long, List<string>>();
+        var tokenOrder = new List<long>();
+
+        List<string> PathFor(long tokenId)
         {
-            var t = events[i].EventType;
-            if (t is WfHistoryEventType.RejectRouted
-                or WfHistoryEventType.TaskReturned
-                or WfHistoryEventType.InstanceResubmitted)
+            if (!pathsByToken.TryGetValue(tokenId, out var list))
             {
-                cutoff = i;
+                list = [];
+                pathsByToken[tokenId] = list;
+                tokenOrder.Add(tokenId);
+            }
+
+            return list;
+        }
+
+        static string? ExtractPayloadString(string? payloadJson, string propertyName)
+        {
+            if (string.IsNullOrWhiteSpace(payloadJson))
+                return null;
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(payloadJson);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty(propertyName, out var prop)
+                    && prop.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    return prop.GetString();
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+            }
+
+            return null;
+        }
+
+        static long? ExtractPayloadInt64(string? payloadJson, string propertyName)
+        {
+            if (string.IsNullOrWhiteSpace(payloadJson))
+                return null;
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(payloadJson);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty(propertyName, out var prop)
+                    && prop.TryGetInt64(out var val))
+                {
+                    return val;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+            }
+
+            return null;
+        }
+
+        foreach (var e in events)
+        {
+            var tokenKey = e.TokenId ?? 0;
+            switch (e.EventType)
+            {
+                case WfHistoryEventType.TaskReturned:
+                case WfHistoryEventType.InstanceResubmitted:
+                    pathsByToken.Clear();
+                    tokenOrder.Clear();
+                    break;
+
+                case WfHistoryEventType.ParallelCancelled:
+                {
+                    var childTokenId = ExtractPayloadInt64(e.PayloadJson, "childTokenId");
+                    if (childTokenId.HasValue)
+                        pathsByToken.Remove(childTokenId.Value);
+                    break;
+                }
+
+                case WfHistoryEventType.TakeBack:
+                {
+                    var targetId = ExtractPayloadString(e.PayloadJson, "targetNodeId") ?? e.NodeId;
+                    var path = PathFor(tokenKey);
+                    var idx = string.IsNullOrWhiteSpace(targetId) ? -1 : path.IndexOf(targetId);
+                    if (idx >= 0)
+                        path.RemoveRange(idx, path.Count - idx);
+                    else
+                        path.Clear();
+                    break;
+                }
+
+                case WfHistoryEventType.RejectRouted:
+                {
+                    var targetId = ExtractPayloadString(e.PayloadJson, "targetNodeId");
+                    var path = PathFor(tokenKey);
+                    var idx = string.IsNullOrWhiteSpace(targetId) ? -1 : path.IndexOf(targetId);
+                    if (idx >= 0)
+                        path.RemoveRange(idx, path.Count - idx);
+                    else
+                        path.Clear();
+                    break;
+                }
+
+                case WfHistoryEventType.NodeEnter:
+                {
+                    if (string.IsNullOrWhiteSpace(e.NodeId))
+                        break;
+                    var path = PathFor(tokenKey);
+                    if (!path.Contains(e.NodeId, StringComparer.Ordinal))
+                        path.Add(e.NodeId);
+                    break;
+                }
             }
         }
 
         var visited = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (var i = cutoff + 1; i < events.Count; i++)
+        foreach (var tokenId in tokenOrder)
         {
-            if (events[i].EventType != WfHistoryEventType.NodeEnter) continue;
-            var nodeId = events[i].NodeId;
-            if (string.IsNullOrWhiteSpace(nodeId) || !seen.Add(nodeId)) continue;
-            visited.Add(nodeId);
+            if (!pathsByToken.TryGetValue(tokenId, out var path))
+                continue;
+            foreach (var nodeId in path)
+            {
+                if (seen.Add(nodeId))
+                    visited.Add(nodeId);
+            }
         }
 
         return visited;

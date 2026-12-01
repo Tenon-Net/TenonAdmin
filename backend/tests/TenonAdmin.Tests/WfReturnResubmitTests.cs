@@ -63,9 +63,29 @@ public class WfReturnResubmitTests
 
         var detail = await GetEnvelope(starter, $"/api/v1/workflow/instance/{instanceId}");
         Assert.Equal(0, detail.GetProperty("code").GetInt32());
+        Assert.True(detail.GetProperty("data").GetProperty("returnedToStarter").GetBoolean());
+        Assert.Empty(detail.GetProperty("data").GetProperty("blockedNodeIds").EnumerateArray());
         var hisTasks = detail.GetProperty("data").GetProperty("hisTasks").EnumerateArray().ToList();
         Assert.Contains(hisTasks, h =>
             h.GetProperty("userId").GetInt64() == bId && h.GetProperty("action").GetInt32() == (int)WfTaskAction.Return);
+
+        var mine = await GetEnvelope(starter, "/api/v1/workflow/instance/page?Current=1&Size=20");
+        var mineRow = Assert.Single(
+            mine.GetProperty("data").GetProperty("items").EnumerateArray(),
+            i => i.GetProperty("id").GetInt64() == instanceId);
+        Assert.True(mineRow.GetProperty("returnedToStarter").GetBoolean());
+        Assert.Empty(mineRow.GetProperty("blockedNodeIds").EnumerateArray());
+
+        // 退回到中间审批节点等待发起人重提时,管理员不得误当空人阻断直接跳过或强制转办。
+        var skipDenied = await PostEnvelope(admin, "/api/v1/workflow/instance/skip",
+            new { instanceId, reason = "误当阻断跳过" });
+        Assert.Equal(WorkflowErrorCode.AdminInterventionNotAllowed, skipDenied.GetProperty("code").GetInt32());
+        Assert.Equal("returnedAwaitingResubmit", skipDenied.GetProperty("args").GetProperty("reason").GetString());
+
+        var transferDenied = await PostEnvelope(admin, "/api/v1/workflow/instance/force-transfer",
+            new { instanceId, toUserId = aId, reason = "误当阻断转办" });
+        Assert.Equal(WorkflowErrorCode.AdminInterventionNotAllowed, transferDenied.GetProperty("code").GetInt32());
+        Assert.Equal("returnedAwaitingResubmit", transferDenied.GetProperty("args").GetProperty("reason").GetString());
 
         // 历史事件载荷里的目标节点(前端「退回到了哪一步」的唯一数据源)。
         Assert.Equal("node1", await ReturnedTargetNodeId(starter, instanceId));

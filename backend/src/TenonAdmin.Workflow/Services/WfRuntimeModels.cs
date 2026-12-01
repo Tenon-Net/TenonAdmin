@@ -141,6 +141,9 @@ public record WfInstanceMonitorPageInput : WfInstancePageInput
 public record WfTaskPageInput : PageInputBase
 {
     public long? DefinitionId { get; init; }
+
+    /// <summary>业务单据键模糊/精确匹配(可选)。</summary>
+    public string? BusinessKey { get; init; }
 }
 
 /// <summary>我的抄送分页查询(当前用户)。</summary>
@@ -150,6 +153,9 @@ public record WfCcPageInput : PageInputBase
 
     /// <summary>只看未读;缺省=全部。</summary>
     public bool? OnlyUnread { get; init; }
+
+    /// <summary>业务单据键匹配(可选)。</summary>
+    public string? BusinessKey { get; init; }
 }
 
 /// <summary>抄送标已读入参。</summary>
@@ -326,6 +332,9 @@ public record WfInstanceListItemOutput
 
     /// <summary>仍有待办。与阻断节点同时为真表示只有部分节点停住。</summary>
     public bool HasPendingTask { get; init; }
+
+    /// <summary>运行中实例当前所在节点及待办审批人摘要(如「财务审批：李四」);已完结实例为空。</summary>
+    public string? CurrentNodeSummary { get; init; }
 }
 
 /// <summary>
@@ -410,7 +419,7 @@ public record WfHistoryItemOutput
     public string? NodeId { get; init; }
     public long? TokenId { get; init; }
     public long? NodeVisitId { get; init; }
-    /// <summary>历史内部载荷不属于运行时读取契约，始终为空。</summary>
+    /// <summary>经安全白名单裁剪的历史事件公开载荷(如退回目标节点等);无公开字段时为空。</summary>
     public string? PayloadJson { get; init; }
     public DateTime CreateTime { get; init; }
 }

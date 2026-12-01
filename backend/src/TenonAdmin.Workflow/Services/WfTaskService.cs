@@ -33,16 +33,30 @@ public class WfTaskService(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var scopedTaskIds = await ResolveTaskIdsByDefinitionAsync(input.DefinitionId, cancellationToken);
-        if (input.DefinitionId is > 0 && scopedTaskIds is { Count: 0 })
-            return EmptyTodoPage(input);
+        List<long>? versionIds = null;
+        if (input.DefinitionId is > 0)
+        {
+            versionIds = await versions.AsQueryable()
+                .Where(v => v.DefinitionId == input.DefinitionId.Value && v.Version >= 1)
+                .Select(v => v.Id)
+                .ToListAsync();
+            if (versionIds.Count == 0)
+                return EmptyTodoPage(input);
+        }
 
+        var businessKey = string.IsNullOrWhiteSpace(input.BusinessKey) ? null : input.BusinessKey.Trim();
         var actorPage = await actors.AsQueryable()
-            .Where(a => a.UserId == userId
-                        && a.ActorType == WfActorType.Approver
-                        && a.Status == WfActorStatus.Pending)
-            .WhereIF(scopedTaskIds is not null, a => scopedTaskIds!.Contains(a.TaskId))
-            .ToPagedListAsync(input, q => q.OrderBy(a => a.Id, OrderByType.Desc));
+            .ClearFilter<IOrgScoped>()
+            .InnerJoin<WfTask>((a, t) => a.TaskId == t.Id)
+            .InnerJoin<WfInstance>((a, t, i) => t.InstanceId == i.Id)
+            .Where((a, t, i) => a.UserId == userId
+                                && a.ActorType == WfActorType.Approver
+                                && a.Status == WfActorStatus.Pending)
+            .WhereIF(versionIds is not null, (a, t, i) => versionIds!.Contains(i.DefinitionVersionId))
+            .WhereIF(businessKey is not null, (a, t, i) => i.BusinessKey != null && i.BusinessKey.Contains(businessKey!))
+            .OrderBy((a, t, i) => a.Id, OrderByType.Desc)
+            .Select((a, t, i) => a)
+            .ToPagedListAsync(input.Current, input.Size);
 
         if (actorPage.Items.Count == 0)
         {
@@ -64,8 +78,8 @@ public class WfTaskService(
                 .Where(i => instanceIds.Contains(i.Id))
                 .ToListAsync())
             .ToDictionary(i => i.Id);
-        var versionIds = instanceMap.Values.Select(i => i.DefinitionVersionId).Distinct().ToList();
-        var versionMap = (await versions.AsQueryable().Where(v => versionIds.Contains(v.Id)).ToListAsync())
+        var pageVersionIds = instanceMap.Values.Select(i => i.DefinitionVersionId).Distinct().ToList();
+        var versionMap = (await versions.AsQueryable().Where(v => pageVersionIds.Contains(v.Id)).ToListAsync())
             .ToDictionary(v => v.Id);
         var defIds = versionMap.Values.Select(v => v.DefinitionId).Distinct().ToList();
         var defMap = (await definitions.AsQueryable()
@@ -73,7 +87,13 @@ public class WfTaskService(
                 .Where(d => defIds.Contains(d.Id))
                 .ToListAsync())
             .ToDictionary(d => d.Id);
-        var modelCache = new Dictionary<long, WfModelIndex?>();
+        var parsedModels = new Dictionary<long, (WfModel? Model, WfModelIndex? Index)>();
+        foreach (var (verId, verRow) in versionMap)
+        {
+            var parsed = WfModelJson.Deserialize(verRow.ModelJson);
+            parsedModels[verId] = (parsed, parsed is null ? null : WfModelIndex.Build(parsed));
+        }
+
         var starterNames = await WfListText.UserNamesAsync(
             instances.Db, instanceMap.Values.Select(i => i.StarterUserId), cancellationToken);
 
@@ -86,9 +106,13 @@ public class WfTaskService(
                 continue;
 
             versionMap.TryGetValue(instance.DefinitionVersionId, out var ver);
+            parsedModels.TryGetValue(instance.DefinitionVersionId, out var cached);
             var defId = ver?.DefinitionId ?? 0;
             var defName = defId > 0 && defMap.TryGetValue(defId, out var def) ? def.Name : "";
-            var visibleVariables = ProjectTaskVariables(ver, task.NodeId, instance.VariablesJson);
+            var node = cached.Index?.Find(task.NodeId);
+            var visibleVariables = ver is null
+                ? null
+                : WfFormRuntime.ProjectVisibleJson(cached.Model?.FormSchema, instance.VariablesJson, node?.Props?.FormPerms);
 
             items.Add(new WfTodoItemOutput
             {
@@ -96,7 +120,7 @@ public class WfTaskService(
                 ActorId = actor.Id,
                 InstanceId = instance.Id,
                 NodeId = task.NodeId,
-                NodeName = ResolveNodeNameCached(instance.DefinitionVersionId, task.NodeId, versionMap, modelCache),
+                NodeName = node?.Name,
                 SignMode = task.SignMode,
                 DueTime = task.DueTime,
                 DefinitionId = defId,
@@ -104,9 +128,7 @@ public class WfTaskService(
                 BusinessKey = instance.BusinessKey,
                 StarterUserId = instance.StarterUserId,
                 StarterName = starterNames.GetValueOrDefault(instance.StarterUserId),
-                Summary = WfListText.Summarize(
-                    ver is null ? null : WfModelJson.Deserialize(ver.ModelJson),
-                    visibleVariables),
+                Summary = WfListText.Summarize(cached.Model, visibleVariables),
                 VariablesJson = visibleVariables,
                 CreateTime = task.CreateTime,
             });
@@ -129,14 +151,27 @@ public class WfTaskService(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var scopedInstanceIds = await ResolveInstanceIdsByDefinitionAsync(input.DefinitionId, cancellationToken);
-        if (input.DefinitionId is > 0 && scopedInstanceIds is { Count: 0 })
-            return EmptyDonePage(input);
+        List<long>? versionIds = null;
+        if (input.DefinitionId is > 0)
+        {
+            versionIds = await versions.AsQueryable()
+                .Where(v => v.DefinitionId == input.DefinitionId.Value && v.Version >= 1)
+                .Select(v => v.Id)
+                .ToListAsync();
+            if (versionIds.Count == 0)
+                return EmptyDonePage(input);
+        }
 
+        var businessKey = string.IsNullOrWhiteSpace(input.BusinessKey) ? null : input.BusinessKey.Trim();
         var page = await hisTasks.AsQueryable()
-            .Where(h => h.UserId == userId)
-            .WhereIF(scopedInstanceIds is not null, h => scopedInstanceIds!.Contains(h.InstanceId))
-            .ToPagedListAsync(input, q => q.OrderBy(h => h.Id, OrderByType.Desc));
+            .ClearFilter<IOrgScoped>()
+            .InnerJoin<WfInstance>((h, i) => h.InstanceId == i.Id)
+            .Where((h, i) => h.UserId == userId)
+            .WhereIF(versionIds is not null, (h, i) => versionIds!.Contains(i.DefinitionVersionId))
+            .WhereIF(businessKey is not null, (h, i) => i.BusinessKey != null && i.BusinessKey.Contains(businessKey!))
+            .OrderBy((h, i) => h.Id, OrderByType.Desc)
+            .Select((h, i) => h)
+            .ToPagedListAsync(input.Current, input.Size);
 
         return await MapDonePageAsync(page, cancellationToken);
     }

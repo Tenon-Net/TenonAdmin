@@ -20,15 +20,28 @@ public class WfCcService(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var scopedInstanceIds = await ResolveInstanceIdsByDefinitionAsync(input.DefinitionId, cancellationToken);
-        if (input.DefinitionId is > 0 && scopedInstanceIds is { Count: 0 })
-            return EmptyPage(input);
+        List<long>? versionIds = null;
+        if (input.DefinitionId is > 0)
+        {
+            versionIds = await versions.AsQueryable()
+                .Where(v => v.DefinitionId == input.DefinitionId.Value && v.Version >= 1)
+                .Select(v => v.Id)
+                .ToListAsync();
+            if (versionIds.Count == 0)
+                return EmptyPage(input);
+        }
 
+        var businessKey = string.IsNullOrWhiteSpace(input.BusinessKey) ? null : input.BusinessKey.Trim();
         var page = await ccs.AsQueryable()
-            .Where(c => c.UserId == userId)
-            .WhereIF(input.OnlyUnread == true, c => c.IsRead == false)
-            .WhereIF(scopedInstanceIds is not null, c => scopedInstanceIds!.Contains(c.InstanceId))
-            .ToPagedListAsync(input, q => q.OrderBy(c => c.Id, OrderByType.Desc));
+            .ClearFilter<IOrgScoped>()
+            .InnerJoin<WfInstance>((c, i) => c.InstanceId == i.Id)
+            .Where((c, i) => c.UserId == userId)
+            .WhereIF(input.OnlyUnread == true, (c, i) => c.IsRead == false)
+            .WhereIF(versionIds is not null, (c, i) => versionIds!.Contains(i.DefinitionVersionId))
+            .WhereIF(businessKey is not null, (c, i) => i.BusinessKey != null && i.BusinessKey.Contains(businessKey!))
+            .OrderBy((c, i) => c.Id, OrderByType.Desc)
+            .Select((c, i) => c)
+            .ToPagedListAsync(input.Current, input.Size);
 
         return await MapPageAsync(page, cancellationToken);
     }
@@ -53,7 +66,7 @@ public class WfCcService(
             return;
 
         row.IsRead = true;
-        row.ReadTime = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        row.ReadTime = (timeProvider ?? TimeProvider.System).GetLocalNow().DateTime;
         await ccs.UpdateAsync(row);
     }
 

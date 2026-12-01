@@ -65,7 +65,7 @@ public interface IWfTaskService
 
     /// <summary>
     /// 催办:仅发起人可对当前待办的 Pending 办理人发起一次提醒。不推进 token、不改任何任务/实例状态,
-    /// 只追加一条 <see cref="WfHistoryEventType.TaskUrged"/> 历史事件并派发通知;可重复调用,无限流。
+    /// 只追加一条 <see cref="WfHistoryEventType.TaskUrged"/> 历史事件并派发通知;受冷却时间限流保护。
     /// </summary>
     Task UrgeAsync(
         long taskId,
