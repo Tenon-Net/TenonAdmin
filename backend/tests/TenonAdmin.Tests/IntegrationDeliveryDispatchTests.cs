@@ -956,6 +956,8 @@ public class IntegrationDeliveryDispatchTests(MockPartnerFixture mock) : IClassF
         Assert.Equal(2, summary.Scanned);
         Assert.Equal(DeliveryStatus.Succeeded, (await RowAsync(f, "fair-fast-1")).Status);
         Assert.Equal(DeliveryStatus.Succeeded, (await RowAsync(f, "fair-slow-1")).Status);
+        Assert.Equal(DeliveryStatus.Pending, (await RowAsync(f, "fair-slow-2")).Status);
+        Assert.Equal(DeliveryStatus.Pending, (await RowAsync(f, "fair-slow-3")).Status);
 
         // 2) 适配器忽视自身超时且超过 LeaseSeconds - 30(=2s):Dispatcher 级 leaseCts 强制取消并按 Unknown(lease_timeout) 收敛
         var stuckId = (await EnqueueAsync(f, "stuck-adapter", "stuck-lease")).Id;

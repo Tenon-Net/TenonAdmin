@@ -122,10 +122,12 @@ public class DeliveryDispatcher(
         var awaiting = DeliveryStatus.AwaitingConfirmation;
         var dispatching = DeliveryStatus.Dispatching;
         var fetchLimit = Math.Min(options.Delivery.BatchSize * 4, 200);
+        // 到期时刻相同则按 Id 先入先出。到期索引不含 Id，SQL Server 上并列记录的返回顺序不稳定。
         var raw = await db.Queryable<IntegrationDelivery>()
             .Where(d => ((d.Status == pending || d.Status == awaiting) && d.NextAttemptAtUtc <= nowUtc)
                 || (d.Status == dispatching && d.LeaseUntilUtc < nowUtc))
             .OrderBy(d => d.NextAttemptAtUtc)
+            .OrderBy(d => d.Id)
             .Take(fetchLimit)
             .ToListAsync(cancellationToken);
 
