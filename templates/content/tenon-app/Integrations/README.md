@@ -30,7 +30,7 @@ TenonAdmin__Integration__Outbound__Targets__partner__Secret=partner-secret dotne
 
 ### 开放接口
 
-1. 「接入应用」新增应用，打开「凭据」发放一条。完整凭据只显示这一次，形如 `tna_<keyId>.<secret>`。
+1. 「接入应用」新增应用（**需指定归属机构**，以便示例写入接口为新文档落库归属机构并满足机构范围校验），打开「凭据」发放一条。完整凭据只显示这一次，形如 `tna_<keyId>.<secret>`。
 2. 「授权与范围」勾选 `GET:/api/open/v1/sample-docs` 和 `POST:/api/open/v1/sample-docs`，给「机构」范围绑定可见机构。未勾选的端点一律拒绝。
 3. 调用：
 

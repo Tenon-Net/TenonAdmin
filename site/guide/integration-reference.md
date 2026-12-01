@@ -70,14 +70,18 @@ public sealed class PartnerScopePolicy(ISqlSugarClient db) : OpenApiDataScopePol
     public override string Name => "Ticket Partner";
 
     public override async Task<IReadOnlyList<OpenApiScopeOption>> ListOptionsAsync(
-        string? keyword, CancellationToken cancellationToken = default) =>
-        (await db.Queryable<PartnerTicket>()
+        string? keyword, CancellationToken cancellationToken = default)
+    {
+        var kw = keyword?.Trim();
+        return (await db.Queryable<PartnerTicket>()
+            .WhereIF(!string.IsNullOrEmpty(kw), t => t.PartnerCode.Contains(kw!))
             .Select(t => t.PartnerCode)
             .Distinct()
             .Take(200)
             .ToListAsync(cancellationToken))
-        .Select(code => new OpenApiScopeOption(code, code))
-        .ToList();
+            .Select(code => new OpenApiScopeOption(code, code))
+            .ToList();
+    }
 
     // The org dimension is denied by default; explicitly open it when the table is partitioned solely by the custom field
     protected override DataScopeResult ResolveKernelScope(OpenAppDataScope scope)
@@ -85,7 +89,7 @@ public sealed class PartnerScopePolicy(ISqlSugarClient db) : OpenApiDataScopePol
 }
 ```
 
-Register the policy as a collection service in `Program.cs` (registering duplicate `Key` values fails at startup):
+Register the policy as a collection service in `Program.cs` (when multiple policies share a `Key`, **the first registration wins**—register before `AddTenonAdminIntegration()` to override the built-in `org` policy; the reserved key `none` cannot be registered):
 
 ```csharp
 builder.Services.TryAddEnumerable(
@@ -373,6 +377,7 @@ All settings live under `TenonAdmin:Integration` and fall back to defaults when 
 | `Delivery:LeaseSeconds` | `120` | Dispatcher claim lease duration (seconds); **must exceed the longest outbound timeout + 30s safety margin** |
 | `Delivery:BackoffBaseSeconds` / `BackoffMaxSeconds` | `30` / `3600` | Exponential backoff base and ceiling (seconds) |
 | `Delivery:ConfirmPollSeconds` / `ConfirmDeadlineHours` | `60` / `72` | Polling interval (seconds) and confirmation wait deadline (hours) for async acceptance |
+| `Delivery:MaxConcurrency` | `4` | Max concurrent adapter groups per dispatch run (`1..32`; deliveries within the same adapter stay sequential; `1` runs purely sequentially) |
 
 Lease safety check: if an individual outbound call requests a timeout longer than `LeaseSeconds - 30`, the framework caps it automatically and logs a warning so the call never outlasts its lease and triggers overlapping recovery.
 

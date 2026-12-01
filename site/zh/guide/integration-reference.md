@@ -70,14 +70,18 @@ public sealed class PartnerScopePolicy(ISqlSugarClient db) : OpenApiDataScopePol
     public override string Name => "工单对接方";
 
     public override async Task<IReadOnlyList<OpenApiScopeOption>> ListOptionsAsync(
-        string? keyword, CancellationToken cancellationToken = default) =>
-        (await db.Queryable<PartnerTicket>()
+        string? keyword, CancellationToken cancellationToken = default)
+    {
+        var kw = keyword?.Trim();
+        return (await db.Queryable<PartnerTicket>()
+            .WhereIF(!string.IsNullOrEmpty(kw), t => t.PartnerCode.Contains(kw!))
             .Select(t => t.PartnerCode)
             .Distinct()
             .Take(200)
             .ToListAsync(cancellationToken))
-        .Select(code => new OpenApiScopeOption(code, code))
-        .ToList();
+            .Select(code => new OpenApiScopeOption(code, code))
+            .ToList();
+    }
 
     // 默认按拒绝处理机构维度；如果当前业务表完全由自定义字段隔离，显式放开即可
     protected override DataScopeResult ResolveKernelScope(OpenAppDataScope scope)
@@ -85,7 +89,7 @@ public sealed class PartnerScopePolicy(ISqlSugarClient db) : OpenApiDataScopePol
 }
 ```
 
-在 `Program.cs` 中以集合方式注册策略（重复注册相同的 `Key` 会在启动时报错）：
+在 `Program.cs` 中以集合方式注册策略（同 `Key` 多个实现时**先注册者生效**，在 `AddTenonAdminIntegration()` 之前注册同 `Key` 策略即可覆盖内置 `org`；保留键 `none` 不可注册）：
 
 ```csharp
 builder.Services.TryAddEnumerable(
@@ -373,6 +377,7 @@ public async Task<Result<PartnerTicketCallbackResult>> TicketStatus(
 | `Delivery:LeaseSeconds` | `120` | 投递器领取租约时长（秒），**必须大于最长出站超时 + 30 秒安全余量** |
 | `Delivery:BackoffBaseSeconds` / `BackoffMaxSeconds` | `30` / `3600` | 指数退避基数与上限（秒） |
 | `Delivery:ConfirmPollSeconds` / `ConfirmDeadlineHours` | `60` / `72` | 异步受理后的轮询间隔（秒）与确认等待上限（小时） |
+| `Delivery:MaxConcurrency` | `4` | 单轮调度按适配器分组的最大并发数（`1..32`，同一适配器内仍顺序执行；`1` 表示纯串行） |
 
 关于租约安全校验：如果单次出站调用设置了比 `LeaseSeconds - 30` 更长的超时，框架会自动截断并记录一条警告，确保调用不会拖过租约期限导致并发恢复重叠。
 

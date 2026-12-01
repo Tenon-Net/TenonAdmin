@@ -87,8 +87,12 @@ Focus on four fields:
 
 1. **Application code**: A stable, recognizable identifier such as `partner-warehouse`; do not reuse it for another system after launch.
 2. **Application name**: A human-readable name for operations and business staff, such as "East China Warehouse API".
-3. **Owning organization**: Select when organization isolation applies; used as the default owning organization for rows written by this application.
-4. **Rate limit**: Maximum requests per minute allowed for this application; `0` means unlimited and should be set deliberately.
+3. **Owning organization**: Select when organization isolation applies; used as the default owning organization for rows written by this application (only super admins can assign or change it).
+4. **Rate limit**: Maximum requests per minute allowed for this application; `0` means unlimited (lifting the cap to `0` is restricted to super admins) and should be set deliberately.
+
+::: info Regular administrator creation
+Regular administrators with the add permission can create integration apps, but new apps start **disabled** without an owning organization; a super admin must enable the app, assign an owning organization if needed, and issue credentials before calls can succeed.
+:::
 
 [![Integration application list showing application code, rate limit, active credentials, status, and actions](/screenshots/integration-apps.png)](/screenshots/integration-apps.png)
 
