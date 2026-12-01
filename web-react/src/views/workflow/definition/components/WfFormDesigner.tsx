@@ -99,7 +99,7 @@ export function WfFormDesigner({ value, onChange }: WfFormDesignerProps) {
   /** 换控件类型 = 重建 props(旧类型的属性对新类型是未知属性,会直接判 propUnknown),只留通用字段。 */
   const changeType = (index: number, type: WfFormFieldType) => {
     updateField(index, (field) => ({
-      ...createWfFormField(type, field.key),
+      ...createWfFormField(type, field.key, `${t('workflow.form.option')} 1`),
       label: field.label,
       required: field.required,
       placeholder: field.placeholder,
@@ -126,7 +126,7 @@ export function WfFormDesigner({ value, onChange }: WfFormDesignerProps) {
           value={null}
           disabled={fields.length >= MAX_FIELDS}
           placeholder={t('workflow.form.addField')}
-          onChange={(type: WfFormFieldType) => onChange(addWfFormField(value, type))}
+          onChange={(type: WfFormFieldType) => onChange(addWfFormField(value, type, `${t('workflow.form.option')} 1`))}
         />
         <span className="wf-form-count">{fields.length}/{MAX_FIELDS}</span>
       </div>

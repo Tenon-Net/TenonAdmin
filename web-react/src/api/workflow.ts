@@ -2,10 +2,12 @@
 import { client } from './client'
 import { pageParams, toPage, unwrap } from './index'
 import type {
+  WfAiDecisionAudit,
   WfDefinitionDetail,
   WfDefinitionIdInput,
   WfDefinitionInput,
   WfDefinitionRow,
+  WfDefinitionVersion,
   WfDoneItem,
   WfEngineResult,
   WfInstanceDetail,
@@ -13,6 +15,8 @@ import type {
   WfInstanceResubmitInput,
   WfHistoryItem,
   WfInstanceListItem,
+  WfOutboxItem,
+  WfOutboxStatus,
   WfStartableDefinition,
   WfStartableDefinitionDetail,
   WfStartInput,
@@ -48,8 +52,13 @@ export const wfDefinitionApi = {
 
   get: (id: WfId) =>
     client
-      .GET('/api/v1/workflow/definition/{id}', { params: { path: { id } } })
+      .GET('/api/v1/workflow/definition/{id}', { params: { path: { id: workflowPathId(id) } } })
       .then((r) => unwrap<WfDefinitionDetail>(r)),
+
+  versions: (id: WfId) =>
+    client
+      .GET('/api/v1/workflow/definition/versions/{id}', { params: { path: { id: workflowPathId(id) } } })
+      .then((r) => unwrap<WfDefinitionVersion[]>(r)),
 
   add: (body: WfDefinitionInput) =>
     client
@@ -63,17 +72,17 @@ export const wfDefinitionApi = {
 
   publish: (id: WfId) =>
     client
-      .POST('/api/v1/workflow/definition/publish', { body: { id } satisfies WfDefinitionIdInput })
+      .POST('/api/v1/workflow/definition/publish', { body: { id: workflowPathId(id) } satisfies WfDefinitionIdInput })
       .then((r) => unwrap<number | string>(r)),
 
   disable: (id: WfId) =>
     client
-      .POST('/api/v1/workflow/definition/disable', { body: { id } satisfies WfDefinitionIdInput })
+      .POST('/api/v1/workflow/definition/disable', { body: { id: workflowPathId(id) } satisfies WfDefinitionIdInput })
       .then((r) => unwrap<boolean>(r)),
 
   remove: (id: WfId) =>
     client
-      .DELETE('/api/v1/workflow/definition/{id}', { params: { path: { id } } })
+      .DELETE('/api/v1/workflow/definition/{id}', { params: { path: { id: workflowPathId(id) } } })
       .then((r) => unwrap<boolean>(r)),
 }
 
@@ -85,7 +94,7 @@ export const wfInstanceApi = {
 
   startableDetail: (id: WfId) =>
     client
-      .GET('/api/v1/workflow/instance/startable/{id}', { params: { path: { id } } })
+      .GET('/api/v1/workflow/instance/startable/{id}', { params: { path: { id: workflowPathId(id) } } })
       .then((r) => unwrap<WfStartableDefinitionDetail>(r)),
 
   start: (body: WfStartInput) =>
@@ -100,8 +109,13 @@ export const wfInstanceApi = {
 
   history: (id: WfId) =>
     client
-      .GET('/api/v1/workflow/instance/history/{id}', { params: { path: { id } } })
+      .GET('/api/v1/workflow/instance/history/{id}', { params: { path: { id: workflowPathId(id) } } })
       .then((r) => unwrap<WfHistoryItem[]>(r)),
+
+  aiDecisions: (id: WfId) =>
+    client
+      .GET('/api/v1/workflow/instance/ai-decisions/{id}', { params: { path: { id: workflowPathId(id) } } })
+      .then((r) => unwrap<WfAiDecisionAudit[]>(r)),
 
   page: (params: {
     page: number
@@ -182,25 +196,27 @@ export const wfInstanceApi = {
 }
 
 export const wfTaskApi = {
-  todo: (params: { page: number; pageSize: number; definitionId?: WfId }) =>
+  todo: (params: { page: number; pageSize: number; definitionId?: WfId; businessKey?: string }) =>
     client
       .GET('/api/v1/workflow/task/todo', {
         params: {
           query: {
             ...pageParams(params),
             DefinitionId: params.definitionId,
+            BusinessKey: params.businessKey,
           },
         },
       })
       .then((r) => toPage<WfTodoItem>(r)),
 
-  done: (params: { page: number; pageSize: number; definitionId?: WfId }) =>
+  done: (params: { page: number; pageSize: number; definitionId?: WfId; businessKey?: string }) =>
     client
       .GET('/api/v1/workflow/task/done', {
         params: {
           query: {
             ...pageParams(params),
             DefinitionId: params.definitionId,
+            BusinessKey: params.businessKey,
           },
         },
       })
@@ -271,13 +287,13 @@ export const wfDelegationApi = {
 
   update: (id: WfId, body: WfDelegationRuleInput) =>
     client
-      .PUT('/api/v1/workflow/delegation/{id}', { params: { path: { id } }, body })
+      .PUT('/api/v1/workflow/delegation/{id}', { params: { path: { id: workflowPathId(id) } }, body })
       .then((r) => unwrap<WfDelegationRule>(r)),
 
   remove: (id: WfId, requestId: string) =>
     client
       .DELETE('/api/v1/workflow/delegation/{id}', {
-        params: { path: { id }, query: { requestId } },
+        params: { path: { id: workflowPathId(id) }, query: { requestId } },
       })
       .then((r) => unwrap<boolean>(r)),
 }
@@ -298,15 +314,44 @@ export const wfParticipantApi = {
 }
 
 export const wfCcApi = {
-  page: (params: { page: number; pageSize: number; onlyUnread?: boolean }) =>
+  page: (params: { page: number; pageSize: number; definitionId?: WfId; onlyUnread?: boolean; businessKey?: string }) =>
     client
       .GET('/api/v1/workflow/cc/page', {
         params: {
           query: {
             ...pageParams(params),
+            DefinitionId: params.definitionId,
             OnlyUnread: params.onlyUnread,
+            BusinessKey: params.businessKey,
           },
         },
       })
       .then((r) => toPage<WfCcItem>(r)),
+
+  read: (id: WfId) =>
+    client
+      .POST('/api/v1/workflow/cc/read', { body: { id: workflowPathId(id) } })
+      .then((r) => unwrap<boolean>(r)),
+}
+
+export const wfOutboxApi = {
+  page: (params: { page: number; pageSize: number; status?: WfOutboxStatus; messageType?: string }) =>
+    client
+      .GET('/api/v1/workflow/outbox/page', {
+        params: {
+          query: {
+            ...pageParams(params),
+            Status: params.status,
+            MessageType: params.messageType,
+          },
+        },
+      })
+      .then((r) => toPage<WfOutboxItem>(r)),
+
+  replay: (id: WfId, requestId?: string) =>
+    client
+      .POST('/api/v1/workflow/outbox/{id}/replay', {
+        params: { path: { id: workflowPathId(id) }, query: { requestId } },
+      })
+      .then((r) => unwrap<WfOutboxItem>(r)),
 }

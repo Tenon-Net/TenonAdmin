@@ -30,7 +30,8 @@ vi.mock('@/components/UserSelect', () => ({
 }))
 vi.mock('@/stores/auth', () => ({ useHasPerm: () => () => true }))
 vi.mock('@/hooks/useConfirm', () => ({ useConfirm: () => ({ confirm: vi.fn() }) }))
-vi.mock('@/api/workflow', () => ({
+vi.mock('@/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api')>(),
   wfDelegationApi: {
     page: vi.fn().mockResolvedValue({ items: [], total: 0 }),
     add: vi.fn(),
@@ -39,7 +40,7 @@ vi.mock('@/api/workflow', () => ({
   },
 }))
 
-import { wfDelegationApi } from '@/api/workflow'
+import { wfDelegationApi } from '@/api'
 import WfDelegationPage from './index'
 
 beforeEach(() => vi.clearAllMocks())

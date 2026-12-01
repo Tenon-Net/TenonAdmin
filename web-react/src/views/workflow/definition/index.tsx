@@ -10,7 +10,7 @@ import { AppIcon } from '@/components/AppIcon'
 import { Can } from '@/components/Can'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useHasPerm } from '@/stores/auth'
-import { wfDefinitionApi } from '@/api/workflow'
+import { wfDefinitionApi } from '@/api'
 import { DEF_STATUS, formatDateTime } from '@/workflow/statusLabels'
 import type { WfDefinitionRow } from '@/types/workflow'
 

@@ -1,12 +1,12 @@
 // 发起流程页。菜单 component 填 `workflow/start/index`;可选 `?definitionId=` 预选已发布定义。
 // 业务表单走 WfFormMount:定义有内置 formSchema 就渲染运行时表单,否则挂消费者 formComponent。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, App, Button, Card, Form, Input, Select, Space } from 'antd'
+import { Alert, App, Button, Card, Form, Input, Select, Space, Tooltip, Typography } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AppIcon } from '@/components/AppIcon'
 import { UserSelect } from '@/components/UserSelect'
-import { wfInstanceApi } from '@/api/workflow'
+import { wfInstanceApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { te } from '@/locales'
 import { projectWfRuntimeModel } from '@/workflow/formSchema'
@@ -24,18 +24,23 @@ interface StartFormValues {
   selectedUserIdsByNode?: Record<string, WfId[] | undefined>
 }
 
+function unavailableDetail(d: WfStartableDefinition, translate: (key: string, values?: Record<string, string>) => string): string {
+  const reason = d.unavailableReason
+  if (!reason) return ''
+  const issueKey = `workflow.designer.issue.${reason}`
+  const message = te(issueKey) ? translate(issueKey) : ''
+  const node = (d.unavailableNodeName || d.unavailableNodeId || '').trim()
+  return node && message ? `${node}：${message}` : message || node
+}
+
 function startableOption(d: WfStartableDefinition, translate: (key: string, values?: Record<string, string>) => string) {
   const value = normalizeWfId(d.id)
   if (value === null) return null
-  const reason = d.unavailableReason
-  const issueKey = reason ? `workflow.designer.issue.${reason}` : ''
-  const message = issueKey && te(issueKey) ? translate(issueKey) : ''
-  const node = (d.unavailableNodeName || d.unavailableNodeId || '').trim()
-  const detail = node && message ? `${node}：${message}` : message || node
+  const detail = unavailableDetail(d, translate)
   return {
     label: detail ? translate('workflow.start.unavailable', { name: d.name ?? '', detail }) : (d.name ?? ''),
     value,
-    disabled: Boolean(reason),
+    disabled: Boolean(d.unavailableReason),
   }
 }
 
@@ -49,7 +54,7 @@ export default function WfStartPage() {
   const requestKey = useRef(useRequestKey()).current
 
   const [form] = Form.useForm<StartFormValues>()
-  const [defOptions, setDefOptions] = useState<{ label: string; value: WfId; disabled?: boolean }[]>([])
+  const [defs, setDefs] = useState<WfStartableDefinition[]>([])
   const [defsLoading, setDefsLoading] = useState(false)
   const [snapshot, setSnapshot] = useState<WfStartableDefinitionDetail | null>(null)
   const [snapshotLoading, setSnapshotLoading] = useState(false)
@@ -57,6 +62,26 @@ export default function WfStartPage() {
   const [runtimeVariablesJson, setRuntimeVariablesJson] = useState<string | null>(null)
   const formRuntimeRef = useRef<WfFormMountHandle | null>(null)
   const definitionSeqRef = useRef(0)
+
+  const defOptions = useMemo(
+    () => defs.flatMap((d) => {
+      const option = startableOption(d, t)
+      return option ? [option] : []
+    }),
+    [defs, t],
+  )
+
+  const groupedDefs = useMemo(() => {
+    const groups = new Map<string, WfStartableDefinition[]>()
+    for (const d of defs) {
+      if (normalizeWfId(d.id) === null) continue
+      const group = d.groupName?.trim() || t('workflow.start.ungrouped')
+      const bucket = groups.get(group)
+      if (bucket) bucket.push(d)
+      else groups.set(group, [d])
+    }
+    return Array.from(groups.entries())
+  }, [defs, t])
 
   const loadDefinition = useCallback(
     async (id: WfId | undefined) => {
@@ -78,25 +103,30 @@ export default function WfStartPage() {
     [form, message],
   )
 
+  const presetId = searchParams.get('definitionId')
   useEffect(() => {
+    let alive = true
     setDefsLoading(true)
     wfInstanceApi
       .startable()
-      .then((defs) => {
-        setDefOptions(defs.flatMap((d) => {
-          const option = startableOption(d, t)
-          return option ? [option] : []
-        }))
+      .then((loaded) => {
+        if (!alive) return
+        setDefs(loaded)
         // ?definitionId= 预选:定义列表到位后再落值,免得 Select 显示一个还没有选项的 id。
-        const preset = normalizeWfId(searchParams.get('definitionId'))
+        const preset = normalizeWfId(presetId)
         if (preset !== null) {
           form.setFieldValue('definitionId', preset)
           void loadDefinition(preset)
         }
       })
-      .catch((e: unknown) => message.error(translateError(e)))
-      .finally(() => setDefsLoading(false))
-  }, [form, loadDefinition, message, searchParams, t])
+      .catch((e: unknown) => {
+        if (alive) message.error(translateError(e))
+      })
+      .finally(() => {
+        if (alive) setDefsLoading(false)
+      })
+    return () => { alive = false }
+  }, [form, loadDefinition, message, presetId])
 
   const runtimeModel = useMemo(() => projectWfRuntimeModel(snapshot?.model), [snapshot])
   const formComponent = snapshot?.model?.formComponent ?? snapshot?.formComponent ?? null
@@ -170,6 +200,48 @@ export default function WfStartPage() {
             onChange={(id: WfId | undefined) => void loadDefinition(id)}
           />
         </Form.Item>
+
+        {!selectedDefinitionId && groupedDefs.length > 0 ? (
+          <div style={{ marginBottom: 16 }}>
+            {groupedDefs.map(([group, items]) => (
+              <div key={group} style={{ marginBottom: 12 }}>
+                <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12, marginBottom: 6 }}>
+                  {group}
+                </Typography.Text>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 8 }}>
+                  {items.map((item) => {
+                    const id = normalizeWfId(item.id)
+                    if (id === null) return null
+                    const disabled = Boolean(item.unavailableReason)
+                    const detail = unavailableDetail(item, t)
+                    const cardButton = (
+                      <Button
+                        key={String(id)}
+                        disabled={disabled}
+                        style={{ height: 'auto', padding: '8px 12px', justifyContent: 'flex-start', textAlign: 'left' }}
+                        onClick={() => {
+                          requestKey.reset()
+                          form.setFieldValue('definitionId', id)
+                          void loadDefinition(id)
+                        }}
+                      >
+                        <Space size={8} style={{ width: '100%', overflow: 'hidden' }}>
+                          <AppIcon icon={item.icon || 'ph:git-branch'} size={16} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {item.name ?? ''}
+                          </span>
+                        </Space>
+                      </Button>
+                    )
+                    return detail ? (
+                      <Tooltip key={String(id)} title={detail}>{cardButton}</Tooltip>
+                    ) : cardButton
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
 
         {snapshot?.mayBlockWithoutApprover ? (
           <Alert type="warning" showIcon style={{ marginBottom: 12 }} title={t('workflow.start.mayBlock')} />

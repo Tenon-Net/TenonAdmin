@@ -1,21 +1,22 @@
 // 流程设计器。菜单 component 填 `workflow/definition/designer`;`?id=` 打开已有定义,无 id 先建草稿。
 // 灰底可缩放画布 + 递归节点树 + 节点配置抽屉;保存前先过 validateModel,不把非法结构推给后端。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { App, Button, Card, Empty, Form, Input, Space, Tag } from 'antd'
+import { App, Button, Card, Drawer, Empty, Form, Input, Space, Spin, Tag, Typography } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AppIcon } from '@/components/AppIcon'
 import { DetailPage } from '@/components/DetailPage'
+import { IconPicker } from '@/components/IconPicker'
+import { useConfirm } from '@/hooks/useConfirm'
 import { useHasPerm } from '@/stores/auth'
-import { ApiError } from '@/api'
-import { wfDefinitionApi } from '@/api/workflow'
+import { ApiError, wfDefinitionApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { withDesignerNodeName } from '@/workflow/designerError'
 import { rememberParticipantNames } from '@/workflow/participantNames'
 import { cloneModel, createDefaultModel, findNode, validateModel, type WfModelIssue } from '@/workflow/model'
 import { normalizeWfId, type WfId } from '@/workflow/id'
-import { DEF_STATUS } from '@/workflow/statusLabels'
-import type { WfDefinitionInput } from '@/types/workflow'
+import { DEF_STATUS, formatDateTime } from '@/workflow/statusLabels'
+import type { WfDefinitionInput, WfDefinitionVersion } from '@/types/workflow'
 import type { WfModel, WfNode } from '@/workflow/schema'
 import { WfConfigDrawer } from './components/WfConfigDrawer'
 import { WfNodeTree } from './components/WfNodeTree'
@@ -29,6 +30,21 @@ const ZOOM_STEP = 10
 interface DesignerFormValues {
   name?: string
   groupName?: string
+}
+
+function serializeDraftState(name: string, groupName: string, icon: string | null, model: WfModel): string {
+  return JSON.stringify({
+    name: name.trim(),
+    groupName: groupName.trim() || null,
+    icon: icon?.trim() || null,
+    model,
+  })
+}
+
+function hasNestedChildren(node: WfNode): boolean {
+  if (node.type === 'branch') return (node.conditions ?? []).some((arm) => Boolean(arm.next))
+  if (node.type === 'parallel') return (node.parallelArms ?? []).some((arm) => Boolean(arm.next))
+  return false
 }
 
 /** 定义状态 tag(与列表页同一套色)。 */
@@ -46,6 +62,7 @@ function clampZoom(value: number): number {
 export default function WfDesignerPage() {
   const { t, i18n } = useTranslation()
   const { message } = App.useApp()
+  const { ask } = useConfirm()
   const [serverNodeErrors, setServerNodeErrors] = useState<Record<string, string>>({})
   const has = useHasPerm()
   const navigate = useNavigate()
@@ -57,11 +74,30 @@ export default function WfDesignerPage() {
   const [defId, setDefId] = useState<WfId | null>(null)
   const [status, setStatus] = useState<number | null>(null)
   const [model, setModel] = useState<WfModel>(createDefaultModel())
+  const [cleanSnapshot, setCleanSnapshot] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [newName, setNewName] = useState('')
-  // 设计器不编辑图标,保存时原样带回,避免更新接口把已有图标写成空。
   const [icon, setIcon] = useState<string | null>(null)
+  const [versionsOpen, setVersionsOpen] = useState(false)
+  const [versionsLoading, setVersionsLoading] = useState(false)
+  const [versions, setVersions] = useState<WfDefinitionVersion[]>([])
+
+  const watchedName = Form.useWatch('name', form) ?? ''
+  const watchedGroup = Form.useWatch('groupName', form) ?? ''
+  const isDirty = defId !== null
+    && cleanSnapshot !== ''
+    && serializeDraftState(watchedName, watchedGroup, icon, model) !== cleanSnapshot
+
+  useEffect(() => {
+    if (!isDirty) return
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handler)
+    return () => window.removeEventListener('beforeunload', handler)
+  }, [isDirty])
 
   const [zoom, setZoom] = useState(100)
   const canvasRef = useRef<HTMLDivElement>(null)
@@ -102,9 +138,14 @@ export default function WfDesignerPage() {
         setDefId(normalizeWfId(detail.id))
         setStatus(detail.status == null ? null : Number(detail.status))
         rememberParticipantNames(detail.participantNames)
-        setModel(cloneModel((detail.model as WfModel | undefined) ?? createDefaultModel()))
-        form.setFieldsValue({ name: detail.name ?? '', groupName: detail.groupName ?? '' })
-        setIcon(detail.icon ?? null)
+        const nextModel = cloneModel((detail.model as WfModel | undefined) ?? createDefaultModel())
+        const nextName = detail.name ?? ''
+        const nextGroup = detail.groupName ?? ''
+        const nextIcon = detail.icon ?? null
+        setModel(nextModel)
+        form.setFieldsValue({ name: nextName, groupName: nextGroup })
+        setIcon(nextIcon)
+        setCleanSnapshot(serializeDraftState(nextName, nextGroup, nextIcon, nextModel))
       } catch (e) {
         if (seq === loadSeqRef.current) message.error(translateError(e))
       } finally {
@@ -121,8 +162,10 @@ export default function WfDesignerPage() {
     setDefId(null)
     setStatus(null)
     setModel(createDefaultModel())
+    setCleanSnapshot('')
     setSelectedId(null)
     setDrawerOpen(false)
+    setVersionsOpen(false)
     setNewName('')
     setIcon(null)
     setZoom(100)
@@ -144,6 +187,41 @@ export default function WfDesignerPage() {
     setZoom(clampZoom(Math.min(1, availW / w, availH / h) * 100))
   }
 
+  const handleModelChange = (next: WfModel) => {
+    setModel(next)
+    if (selectedId && !findNode(next.root, selectedId)) {
+      setSelectedId(null)
+      setDrawerOpen(false)
+    }
+  }
+
+  const confirmRemoveNode = async (node: WfNode): Promise<boolean> => {
+    if (!hasNestedChildren(node)) return true
+    const label = node.name?.trim() || t(`workflow.node.${node.type}`)
+    return ask({ content: t('workflow.designer.deleteNodeConfirm', { name: label }) })
+  }
+
+  const confirmRemoveArm = async (owner: WfNode, armId: string): Promise<boolean> => {
+    const arms = owner.type === 'branch' ? owner.conditions : owner.type === 'parallel' ? owner.parallelArms : undefined
+    const arm = arms?.find((item) => item.id === armId)
+    if (!arm?.next) return true
+    const label = arm.name?.trim() || t('workflow.designer.armName')
+    return ask({ content: t('workflow.designer.deleteNodeConfirm', { name: label }) })
+  }
+
+  const openVersions = async () => {
+    if (!defId) return
+    setVersionsOpen(true)
+    setVersionsLoading(true)
+    try {
+      setVersions(await wfDefinitionApi.versions(defId))
+    } catch (e) {
+      message.error(translateError(e))
+    } finally {
+      setVersionsLoading(false)
+    }
+  }
+
   const onSelect = (node: WfNode) => {
     setSelectedId(node.id)
     setDrawerOpen(true)
@@ -161,13 +239,16 @@ export default function WfDesignerPage() {
     }
     setSaving(true)
     try {
+      const nextName = v.name?.trim() || t('workflow.designer.untitled')
+      const nextGroup = v.groupName?.trim() || ''
       await wfDefinitionApi.update({
         id: defId,
-        name: v.name?.trim() || t('workflow.designer.untitled'),
-        groupName: v.groupName?.trim() || null,
+        name: nextName,
+        groupName: nextGroup || null,
         icon,
         model: model as WfDefinitionInput['model'],
       })
+      setCleanSnapshot(serializeDraftState(nextName, nextGroup, icon, model))
       if (!options?.quiet) message.success(t('common.success'))
       return true
     } catch (e) {
@@ -216,27 +297,48 @@ export default function WfDesignerPage() {
 
   const statusTag = status == null ? null : STATUS_TAG[status]
 
+  const handleBack = async () => {
+    if (isDirty && !(await ask({ content: t('workflow.designer.unsavedLeaveConfirm') }))) return
+    navigate('/workflow/definition')
+  }
+
   return (
     <DetailPage
       title={t('workflow.designer.title')}
       loading={loading}
-      onBack={() => navigate('/workflow/definition')}
+      onBack={() => void handleBack()}
       actions={
         defId ? (
           <div className="wf-toolbar">
-            <Form form={form} layout="inline">
-              <Form.Item
-                name="name"
-                rules={[{ required: true, whitespace: true, message: t('workflow.designer.nameRequired') }]}
-              >
-                <Input className="wf-name" placeholder={t('workflow.designer.name')} />
-              </Form.Item>
-              <Form.Item name="groupName">
-                <Input placeholder={t('workflow.definition.group')} />
-              </Form.Item>
-            </Form>
+            <Space size={8} wrap>
+              <Form form={form} layout="inline">
+                <Form.Item
+                  name="name"
+                  rules={[{ required: true, whitespace: true, message: t('workflow.designer.nameRequired') }]}
+                >
+                  <Input className="wf-name" placeholder={t('workflow.designer.name')} />
+                </Form.Item>
+                <Form.Item name="groupName">
+                  <Input placeholder={t('workflow.designer.groupPlaceholder')} style={{ width: 160 }} allowClear />
+                </Form.Item>
+              </Form>
+              <div style={{ width: 170 }}>
+                <IconPicker
+                  value={icon ?? ''}
+                  placeholder={t('workflow.designer.icon')}
+                  onChange={(v) => setIcon(v || null)}
+                />
+              </div>
+            </Space>
             <Space size={8}>
               {statusTag ? <Tag color={statusTag.color}>{t(statusTag.key)}</Tag> : null}
+              <Button
+                type="text"
+                icon={<AppIcon icon="ph:clock-counter-clockwise" size={16} />}
+                onClick={() => void openVersions()}
+              >
+                {t('workflow.designer.versions')}
+              </Button>
               {has('POST:/api/v1/workflow/definition/update') && (
                 <Button icon={<AppIcon icon="ph:floppy-disk" size={16} />} loading={saving} onClick={() => void save()}>
                   {t('common.save')}
@@ -283,7 +385,9 @@ export default function WfDesignerPage() {
                   selectedId={selectedId}
                   errorIds={errorIds}
                   errorMessages={errorMessages}
-                  onModelChange={setModel}
+                  confirmRemoveNode={confirmRemoveNode}
+                  confirmRemoveArm={confirmRemoveArm}
+                  onModelChange={handleModelChange}
                   onSelect={onSelect}
                 />
               </div>
@@ -319,8 +423,42 @@ export default function WfDesignerPage() {
         model={model}
         nodeId={selectedId}
         onOpenChange={setDrawerOpen}
-        onModelChange={setModel}
+        onModelChange={handleModelChange}
       />
+
+      <Drawer
+        open={versionsOpen}
+        title={t('workflow.designer.versionHistory')}
+        width={360}
+        onClose={() => setVersionsOpen(false)}
+      >
+        <Spin spinning={versionsLoading}>
+          {versions.length > 0 ? (
+            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+              {versions.map((ver) => (
+                <div
+                  key={String(ver.id ?? ver.version)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '8px 12px',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 6,
+                  }}
+                >
+                  <Tag color="processing">v{ver.version}</Tag>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t('workflow.designer.publishedAt')}：{formatDateTime(ver.publishTime)}
+                  </Typography.Text>
+                </div>
+              ))}
+            </Space>
+          ) : (
+            <Empty description={t('workflow.designer.versionEmpty')} />
+          )}
+        </Spin>
+      </Drawer>
     </DetailPage>
   )
 }

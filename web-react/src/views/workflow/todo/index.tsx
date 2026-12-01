@@ -7,7 +7,8 @@ import { useNavigate } from 'react-router-dom'
 import type { ProColumns } from '@ant-design/pro-components'
 import { DataTable, type DataTableHandle, type PageFetcher } from '@/components/DataTable'
 import { workflowTodoBus } from '@/composables/useRealtime'
-import { wfTaskApi } from '@/api/workflow'
+import { useCachedPageActive } from '@/layouts/CachedPageActive'
+import { wfTaskApi } from '@/api'
 import { formatDateTime } from '@/workflow/statusLabels'
 import type { WfTodoItem } from '@/types/workflow'
 
@@ -21,13 +22,26 @@ export default function WfTodoPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const tableRef = useRef<DataTableHandle>(null)
+  const active = useCachedPageActive()
+  const wasActiveRef = useRef(active)
   // #53:实时推送新待办/撤回/加减签时自动重拉列表,无需手动刷新。
   useEffect(() => workflowTodoBus.on(() => tableRef.current?.reload()), [])
+  useEffect(() => {
+    if (active && !wasActiveRef.current) tableRef.current?.reload()
+    wasActiveRef.current = active
+  }, [active])
 
-  const fetchTodos: PageFetcher<WfTodoItem> = (q) => wfTaskApi.todo({ page: q.page, pageSize: q.pageSize })
+  const fetchTodos: PageFetcher<WfTodoItem> = (q) => wfTaskApi.todo({
+    page: q.page,
+    pageSize: q.pageSize,
+    businessKey: typeof q.businessKey === 'string' && q.businessKey.trim() ? q.businessKey.trim() : undefined,
+  })
 
   const openDetail = useCallback(
-    (r: WfTodoItem) => navigate(`/workflow/instance/${r.instanceId}/detail`),
+    (r: WfTodoItem) => {
+      if (r.instanceId == null) return
+      navigate(`/workflow/instance/${r.instanceId}/detail?from=/workflow/todo`)
+    },
     [navigate],
   )
 
@@ -51,7 +65,7 @@ export default function WfTodoPage() {
         render: () => <Tag color="processing">{t('workflow.todo.pending')}</Tag>,
       },
       {
-        title: t('workflow.todo.businessKey'), dataIndex: 'businessKey', width: 140, ellipsis: true, search: false,
+        title: t('workflow.todo.businessKey'), dataIndex: 'businessKey', width: 140, ellipsis: true,
         render: (_, r) => r.businessKey || '—',
       },
       {
@@ -70,7 +84,9 @@ export default function WfTodoPage() {
         title: t('common.operation'), key: 'op', search: false, hideInSetting: true, width: 100, fixed: 'right',
         render: (_, r) => (
           <Space size={0}>
-            <Button type="link" size="small" onClick={() => openDetail(r)}>{t('workflow.todo.handle')}</Button>
+            <Button type="link" size="small" onClick={(e) => { e.stopPropagation(); openDetail(r) }}>
+              {t('workflow.todo.handle')}
+            </Button>
           </Space>
         ),
       },
@@ -85,7 +101,7 @@ export default function WfTodoPage() {
       persistKey="workflow-todo"
       ref={tableRef}
       rowKey="taskId"
-      search={false}
+      onRowClick={openDetail}
     />
   )
 }

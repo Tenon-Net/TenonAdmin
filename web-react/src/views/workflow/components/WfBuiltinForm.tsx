@@ -1,12 +1,15 @@
 // 内置表单运行时:10 种控件的可编辑渲染、提交前校验与只读回放。对应 Vue 侧 WfBuiltinForm.vue。
 // 受控组件:值住在 WfFormMount,这里只负责「能不能改」「怎么渲染」「校验结果落到哪个字段」。
-import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
-import { Button, DatePicker, Form, Input, InputNumber, Select, Space, Tag, Typography } from 'antd'
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { App, Button, DatePicker, Form, Input, InputNumber, Modal, Select, Space, Tag, Typography, Upload } from 'antd'
 import dayjs from 'dayjs'
 import { useTranslation } from 'react-i18next'
 import { AppIcon } from '@/components/AppIcon'
 import { FileUpload } from '@/components/FileUpload'
 import { UserSelect } from '@/components/UserSelect'
+import { fileApi } from '@/api'
+import { triggerBlobDownload } from '@/utils/download'
+import { translateError } from '@/utils/error'
 import type { FileUploadOutput } from '@/types/api'
 import {
   formFieldAccess,
@@ -37,6 +40,23 @@ const DATE_FORMAT = 'YYYY-MM-DD'
 /** 与 formRuntime.isDateTime 的要求对齐:必须带 T 且以 Z 或 ±HH:mm 收尾。 */
 const DATETIME_FORMAT = 'YYYY-MM-DD[T]HH:mm:ssZ'
 
+const PREVIEW_BY_EXT: Record<string, 'image' | 'pdf'> = {
+  png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', bmp: 'image', pdf: 'pdf',
+}
+const PREVIEW_BY_MIME: Record<string, 'image' | 'pdf'> = {
+  'image/png': 'image',
+  'image/jpeg': 'image',
+  'image/gif': 'image',
+  'image/webp': 'image',
+  'image/bmp': 'image',
+  'application/pdf': 'pdf',
+}
+
+function extensionOf(name: string): string {
+  const index = name.lastIndexOf('.')
+  return index >= 0 ? name.slice(index + 1).toLowerCase() : ''
+}
+
 /**
  * 用户 / 附件 Id 是后端 long 雪花:JSON 既可能给 number 也可能给十进制 string。
  * 判定与 formRuntime 内部的 isPositiveId 同规则(number 要求安全整数,string 要求十进制正整数),
@@ -62,9 +82,28 @@ export const WfBuiltinForm = forwardRef<WfBuiltinFormHandle, WfBuiltinFormProps>
   ref,
 ) {
   const { t } = useTranslation()
+  const { message } = App.useApp()
   const [issues, setIssues] = useState<WfFormValueIssue[]>([])
+  const [attachmentMeta, setAttachmentMeta] = useState<Record<string, { name?: string; viewUrl?: string }>>({})
+  const [attachmentBusy, setAttachmentBusy] = useState<Record<string, 'preview' | 'download'>>({})
+  const [attachmentErrors, setAttachmentErrors] = useState<Record<string, string>>({})
+  const [previewState, setPreviewState] = useState<{
+    id: string
+    title: string
+    url: string
+    kind: 'image' | 'pdf'
+    owned: boolean
+  } | null>(null)
+  const previewObjectUrlRef = useRef<string | null>(null)
   const valueRef = useRef(value)
   valueRef.current = value
+
+  useEffect(() => () => {
+    if (previewObjectUrlRef.current) {
+      URL.revokeObjectURL(previewObjectUrlRef.current)
+      previewObjectUrlRef.current = null
+    }
+  }, [])
 
   const canEdit = (field: WfFormField) =>
     mode === 'start' || (mode === 'approve' && formFieldAccess(field.key, permissions) === 'editable')
@@ -139,9 +178,118 @@ export const WfBuiltinForm = forwardRef<WfBuiltinFormHandle, WfBuiltinFormProps>
     return field.type === 'attachment' && field.props?.multiple === true ? (field.props.maxCount ?? 20) : 1
   }
 
+  function attachmentLabel(fileId: number | string): string {
+    return attachmentMeta[String(fileId)]?.name || String(fileId)
+  }
+
+  function setAttachmentError(fileId: number | string, text: string | null) {
+    const key = String(fileId)
+    setAttachmentErrors((prev) => {
+      const next = { ...prev }
+      if (text) next[key] = text
+      else delete next[key]
+      return next
+    })
+  }
+
+  function closePreview() {
+    if (previewObjectUrlRef.current) {
+      URL.revokeObjectURL(previewObjectUrlRef.current)
+      previewObjectUrlRef.current = null
+    }
+    setPreviewState(null)
+  }
+
+  function openPreview(fileId: number | string, kind: 'image' | 'pdf', url: string, owned: boolean, title?: string) {
+    const prevOwned = previewObjectUrlRef.current
+    previewObjectUrlRef.current = owned ? url : null
+    setPreviewState({
+      id: String(fileId),
+      title: title || attachmentLabel(fileId),
+      url,
+      kind,
+      owned,
+    })
+    if (prevOwned && prevOwned !== url) URL.revokeObjectURL(prevOwned)
+  }
+
+  async function withAttachmentJob(fileId: number | string, kind: 'preview' | 'download', job: () => Promise<void>) {
+    const key = String(fileId)
+    if (attachmentBusy[key]) return
+    setAttachmentBusy((prev) => ({ ...prev, [key]: kind }))
+    setAttachmentError(fileId, null)
+    try {
+      await job()
+    } catch (e) {
+      const text = translateError(e)
+      setAttachmentError(fileId, text)
+      message.error(text)
+    } finally {
+      setAttachmentBusy((prev) => {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+    }
+  }
+
+  async function previewAttachment(fileId: number | string) {
+    await withAttachmentJob(fileId, 'preview', async () => {
+      const key = String(fileId)
+      const meta = attachmentMeta[key]
+      const namedKind = meta?.name ? PREVIEW_BY_EXT[extensionOf(meta.name)] : undefined
+      if (meta?.viewUrl && namedKind) {
+        openPreview(fileId, namedKind, meta.viewUrl, false, meta.name)
+        return
+      }
+      const downloaded = await fileApi.fetchDownload(fileId)
+      const resolvedName = meta?.name || downloaded.fileName
+      if (!meta?.name && downloaded.fileName) {
+        setAttachmentMeta((prev) => ({ ...prev, [key]: { ...prev[key], name: downloaded.fileName } }))
+      }
+      const kind = PREVIEW_BY_MIME[downloaded.contentType] ?? (resolvedName ? PREVIEW_BY_EXT[extensionOf(resolvedName)] : undefined)
+      if (!kind) {
+        const text = t('workflow.form.previewUnsupported')
+        setAttachmentError(fileId, text)
+        message.warning(text)
+        return
+      }
+      openPreview(fileId, kind, URL.createObjectURL(downloaded.blob), true, resolvedName)
+    })
+  }
+
+  async function downloadAttachment(fileId: number | string) {
+    await withAttachmentJob(fileId, 'download', async () => {
+      const key = String(fileId)
+      const downloaded = await fileApi.fetchDownload(fileId)
+      if (downloaded.fileName) {
+        setAttachmentMeta((prev) => ({
+          ...prev,
+          [key]: { ...prev[key], name: prev[key]?.name || downloaded.fileName },
+        }))
+      }
+      triggerBlobDownload(downloaded.blob, downloaded.fileName || attachmentLabel(fileId))
+    })
+  }
+
+  function beforeAttachmentUpload(field: WfFormField, file: File) {
+    const maxSizeMb = field.type === 'attachment' ? (field.props?.maxSizeMb ?? 10) : undefined
+    if (!maxSizeMb || file.size <= maxSizeMb * 1024 * 1024) return true
+    message.error(t('error.file.tooLarge'))
+    return Upload.LIST_IGNORE
+  }
+
   function onUploaded(field: WfFormField, output: FileUploadOutput) {
     const id = normalizeId(output.id)
     if (id === null) return
+    const key = String(id)
+    setAttachmentMeta((prev) => ({
+      ...prev,
+      [key]: {
+        name: output.originalName?.trim() || prev[key]?.name,
+        viewUrl: output.viewUrl?.trim() || prev[key]?.viewUrl,
+      },
+    }))
     if (field.type !== 'attachment' || field.props?.multiple !== true) {
       updateValue(field, id)
       return
@@ -264,22 +412,54 @@ export const WfBuiltinForm = forwardRef<WfBuiltinFormHandle, WfBuiltinFormProps>
                 multiple={field.props?.multiple === true}
                 maxCount={attachmentMaxCount(field) - ids.length}
                 showUploadList={false}
+                beforeUpload={(file) => beforeAttachmentUpload(field, file)}
                 onUploaded={(output) => onUploaded(field, output)}
               >
                 <Button size="small" icon={<AppIcon icon="ph:upload-simple" size={14} />}>{t('file.upload')}</Button>
               </FileUpload>
             ) : null}
             {ids.length > 0 ? (
-              <Space size={8} wrap>
-                {ids.map((fileId) => (
-                  <Tag
-                    key={String(fileId)}
-                    closable={!disabled}
-                    onClose={() => removeAttachment(field, fileId)}
-                  >
-                    {String(fileId)}
-                  </Tag>
-                ))}
+              <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+                {ids.map((fileId) => {
+                  const key = String(fileId)
+                  const busy = attachmentBusy[key]
+                  const err = attachmentErrors[key]
+                  return (
+                    <div key={key} data-testid={`wf-attachment-item-${key}`}>
+                      <Space size={6} wrap>
+                        <Tag
+                          closable={!disabled}
+                          onClose={() => removeAttachment(field, fileId)}
+                        >
+                          {attachmentLabel(fileId)}
+                        </Tag>
+                        <Button
+                          type="link"
+                          size="small"
+                          loading={busy === 'preview'}
+                          disabled={Boolean(busy && busy !== 'preview')}
+                          onClick={() => void previewAttachment(fileId)}
+                        >
+                          {t('workflow.form.preview')}
+                        </Button>
+                        <Button
+                          type="link"
+                          size="small"
+                          loading={busy === 'download'}
+                          disabled={Boolean(busy && busy !== 'download')}
+                          onClick={() => void downloadAttachment(fileId)}
+                        >
+                          {t('workflow.form.download')}
+                        </Button>
+                      </Space>
+                      {err ? (
+                        <div>
+                          <Typography.Text type="danger" style={{ fontSize: 12 }}>{err}</Typography.Text>
+                        </div>
+                      ) : null}
+                    </div>
+                  )
+                })}
               </Space>
             ) : disabled ? (
               <Typography.Text type="secondary">—</Typography.Text>
@@ -291,24 +471,55 @@ export const WfBuiltinForm = forwardRef<WfBuiltinFormHandle, WfBuiltinFormProps>
   }
 
   return (
-    <Form layout="vertical" className="wf-builtin-form" component="div">
-      {schema.fields.filter((field) => !isHidden(field)).map((field) => {
-        const issue = issues.find((item) => item.key === field.key)
-        const id = `wf-field-${field.key}`
-        return (
-          <Form.Item
-            key={field.key}
-            htmlFor={id}
-            label={field.label || field.key}
-            required={field.required && canEdit(field)}
-            validateStatus={issue ? 'error' : undefined}
-            help={issue ? t(`workflow.form.runtime.${issue.code}`) : undefined}
-          >
-            {control(field, id)}
-          </Form.Item>
-        )
-      })}
-    </Form>
+    <>
+      <Form layout="vertical" className="wf-builtin-form" component="div">
+        {schema.fields.filter((field) => !isHidden(field)).map((field) => {
+          const issue = issues.find((item) => item.key === field.key)
+          const id = `wf-field-${field.key}`
+          return (
+            <Form.Item
+              key={field.key}
+              htmlFor={id}
+              label={field.label || field.key}
+              required={field.required && canEdit(field)}
+              validateStatus={issue ? 'error' : undefined}
+              help={issue ? t(`workflow.form.runtime.${issue.code}`) : undefined}
+            >
+              {control(field, id)}
+            </Form.Item>
+          )
+        })}
+      </Form>
+      <Modal
+        open={previewState !== null}
+        title={previewState?.title}
+        footer={null}
+        width="min(880px, calc(100vw - 32px))"
+        onCancel={closePreview}
+        destroyOnHidden
+      >
+        {previewState?.kind === 'image' ? (
+          <img
+            src={previewState.url}
+            alt={previewState.title}
+            style={{ display: 'block', maxWidth: '100%', maxHeight: '72vh', margin: '0 auto', objectFit: 'contain' }}
+            onError={() => {
+              const id = previewState.id
+              closePreview()
+              const text = t('workflow.form.attachmentFailed')
+              setAttachmentError(id, text)
+              message.error(text)
+            }}
+          />
+        ) : previewState?.kind === 'pdf' ? (
+          <iframe
+            src={previewState.url}
+            title={previewState.title}
+            style={{ width: '100%', height: '72vh', border: 0 }}
+          />
+        ) : null}
+      </Modal>
+    </>
   )
 })
 

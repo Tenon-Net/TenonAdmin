@@ -26,15 +26,36 @@ vi.mock('@/api', async () => {
   return {
     ApiError: FakeApiError,
     userApi: { page: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
+    wfInstanceApi: {
+      get: vi.fn(),
+      history: vi.fn().mockResolvedValue([]),
+      cancel: vi.fn().mockResolvedValue({}),
+      resubmit: vi.fn().mockResolvedValue({}),
+      forceTransfer: vi.fn().mockResolvedValue({}),
+      terminate: vi.fn().mockResolvedValue({}),
+      skip: vi.fn().mockResolvedValue({}),
+    },
+    wfTaskApi: {
+      approve: vi.fn().mockResolvedValue({}),
+      reject: vi.fn().mockResolvedValue({}),
+      transfer: vi.fn().mockResolvedValue({}),
+      return: vi.fn().mockResolvedValue({}),
+      delegate: vi.fn().mockResolvedValue({}),
+      addSign: vi.fn().mockResolvedValue({}),
+      removeSign: vi.fn().mockResolvedValue({}),
+      takeBack: vi.fn().mockResolvedValue({}),
+      urge: vi.fn().mockResolvedValue(true),
+    },
   }
 })
 vi.mock('react-router-dom', () => ({
   useNavigate: () => vi.fn(),
-  useLocation: () => ({ pathname: `/workflow/instance/${currentRouteId}/detail` }),
+  useLocation: () => ({ pathname: `/workflow/instance/${currentRouteId}/detail`, search: '' }),
   useParams: () => ({ id: currentRouteId }),
 }))
 vi.mock('@/stores/tabs', () => ({
-  useTabsStore: (selector: (s: { removeTab: () => null }) => unknown) => selector({ removeTab: () => null }),
+  useTabsStore: (selector: (s: { removeTab: () => null; setTitle: () => void }) => unknown) =>
+    selector({ removeTab: () => null, setTitle: () => undefined }),
 }))
 vi.mock('@/stores/user', () => ({
   useUserStore: (selector: (s: { userInfo: { userId: number } }) => unknown) => selector({ userInfo: { userId: 100 } }),
@@ -53,27 +74,8 @@ vi.mock('@/hooks/useConfirm', () => ({
     },
   }),
 }))
-vi.mock('@/api/workflow', () => ({
-  wfInstanceApi: {
-    get: vi.fn(),
-    history: vi.fn().mockResolvedValue([]),
-    cancel: vi.fn().mockResolvedValue({}),
-    resubmit: vi.fn().mockResolvedValue({}),
-  },
-  wfTaskApi: {
-    approve: vi.fn().mockResolvedValue({}),
-    reject: vi.fn().mockResolvedValue({}),
-    transfer: vi.fn().mockResolvedValue({}),
-    return: vi.fn().mockResolvedValue({}),
-    delegate: vi.fn().mockResolvedValue({}),
-    addSign: vi.fn().mockResolvedValue({}),
-    removeSign: vi.fn().mockResolvedValue({}),
-    takeBack: vi.fn().mockResolvedValue({}),
-    urge: vi.fn().mockResolvedValue(true),
-  },
-}))
 
-import { wfInstanceApi, wfTaskApi } from '@/api/workflow'
+import { wfInstanceApi, wfTaskApi } from '@/api'
 import WfInstanceDetailPage from './detail'
 
 const model = (() => {

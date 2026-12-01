@@ -4,21 +4,25 @@
  * 观感对齐 Workflow-Vue3 / AntFlow / wflow:更亮更饱和,不做霓虹/发光。
  */
 :root {
-  --wf-start: #12b886;
-  --wf-approval: #ff8f2b;
+  --wf-start: #087f5b;
+  --wf-approval: #b45309;
   /* 阻断节点不用审批橙,避免和「已处理」彩头混在一起。 */
-  --wf-blocked: #e03131;
-  --wf-cc: #2b8aff;
-  --wf-end: #555a66;
+  --wf-blocked: #c92a2a;
+  --wf-cc: #1d4ed8;
+  --wf-parallel: #6d28d9;
+  --wf-webhook: #0369a1;
+  --wf-end: #495057;
   /* 加号等画布强调色:跟抄送蓝同源,不跟 Tenon 主色紫 */
-  --wf-accent: #2b8aff;
+  --wf-accent: #1d63dc;
 }
 
 html[data-theme='dark'] {
-  --wf-start: #2dd4a0;
-  --wf-approval: #ffa857;
-  --wf-blocked: #ff6b6b;
-  --wf-cc: #5aadff;
-  --wf-end: #b8bcc6;
-  --wf-accent: #5aadff;
+  --wf-start: #087f5b;
+  --wf-approval: #b45309;
+  --wf-blocked: #c92a2a;
+  --wf-cc: #1d4ed8;
+  --wf-parallel: #6d28d9;
+  --wf-webhook: #0369a1;
+  --wf-end: #4b5563;
+  --wf-accent: #4dabf7;
 }

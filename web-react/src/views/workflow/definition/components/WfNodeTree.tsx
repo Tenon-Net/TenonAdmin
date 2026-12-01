@@ -30,6 +30,8 @@ export interface WfNodeTreeProps {
   blockedIds?: Set<string> | string[]
   runtimeProgress?: ReadonlyMap<string, WfApprovalNodeProgress>
   onInspectApproval?: (progress: WfApprovalNodeProgress) => void
+  confirmRemoveNode?: (node: WfNode) => Promise<boolean> | boolean
+  confirmRemoveArm?: (owner: WfNode, armId: string) => Promise<boolean> | boolean
   onModelChange: (model: WfModel) => void
   onSelect: (node: WfNode) => void
 }
@@ -41,7 +43,7 @@ function toSet(ids: Set<string> | string[] | undefined): Set<string> {
 
 export function WfNodeTree({
   model, selectedId, errorIds, errorMessages, readonly, visitedIds, currentIds, blockedIds, runtimeProgress, onInspectApproval,
-  onModelChange, onSelect,
+  confirmRemoveNode, confirmRemoveArm, onModelChange, onSelect,
 }: WfNodeTreeProps) {
   const errorSet = useMemo(() => toSet(errorIds), [errorIds])
   const visitedSet = useMemo(() => toSet(visitedIds), [visitedIds])
@@ -76,8 +78,11 @@ export function WfNodeTree({
     onSelect(node)
   }
 
-  const handleRemoveNode = (nodeId: string) => {
+  const handleRemoveNode = async (nodeId: string) => {
     if (readonly) return
+    const target = findNode(model.root, nodeId)
+    if (!target) return
+    if (confirmRemoveNode && !(await confirmRemoveNode(target))) return
     const root = cloneNode(model.root)
     if (!removeNode(root, nodeId)) return
     bump(root)
@@ -91,8 +96,11 @@ export function WfNodeTree({
     bump(root)
   }
 
-  const handleRemoveArm = (ownerId: string, armId: string) => {
+  const handleRemoveArm = async (ownerId: string, armId: string) => {
     if (readonly) return
+    const currentOwner = findNode(model.root, ownerId)
+    if (!currentOwner) return
+    if (confirmRemoveArm && !(await confirmRemoveArm(currentOwner, armId))) return
     const root = cloneNode(model.root)
     const owner = findNode(root, ownerId)
     if (!owner || (!removeBranchArm(owner, armId) && !removeParallelArm(owner, armId))) return

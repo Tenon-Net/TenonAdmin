@@ -11,6 +11,7 @@ import {
   Dropdown,
   Empty,
   List,
+  Result,
   Space,
   Tag,
   Timeline,
@@ -24,7 +25,7 @@ import { DetailPage } from '@/components/DetailPage'
 import { useHasPerm } from '@/stores/auth'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
-import { wfInstanceApi } from '@/api/workflow'
+import { wfInstanceApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { mergeWfFormPermissions, observerHiddenFields } from '@/workflow/formRuntime'
 import { projectWfRuntimeModel } from '@/workflow/formSchema'
@@ -48,6 +49,11 @@ import {
   type WfTaskActionKind,
   type WfTaskActionModalHandle,
 } from './components/WfTaskActionModal'
+import {
+  WfAdminActionModal,
+  type WfAdminActionModalHandle,
+  type WfAdminInterventionKind,
+} from '../monitor/WfAdminActionModal'
 import { buildApprovalProgress, type WfApprovalNodeProgress } from './approvalProgress'
 import './approval-progress.css'
 
@@ -117,26 +123,40 @@ export default function WfInstanceDetailPage() {
   const hasPerm = useHasPerm()
   const { message } = App.useApp()
   const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const { id } = useParams<{ id: string }>()
   const removeTab = useTabsStore((s) => s.removeTab)
+  const setTitle = useTabsStore((s) => s.setTitle)
   const myUserId = useUserStore((s) => s.userInfo?.userId)
+  const setTitleRef = useRef(setTitle)
+  setTitleRef.current = setTitle
+  const tRef = useRef(t)
+  tRef.current = t
 
   const uid = normalizeWfId(id)
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [loadedDetail, setLoadedDetail] = useState<WfInstanceDetail | null>(null)
   const [history, setHistory] = useState<WfHistoryItem[]>([])
   const [formVariablesJson, setFormVariablesJson] = useState<string | null>(null)
   const [inspectedProgress, setInspectedProgress] = useState<WfApprovalNodeProgress | null>(null)
   const formRuntimeRef = useRef<WfFormMountHandle | null>(null)
   const actionModalRef = useRef<WfTaskActionModalHandle | null>(null)
+  const adminModalRef = useRef<WfAdminActionModalHandle | null>(null)
   // uid 连换或动作后重载时,只认最后一次请求的结果。
   const seqRef = useRef(0)
 
   const load = useCallback(async (instanceId: WfId | null) => {
-    if (instanceId === null) return
     const seq = ++seqRef.current
+    if (instanceId === null) {
+      setLoadedDetail(null)
+      setHistory([])
+      setLoadError(tRef.current('workflow.detail.loadInvalid'))
+      setLoading(false)
+      return
+    }
     setLoading(true)
+    setLoadError(null)
     try {
       const [loaded, loadedHistory] = await Promise.all([
         wfInstanceApi.get(instanceId),
@@ -146,15 +166,18 @@ export default function WfInstanceDetailPage() {
       setLoadedDetail(loaded)
       setHistory(loadedHistory)
       setFormVariablesJson(loaded.variablesJson ?? null)
+      setTitleRef.current(pathname, loaded.definitionName || tRef.current('workflow.detail.title'))
     } catch (e) {
       if (seq !== seqRef.current) return
-      message.error(translateError(e))
+      const text = translateError(e)
+      message.error(text)
       setLoadedDetail(null)
       setHistory([])
+      setLoadError(text)
     } finally {
       if (seq === seqRef.current) setLoading(false)
     }
-  }, [message])
+  }, [message, pathname])
 
   useEffect(() => { void load(uid) }, [uid, load])
 
@@ -162,11 +185,15 @@ export default function WfInstanceDetailPage() {
   const loadedDetailId = normalizeWfId(loadedDetail?.id)
   const detail = uid !== null && loadedDetailId !== null && wfIdEquals(uid, loadedDetailId) ? loadedDetail : null
 
-  // 路由态详情:返回 = 关掉本详情标签回待办列表(对齐 Vue detail 的 onBack)。
+  // 路由态详情:只接受本模块列表路径(?from=/workflow/...),避免 query 把返回做成外链。
   const onBack = useCallback(() => {
+    const from = new URLSearchParams(search).get('from')
+    const listPath = typeof from === 'string' && from.startsWith('/workflow/') && !from.includes('://') && !from.includes('\\')
+      ? from
+      : '/workflow/todo'
     removeTab(pathname, pathname)
-    navigate('/workflow/todo')
-  }, [removeTab, pathname, navigate])
+    navigate(listPath)
+  }, [removeTab, pathname, search, navigate])
 
   const replayModel = useMemo(() => projectWfRuntimeModel(detail?.model), [detail])
 
@@ -315,7 +342,39 @@ export default function WfInstanceDetailPage() {
     return t('workflow.detail.nobody.summary', { node, reason: reasonText, action: actionText })
   }
 
-  const hasActions = myPendingTasks.length > 0 || canUrge || canCancel || canResubmit || canTakeBack
+  const adminItems: NonNullable<MenuProps['items']> = []
+  if (isRunning) {
+    if (!canResubmit && hasPerm('POST:/api/v1/workflow/instance/force-transfer')) {
+      adminItems.push({ key: 'transfer', label: t('workflow.monitor.forceTransfer') })
+    }
+    if (!canResubmit && hasPerm('POST:/api/v1/workflow/instance/skip')) {
+      adminItems.push({ key: 'skip', label: t('workflow.monitor.skip') })
+    }
+    if (hasPerm('POST:/api/v1/workflow/instance/terminate')) {
+      adminItems.push({ key: 'terminate', label: t('workflow.monitor.terminate'), danger: true })
+    }
+  }
+
+  const hasActions = myPendingTasks.length > 0 || canUrge || canCancel || canResubmit || canTakeBack || adminItems.length > 0
+
+  const latestHisTask = hisTasks.length > 0 ? hisTasks[hisTasks.length - 1] : null
+  const returnNotice = Number(latestHisTask?.action) === 4 ? latestHisTask : null
+  const returnTargetLabel = useMemo(() => {
+    if (!returnNotice) return ''
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const item = history[i]
+      if (!item || Number(item.eventType) !== 14 || !item.payloadJson) continue
+      try {
+        const payload = JSON.parse(item.payloadJson) as { targetNodeId?: unknown }
+        if (typeof payload.targetNodeId !== 'string' || !payload.targetNodeId) return ''
+        const node = replayModel ? findNode(replayModel.root, payload.targetNodeId) : null
+        return node?.name?.trim() || payload.targetNodeId
+      } catch {
+        return ''
+      }
+    }
+    return ''
+  }, [history, replayModel, returnNotice])
 
   return (
     <DetailPage
@@ -356,16 +415,37 @@ export default function WfInstanceDetailPage() {
             {canResubmit ? (
               <Button type="primary" onClick={() => openAction('resubmit')}>{t('workflow.detail.resubmit')}</Button>
             ) : null}
+            {adminItems.length > 0 ? (
+              <Dropdown
+                menu={{
+                  items: adminItems,
+                  onClick: ({ key }) => adminModalRef.current?.open(key as WfAdminInterventionKind, uid, detail),
+                }}
+                trigger={['click']}
+              >
+                <Button>{t('workflow.monitor.adminActions')}</Button>
+              </Dropdown>
+            ) : null}
           </Space>
         ) : null
       }
     >
+      {!detail && loadError && !loading ? (
+        <Result
+          status="error"
+          title={t('workflow.detail.loadFailed')}
+          subTitle={loadError}
+          extra={uid !== null ? (
+            <Button type="primary" onClick={() => void load(uid)}>{t('workflow.detail.retry')}</Button>
+          ) : null}
+        />
+      ) : null}
+
       {detail ? (
         <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           {detail.returnedToStarter ? (
             <Alert type="warning" showIcon title={t('workflow.detail.returnedHint')} />
-          ) : null}
-          {(detail.blockedNodeIds?.length ?? 0) > 0 ? (
+          ) : (detail.blockedNodeIds?.length ?? 0) > 0 ? (
             <Alert
               type="warning"
               showIcon
@@ -376,9 +456,24 @@ export default function WfInstanceDetailPage() {
               })}
             />
           ) : null}
+          {returnNotice ? (
+            <Alert
+              type="warning"
+              showIcon
+              title={t('workflow.detail.returnReason')}
+              description={(
+                <div>
+                  <div>{returnNotice.comment?.trim() || t('workflow.detail.returnReasonEmpty')}</div>
+                  {returnTargetLabel ? (
+                    <div style={{ marginTop: 4 }}>{t('workflow.detail.returnTo', { name: returnTargetLabel })}</div>
+                  ) : null}
+                </div>
+              )}
+            />
+          ) : null}
           <Card size="small" title={t('workflow.detail.summary')}>
             <Descriptions
-              size="small" column={2}
+              size="small" column={{ xs: 1, sm: 2 }}
               items={[
                 {
                   key: 'definition', label: t('workflow.detail.definition'),
@@ -581,7 +676,10 @@ export default function WfInstanceDetailPage() {
         currentTasks={currentTasks}
         variablesJson={detail ? formVariablesJson : null}
         formRuntimeRef={formRuntimeRef}
-        onVariablesChange={setFormVariablesJson}
+        onCompleted={async () => { if (uid !== null) await load(uid) }}
+      />
+      <WfAdminActionModal
+        ref={adminModalRef}
         onCompleted={async () => { if (uid !== null) await load(uid) }}
       />
       <WfApprovalDetailModal

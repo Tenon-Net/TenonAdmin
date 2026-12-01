@@ -1,15 +1,17 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react'
-import { App, Form, Input, Modal, Select } from 'antd'
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { App, Button, Form, Input, Modal, Select, Space, Tag, Typography } from 'antd'
 import { useTranslation } from 'react-i18next'
+import { AppIcon } from '@/components/AppIcon'
 import { UserSelect } from '@/components/UserSelect'
 import { useConfirm } from '@/hooks/useConfirm'
-import { wfInstanceApi, wfTaskApi } from '@/api/workflow'
+import { wfInstanceApi, wfTaskApi } from '@/api'
 import { findNode, flattenChain } from '@/workflow/model'
 import { classifyOutcome, useRequestKey } from '@/workflow/useRequestKey'
 import { normalizeWfId, wfIdEquals, type WfId } from '@/workflow/id'
 import type { WfModel } from '@/workflow/schema'
 import type { WfCurrentTask, WfInstanceDetail, WfTodoItem } from '@/types/workflow'
 import { WfFormMount, type WfFormMountHandle } from '../../components/WfFormMount'
+import { serializeVars, type WfVarRow } from '../../start/startForm'
 
 export type WfTaskActionKind =
   | 'approve' | 'reject' | 'transfer' | 'return' | 'delegate'
@@ -24,7 +26,27 @@ interface ActionFormValues {
   comment?: string
   toUserId?: WfId
   targetNodeId?: string
+  varRows?: WfVarRow[]
   selectedUserIdsByNode?: Record<string, WfId[] | undefined>
+}
+
+function parseVarRows(json: string | null | undefined): WfVarRow[] {
+  if (!json?.trim()) return [{ key: '', value: '' }]
+  try {
+    const parsed: unknown = JSON.parse(json)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const entries = Object.entries(parsed as Record<string, unknown>)
+      if (entries.length > 0) {
+        return entries.map(([key, val]) => ({
+          key,
+          value: val == null ? '' : typeof val === 'string' ? val : JSON.stringify(val),
+        }))
+      }
+    }
+  } catch {
+    // 非对象 JSON 保持原载荷，仅当用户主动编辑键值行时再覆盖。
+  }
+  return [{ key: '', value: '' }]
 }
 
 export interface WfTaskActionModalHandle {
@@ -39,7 +61,6 @@ interface WfTaskActionModalProps {
   currentTasks: WfCurrentTask[]
   variablesJson: string | null
   formRuntimeRef: RefObject<WfFormMountHandle | null>
-  onVariablesChange: (value: string | null) => void
   onCompleted: () => Promise<void>
 }
 
@@ -52,7 +73,6 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
     currentTasks,
     variablesJson,
     formRuntimeRef,
-    onVariablesChange,
     onCompleted,
   }, ref) {
     const { t } = useTranslation()
@@ -66,6 +86,8 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
     const [submitting, setSubmitting] = useState(false)
     const [selectedPendingTaskId, setSelectedPendingTaskId] = useState<WfId | null>(null)
     const [urgeTaskId, setUrgeTaskId] = useState<WfId | null>(null)
+    const [resubmitVariablesJson, setResubmitVariablesJson] = useState<string | null>(null)
+    const [resubmitVarsTouched, setResubmitVarsTouched] = useState(false)
     const pickedUserId = Form.useWatch('toUserId', form)
 
     const selectedPendingTask = pendingTasks.find((task) => wfIdEquals(task.taskId, selectedPendingTaskId))
@@ -90,6 +112,13 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
     const starterPicked = blocksStarter
       && wfIdEquals(normalizeWfId(pickedUserId), normalizeWfId(detail?.starterUserId))
 
+    const quickPresets = useMemo(() => {
+      if (action === 'approve') return [t('workflow.detail.presetApprove2'), t('workflow.detail.presetApprove3')]
+      if (action === 'reject') return [t('workflow.detail.presetReject1')]
+      if (action === 'return') return [t('workflow.detail.presetReturn1')]
+      return []
+    }, [action, t])
+
     // 变量是幂等载荷的一部分。网络失败后若表单内容改变,下一次提交必须使用新请求键。
     useEffect(() => { requestKey.reset() }, [variablesJson, requestKey])
 
@@ -100,6 +129,8 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
       setSubmitting(false)
       setSelectedPendingTaskId(null)
       setUrgeTaskId(null)
+      setResubmitVariablesJson(null)
+      setResubmitVarsTouched(false)
       form.resetFields()
       requestKey.reset()
     }, [instanceId, form, requestKey])
@@ -121,16 +152,28 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
         form.resetFields()
         setSelectedPendingTaskId(pendingTasks.length === 1 ? normalizeWfId(pendingTasks[0]!.taskId) : null)
         setUrgeTaskId(kind === 'urge' ? normalizeWfId(currentTasks[0]?.taskId) : null)
+        setResubmitVariablesJson(variablesJson)
+        setResubmitVarsTouched(false)
+        if (kind === 'resubmit' && !formMountPath && !formSchema) {
+          form.setFieldValue('varRows', parseVarRows(variablesJson))
+        }
         if (kind !== 'urge') requestKey.reset()
         setAction(kind)
       },
-    }), [currentTasks, form, pendingTasks, requestKey])
+    }), [currentTasks, form, formMountPath, formSchema, pendingTasks, requestKey, variablesJson])
 
     const taskIdFor = (kind: WfTaskActionKind): WfId | 0 => {
       if (kind === 'cancel' || kind === 'resubmit') return 0
       if (kind === 'urge') return urgeTaskId ?? 0
       if (kind === 'takeBack') return normalizeWfId(detail?.myTakeBackTaskId) ?? 0
       return selectedPendingTask?.taskId ?? 0
+    }
+
+    const onCommentKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault()
+        void submit()
+      }
     }
 
     const submit = async () => {
@@ -160,7 +203,10 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
         return
       }
       const runtimeRef = kind === 'resubmit' ? resubmitFormRuntimeRef : formRuntimeRef
-      if (VARIABLE_ACTIONS.includes(kind) && runtimeRef.current?.validate() === false) return
+      if (VARIABLE_ACTIONS.includes(kind) && runtimeRef.current?.validate() === false) {
+        message.warning(t('workflow.detail.formInvalid'))
+        return
+      }
 
       const taskId = taskIdFor(kind)
       if (kind !== 'cancel' && kind !== 'resubmit' && normalizeWfId(taskId) === null) {
@@ -178,7 +224,7 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
           toUserId: toUserId ?? 0,
           targetNodeId: values.targetNodeId ?? null,
           requestId,
-          ...(VARIABLE_ACTIONS.includes(kind) ? { variablesJson } : {}),
+          ...((kind === 'approve' || kind === 'reject') ? { variablesJson } : {}),
         }
         const dispatch = (): Promise<unknown> => {
           if (kind === 'approve') return wfTaskApi.approve(body)
@@ -194,9 +240,12 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
           const picked = selfSelectNodes
             .map((node) => [node.id, values.selectedUserIdsByNode?.[node.id] ?? []] as const)
             .filter(([, ids]) => ids.length > 0)
+          const nextResubmitVars = (formMountPath || formSchema)
+            ? resubmitVariablesJson
+            : (resubmitVarsTouched ? serializeVars(values.varRows ?? []) : resubmitVariablesJson)
           return wfInstanceApi.resubmit({
             instanceId,
-            variablesJson,
+            variablesJson: nextResubmitVars,
             selectedUserIdsByNode: Object.fromEntries(picked),
             requestId,
           })
@@ -230,7 +279,7 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
       <Modal
         open={action !== null}
         title={action ? t(`workflow.detail.${action}`) : undefined}
-        width={480}
+        width="min(480px, calc(100vw - 32px))"
         confirmLoading={submitting}
         mask={{ closable: !submitting }}
         keyboard={!submitting}
@@ -242,7 +291,14 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
         onCancel={() => { if (!submitting) setAction(null) }}
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" onValuesChange={() => requestKey.reset()}>
+        <Form
+          form={form}
+          layout="vertical"
+          onValuesChange={(changed) => {
+            requestKey.reset()
+            if ('varRows' in changed) setResubmitVarsTouched(true)
+          }}
+        >
           {action && USER_ACTIONS.includes(action) ? (
             <Form.Item
               name="toUserId"
@@ -295,11 +351,54 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
                   definitionId={detail?.definitionId}
                   instanceId={detail?.id}
                   businessKey={detail?.businessKey}
-                  variablesJson={variablesJson}
+                  variablesJson={resubmitVariablesJson}
                   status={detail?.status}
-                  onVariablesChange={(next) => { requestKey.reset(); onVariablesChange(next) }}
+                  onVariablesChange={(next) => { requestKey.reset(); setResubmitVariablesJson(next) }}
                 />
-              ) : null}
+              ) : (
+                <Form.Item label={t('workflow.start.variables')} extra={t('workflow.start.variablesHint')}>
+                  <Form.List name="varRows">
+                    {(fields, { add, remove }) => (
+                      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                        {fields.map((field) => (
+                          <Space key={field.key} size={8} style={{ width: '100%' }}>
+                            <Form.Item name={[field.name, 'key']} noStyle>
+                              <Input placeholder={t('workflow.start.varKey')} style={{ width: 160 }} />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'value']} noStyle>
+                              <Input placeholder={t('workflow.start.varValue')} style={{ width: 220 }} />
+                            </Form.Item>
+                            <Button
+                              type="text"
+                              size="small"
+                              aria-label={t('common.delete')}
+                              icon={<AppIcon icon="ph:x" size={14} />}
+                              onClick={() => {
+                                setResubmitVarsTouched(true)
+                                requestKey.reset()
+                                remove(field.name)
+                                if (fields.length === 1) add({ key: '', value: '' })
+                              }}
+                            />
+                          </Space>
+                        ))}
+                        <Button
+                          type="dashed"
+                          size="small"
+                          icon={<AppIcon icon="ph:plus" size={14} />}
+                          onClick={() => {
+                            setResubmitVarsTouched(true)
+                            requestKey.reset()
+                            add({ key: '', value: '' })
+                          }}
+                        >
+                          {t('workflow.start.addVariable')}
+                        </Button>
+                      </Space>
+                    )}
+                  </Form.List>
+                </Form.Item>
+              )}
               {selfSelectNodes.map((node) => (
                 <Form.Item key={node.id} name={['selectedUserIdsByNode', node.id]} label={node.name || t('workflow.start.selfSelect')}>
                   <UserSelect source="workflow" mode="multiple" placeholder={t('workflow.start.selfSelectHint')} />
@@ -311,14 +410,35 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
             <Form.Item
               name="comment"
               label={action === 'return'
-                ? t('workflow.detail.returnReasonHint')
-                : action === 'reject' ? t('workflow.detail.commentRequired') : t('workflow.detail.commentHint')}
+                ? t('workflow.detail.returnReason')
+                : action === 'reject' ? t('workflow.detail.rejectReason') : t('workflow.detail.commentLabel')}
               required={action === 'reject' || action === 'return'}
+              extra={quickPresets.length > 0 ? (
+                <Space size={4} wrap style={{ marginTop: 6 }}>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t('workflow.detail.quickComments')}：
+                  </Typography.Text>
+                  {quickPresets.map((preset) => (
+                    <Tag
+                      key={preset}
+                      style={{ cursor: 'pointer', marginInlineEnd: 0 }}
+                      onClick={() => {
+                        if (submitting) return
+                        requestKey.reset()
+                        form.setFieldValue('comment', preset)
+                      }}
+                    >
+                      {preset}
+                    </Tag>
+                  ))}
+                </Space>
+              ) : undefined}
             >
               <Input.TextArea
                 rows={3}
                 maxLength={1000}
                 showCount
+                onKeyDown={onCommentKeyDown}
                 placeholder={action === 'return'
                   ? t('workflow.detail.returnReasonHint')
                   : action === 'reject' ? t('workflow.detail.commentRequired') : t('workflow.detail.commentHint')}

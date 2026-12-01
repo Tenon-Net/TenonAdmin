@@ -14,7 +14,7 @@
   margin: auto;
   width: 2px;
   height: 100%;
-  background: #c8c9cc;
+  background: var(--color-border-strong);
   z-index: 0;
 }
 .wf-add-btn {
@@ -30,12 +30,12 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 2px 6px rgba(24, 26, 42, 0.16);
-  transition: transform 0.28s cubic-bezier(0.645, 0.045, 0.355, 1), box-shadow var(--transition-base);
+  box-shadow: var(--shadow-1);
+  transition: transform var(--transition-base), box-shadow var(--transition-base);
 }
 .wf-add-btn:hover {
-  transform: scale(1.28);
-  box-shadow: 0 8px 18px rgba(24, 26, 42, 0.16);
+  transform: scale(1.22);
+  box-shadow: var(--shadow-2);
 }
 .wf-add-btn:active {
   transform: scale(1);
@@ -121,9 +121,10 @@ html[data-theme='dark'] .wf-link::before {
   --wf-head: var(--color-text-secondary);
   width: 220px;
   position: relative;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
   background: var(--color-bg-container);
-  box-shadow: 0 1px 4px rgba(24, 26, 42, 0.08);
+  box-shadow: var(--shadow-1);
   cursor: pointer;
   text-align: left;
   outline: none;
@@ -137,15 +138,15 @@ html[data-theme='dark'] .wf-link::before {
   transform: translateX(-50%);
   border-style: solid;
   border-width: 8px 6px 0;
-  border-color: #c8c9cc transparent transparent;
+  border-color: var(--color-border-strong) transparent transparent;
 }
 .wf-card.is-start { --wf-head: var(--wf-start); }
 .wf-card.is-approval { --wf-head: var(--wf-approval); }
 .wf-card.is-blocked { --wf-head: var(--wf-blocked); }
 .wf-card.is-cc { --wf-head: var(--wf-cc); }
-.wf-card.is-branch { --wf-head: var(--color-primary); }
-.wf-card.is-parallel { --wf-head: var(--color-warning); }
-.wf-card.is-webhook { --wf-head: var(--color-info); }
+.wf-card.is-branch { --wf-head: var(--wf-cc); }
+.wf-card.is-parallel { --wf-head: var(--wf-parallel); }
+.wf-card.is-webhook { --wf-head: var(--wf-webhook); }
 .wf-card.is-ai-decision { --wf-head: var(--color-primary); }
 .wf-card.is-end { --wf-head: var(--wf-end); }
 
@@ -482,12 +483,6 @@ html[data-theme='dark'] .wf-parallel {
   font-weight: 600;
   color: var(--color-text-secondary);
 }
-.wf-advanced .n-collapse-item__header {
-  padding: 8px 0;
-}
-.wf-advanced .n-collapse-item__content-inner {
-  padding-top: 8px;
-}
 .wf-branch-conditions {
   display: flex;
   flex-direction: column;
@@ -627,14 +622,6 @@ html[data-theme='dark'] .wf-parallel {
 .wf-form-errors { color: var(--color-danger); font-size: var(--font-size-sm); }
 
 /* ---- from designer.vue ---- */
-.wf-page.is-editing .detail-title {
-  display: none;
-}
-.wf-page .detail-actions {
-  margin-left: 0;
-  flex: 1;
-  min-width: 0;
-}
 .wf-toolbar {
   display: flex;
   align-items: center;
@@ -648,15 +635,8 @@ html[data-theme='dark'] .wf-parallel {
   font-size: var(--font-size-md);
   font-weight: 600;
 }
-.wf-name .n-input__input-el {
-  font-weight: 600;
-}
-
 .wf-spin {
   display: block;
-}
-.wf-spin .n-spin-content {
-  min-height: calc(100vh - 168px);
 }
 
 .wf-canvas-wrap {

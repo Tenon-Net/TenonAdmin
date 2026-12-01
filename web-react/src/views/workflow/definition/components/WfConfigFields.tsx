@@ -316,7 +316,11 @@ export function WfConfigFields(props: FieldsProps) {
           children: arm.isDefault ? (
             <div className="wf-branch-default-hint">{t('workflow.condition.defaultHint')}</div>
           ) : (
-            <WfConditionEditor value={form.armExpressions[arm.id] ?? createConditionGroup()} onChange={(expr) => set({ armExpressions: { ...form.armExpressions, [arm.id]: expr } })} />
+            <WfConditionEditor
+              value={form.armExpressions[arm.id] ?? createConditionGroup()}
+              formFields={form.formSchema?.fields ?? props.model.formSchema?.fields}
+              onChange={(expr) => set({ armExpressions: { ...form.armExpressions, [arm.id]: expr } })}
+            />
           ),
         }))}
       />

@@ -17,8 +17,12 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }))
 vi.mock('@/stores/auth', () => ({ useHasPerm: () => () => true }))
-vi.mock('@/api/workflow', () => ({
+vi.mock('@/components/AppIcon', () => ({ AppIcon: () => null }))
+vi.mock('@/components/Can', () => ({ Can: ({ children }: { children: ReactNode }) => <>{children}</> }))
+vi.mock('@/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api')>(),
   wfInstanceApi: { monitor: vi.fn(), get, forceTransfer, terminate, skip },
+  wfOutboxApi: { page: vi.fn().mockResolvedValue({ items: [], total: 0 }), replay: vi.fn() },
 }))
 vi.mock('@/components/DataTable', () => ({
   DataTable: ({
@@ -71,6 +75,11 @@ async function fillReason(text: string) {
   fireEvent.change(input, { target: { value: text } })
 }
 
+async function clickAdminAction(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: /更\s*多/ }))
+  fireEvent.click(await screen.findByRole('menuitem', { name }))
+}
+
 describe('workflow monitor large ids', () => {
   it('keeps the instance id in the detail url', () => {
     renderPage()
@@ -82,7 +91,7 @@ describe('workflow monitor large ids', () => {
 
   it('sends the original instance id and target user id on force transfer', async () => {
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: '强制转办' }))
+    await clickAdminAction('强制转办')
     await waitFor(() => expect(get).toHaveBeenCalledWith(snowflake))
     fireEvent.click(screen.getByRole('button', { name: '转给' }))
     await fillReason('转给财务')
@@ -92,21 +101,26 @@ describe('workflow monitor large ids', () => {
       toUserId: targetUser,
       reason: '转给财务',
       nodeId: 'approval',
+      requestId: expect.any(String),
     }))
   })
 
   it('sends the original instance id on terminate', async () => {
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: '终止' }))
+    await clickAdminAction('终止')
     await fillReason('结束')
     fireEvent.click(screen.getByRole('button', { name: '确 定' }))
-    await waitFor(() => expect(terminate).toHaveBeenCalledWith({ instanceId: snowflake, reason: '结束' }))
+    await waitFor(() => expect(terminate).toHaveBeenCalledWith({
+      instanceId: snowflake,
+      reason: '结束',
+      requestId: expect.any(String),
+    }))
     expect(get).not.toHaveBeenCalled()
   })
 
   it('sends the original instance id on skip', async () => {
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: '跳过节点' }))
+    await clickAdminAction('跳过节点')
     await waitFor(() => expect(get).toHaveBeenCalledWith(snowflake))
     await waitFor(() => expect(screen.getByRole('button', { name: '确 定' })).toBeTruthy())
     await fillReason('跳过')
@@ -115,6 +129,7 @@ describe('workflow monitor large ids', () => {
       instanceId: snowflake,
       reason: '跳过',
       nodeId: 'approval',
+      requestId: expect.any(String),
     }))
   })
 
@@ -122,7 +137,7 @@ describe('workflow monitor large ids', () => {
     fixture.instanceId = 42
     fixture.userId = 7
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: '强制转办' }))
+    await clickAdminAction('强制转办')
     await waitFor(() => expect(get).toHaveBeenCalledWith(42))
     fireEvent.click(screen.getByRole('button', { name: '转给' }))
     await fillReason('转办')
@@ -132,13 +147,14 @@ describe('workflow monitor large ids', () => {
       toUserId: 7,
       reason: '转办',
       nodeId: 'approval',
+      requestId: expect.any(String),
     }))
   })
 
   it('does not submit an unsafe number id', async () => {
     fixture.instanceId = Number.MAX_SAFE_INTEGER + 2
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: '终止' }))
+    await clickAdminAction('终止')
     await fillReason('不能交')
     fireEvent.click(screen.getByRole('button', { name: '确 定' }))
     await waitFor(() => expect(document.body.textContent).toContain('编号已丢失精度，未提交'))

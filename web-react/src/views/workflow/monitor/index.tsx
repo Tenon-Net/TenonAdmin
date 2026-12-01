@@ -1,30 +1,36 @@
 // 流程监控。菜单 component 填 `workflow/monitor/index`。
 // 参与筛选(发起人/办理人/抄送人)是业务过滤,不是数据权限;行点击进同一实例详情。
-// 运行中的实例可以强制转办、终止或跳过阻断节点,按钮各自对应一条权限码。
-import { useCallback, useMemo, useRef, useState } from 'react'
-import { App, Button, Form, Input, Modal, Select, Space, Tag } from 'antd'
+// 运行中的实例通过「更多」收拢强制转办、跳过节点与终止;工具栏提供外发死信查看与重放。
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { App, Button, Drawer, Dropdown, Empty, Space, Spin, Tag, Typography } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import type { ProColumns } from '@ant-design/pro-components'
+import { AppIcon } from '@/components/AppIcon'
+import { Can } from '@/components/Can'
 import { DataTable, type DataTableHandle, type PageFetcher } from '@/components/DataTable'
 import { UserSelect } from '@/components/UserSelect'
-import { wfInstanceApi } from '@/api/workflow'
+import { useCachedPageActive } from '@/layouts/CachedPageActive'
+import { wfInstanceApi, wfOutboxApi } from '@/api'
 import { useHasPerm } from '@/stores/auth'
 import { normalizeWfId, wfInstanceDetailPath } from '@/workflow/id'
 import { formatDateTime, instanceStatusColor, normalizeInstanceStatus } from '@/workflow/statusLabels'
 import { runtimeStatusKey } from '@/workflow/runtimeStatus'
 import { translateError } from '@/utils/error'
-import { defaultMonitorNodeId, monitorNodeOptions } from './nodes'
-import type { WfInstanceListItem } from '@/types/workflow'
+import type { WfInstanceListItem, WfOutboxItem } from '@/types/workflow'
+import {
+  WfAdminActionModal,
+  type WfAdminActionModalHandle,
+  type WfAdminInterventionKind,
+} from './WfAdminActionModal'
 
 /** 实例状态 1–5(与 statusLabels 的数字表同源)。 */
 const STATUS_VALUES = [1, 2, 3, 4, 5] as const
-const ADMIN_PERM = {
+const ADMIN_PERM: Record<WfAdminInterventionKind, string> = {
   transfer: 'POST:/api/v1/workflow/instance/force-transfer',
   terminate: 'POST:/api/v1/workflow/instance/terminate',
   skip: 'POST:/api/v1/workflow/instance/skip',
-} as const
-type AdminKind = keyof typeof ADMIN_PERM
+}
 
 export default function WfMonitorPage() {
   const { t } = useTranslation()
@@ -32,15 +38,51 @@ export default function WfMonitorPage() {
   const { message } = App.useApp()
   const has = useHasPerm()
   const tableRef = useRef<DataTableHandle>(null)
-  const [kind, setKind] = useState<AdminKind | null>(null)
-  const [row, setRow] = useState<WfInstanceListItem | null>(null)
-  const [reason, setReason] = useState('')
-  const [toUserId, setToUserId] = useState<number | string | null>(null)
-  const [nodeId, setNodeId] = useState<string | null>(null)
-  const [activeNodes, setActiveNodes] = useState<{ id: string; name: string }[]>([])
-  const [nodesLoading, setNodesLoading] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
-  const nodeSeq = useRef(0)
+  const adminModalRef = useRef<WfAdminActionModalHandle>(null)
+
+  const active = useCachedPageActive()
+  const wasActiveRef = useRef(active)
+  useEffect(() => {
+    if (active && !wasActiveRef.current) tableRef.current?.reload()
+    wasActiveRef.current = active
+  }, [active])
+
+  const [outboxOpen, setOutboxOpen] = useState(false)
+  const [outboxLoading, setOutboxLoading] = useState(false)
+  const [replayingId, setReplayingId] = useState<string | null>(null)
+  const [outboxItems, setOutboxItems] = useState<WfOutboxItem[]>([])
+
+  const loadOutbox = useCallback(async () => {
+    setOutboxLoading(true)
+    try {
+      const res = await wfOutboxApi.page({ page: 1, pageSize: 50, status: 3 })
+      setOutboxItems(res.items ?? [])
+    } catch (e) {
+      message.error(translateError(e))
+    } finally {
+      setOutboxLoading(false)
+    }
+  }, [message])
+
+  const openOutbox = useCallback(() => {
+    setOutboxOpen(true)
+    void loadOutbox()
+  }, [loadOutbox])
+
+  const replayOutbox = useCallback(async (item: WfOutboxItem) => {
+    const id = normalizeWfId(item.id)
+    if (id == null) return
+    setReplayingId(String(id))
+    try {
+      await wfOutboxApi.replay(id)
+      message.success(t('common.success'))
+      await loadOutbox()
+    } catch (e) {
+      message.error(translateError(e))
+    } finally {
+      setReplayingId(null)
+    }
+  }, [loadOutbox, message, t])
 
   const fetchMonitor: PageFetcher<WfInstanceListItem> = (q) =>
     wfInstanceApi.monitor({
@@ -66,78 +108,6 @@ export default function WfMonitorPage() {
     [message, navigate, t],
   )
 
-  const openAdmin = useCallback((next: AdminKind, target: WfInstanceListItem) => {
-    setKind(next)
-    setRow(target)
-    setReason('')
-    setToUserId(null)
-    setNodeId(null)
-    setActiveNodes([])
-    const instanceId = normalizeWfId(target.id)
-    if (next === 'terminate' || instanceId == null) return
-    const seq = ++nodeSeq.current
-    setNodesLoading(true)
-    void wfInstanceApi.get(instanceId).then((detail) => {
-      if (seq !== nodeSeq.current) return
-      const nodes = monitorNodeOptions(detail)
-      setActiveNodes(nodes)
-      setNodeId(defaultMonitorNodeId(nodes))
-    }).catch((e) => {
-      if (seq === nodeSeq.current) message.error(translateError(e))
-    }).finally(() => {
-      if (seq === nodeSeq.current) setNodesLoading(false)
-    })
-  }, [message])
-
-  const closeAdmin = useCallback(() => {
-    if (submitting) return
-    setKind(null)
-  }, [submitting])
-
-  const submitAdmin = useCallback(async () => {
-    if (row?.id == null || kind == null) return
-    const text = reason.trim()
-    if (!text) {
-      message.warning(t('workflow.monitor.reasonRequired'))
-      return
-    }
-    const instanceId = normalizeWfId(row.id)
-    if (instanceId == null) {
-      message.warning(t('workflow.monitor.unsafeId'))
-      return
-    }
-    const userId = normalizeWfId(toUserId)
-    if (kind === 'transfer' && userId == null) {
-      message.warning(t(toUserId == null
-        ? 'workflow.monitor.admin.issue.targetRequired'
-        : 'workflow.monitor.unsafeId'))
-      return
-    }
-    if (kind !== 'terminate' && activeNodes.length > 0 && !nodeId) {
-      message.warning(t('workflow.monitor.admin.issue.ambiguousNode'))
-      return
-    }
-    setSubmitting(true)
-    try {
-      const node = nodeId?.trim() || null
-      if (kind === 'transfer') {
-        if (userId == null) return
-        await wfInstanceApi.forceTransfer({ instanceId, toUserId: userId, reason: text, nodeId: node })
-      } else if (kind === 'terminate') {
-        await wfInstanceApi.terminate({ instanceId, reason: text })
-      } else {
-        await wfInstanceApi.skip({ instanceId, reason: text, nodeId: node })
-      }
-      message.success(t('common.success'))
-      setKind(null)
-      tableRef.current?.reload()
-    } catch (e) {
-      message.error(translateError(e))
-    } finally {
-      setSubmitting(false)
-    }
-  }, [activeNodes.length, kind, message, nodeId, reason, row, t, toUserId])
-
   const columns = useMemo<ProColumns<WfInstanceListItem>[]>(
     () => [
       { title: t('workflow.monitor.definition'), dataIndex: 'definitionName', minWidth: 160, ellipsis: true, search: false },
@@ -149,6 +119,10 @@ export default function WfMonitorPage() {
         title: t('workflow.monitor.starter'), dataIndex: 'starterUserId', width: 140,
         formItemRender: () => <UserSelect source="workflow" placeholder={t('workflow.monitor.starter')} />,
         render: (_, r) => r.starterName?.trim() || '—',
+      },
+      {
+        title: t('workflow.monitor.currentNode'), dataIndex: 'currentNodeSummary', minWidth: 170, ellipsis: true, search: false,
+        render: (_, r) => r.currentNodeSummary?.trim() || '—',
       },
       {
         title: t('workflow.monitor.actor'), dataIndex: 'actorUserId', hideInTable: true, hideInSetting: true,
@@ -163,7 +137,7 @@ export default function WfMonitorPage() {
         render: (_, r) => r.businessKey || '—',
       },
       {
-        title: t('common.status'), dataIndex: 'status', width: 96, valueType: 'select',
+        title: t('common.status'), dataIndex: 'status', width: 110, valueType: 'select',
         fieldProps: {
           allowClear: true,
           options: STATUS_VALUES.map((v) => ({ label: t(`workflow.status.${normalizeInstanceStatus(v)}`), value: v })),
@@ -179,33 +153,46 @@ export default function WfMonitorPage() {
         render: (_, r) => formatDateTime(r.createTime),
       },
       {
-        title: t('common.operation'), key: 'op', search: false, hideInSetting: true, width: 280, fixed: 'right',
-        render: (_, r) => (
-          <Space size={0} wrap>
-            <Button type="link" size="small" onClick={(e) => { e.stopPropagation(); openDetail(r) }}>
-              {t('workflow.monitor.view')}
-            </Button>
-            {Number(r.status) === 1 ? (['transfer', 'terminate', 'skip'] as const).map((item) => (
-              has(ADMIN_PERM[item]) ? (
-                <Button
-                  key={item}
-                  type="link"
-                  size="small"
-                  danger={item === 'terminate'}
-                  onClick={(e) => { e.stopPropagation(); openAdmin(item, r) }}
+        title: t('common.operation'), key: 'op', search: false, hideInSetting: true, width: 150, fixed: 'right',
+        render: (_, r) => {
+          const items = Number(r.status) === 1
+            ? (['transfer', 'skip', 'terminate'] as const)
+                .filter((item) => has(ADMIN_PERM[item]))
+                .map((item) => ({
+                  key: item,
+                  label: t(`workflow.monitor.${item === 'transfer' ? 'forceTransfer' : item}`),
+                  danger: item === 'terminate',
+                }))
+            : []
+
+          return (
+            <Space size={0}>
+              <Button type="link" size="small" onClick={(e) => { e.stopPropagation(); openDetail(r) }}>
+                {t('workflow.monitor.view')}
+              </Button>
+              {items.length > 0 ? (
+                <Dropdown
+                  trigger={['click']}
+                  menu={{
+                    items,
+                    onClick: ({ key, domEvent }) => {
+                      domEvent.stopPropagation()
+                      adminModalRef.current?.open(key as WfAdminInterventionKind, r.id)
+                    },
+                  }}
                 >
-                  {t(`workflow.monitor.${item === 'transfer' ? 'forceTransfer' : item}`)}
-                </Button>
-              ) : null
-            )) : null}
-          </Space>
-        ),
+                  <Button type="link" size="small" onClick={(e) => e.stopPropagation()}>
+                    {t('common.more')}
+                  </Button>
+                </Dropdown>
+              ) : null}
+            </Space>
+          )
+        },
       },
     ],
-    [t, openDetail, openAdmin, has],
+    [t, openDetail, has],
   )
-
-  const titleKey = kind === 'transfer' ? 'forceTransfer' : kind
 
   return (
     <>
@@ -216,44 +203,68 @@ export default function WfMonitorPage() {
         persistKey="workflow-monitor"
         rowKey="id"
         onRowClick={openDetail}
+        toolbar={
+          <Can code="GET:/api/v1/workflow/outbox/page">
+            <Button icon={<AppIcon icon="ph:warning-circle" size={16} />} onClick={openOutbox}>
+              {t('workflow.monitor.outbox')}
+            </Button>
+          </Can>
+        }
       />
-      <Modal
-        open={kind != null}
-        title={kind ? t(`workflow.monitor.${titleKey}`) : ''}
-        confirmLoading={submitting}
-        okButtonProps={{ disabled: nodesLoading }}
-        okText={t('common.confirm')}
-        cancelText={t('common.cancel')}
-        onCancel={closeAdmin}
-        onOk={() => { void submitAdmin() }}
-        destroyOnHidden
+
+      <WfAdminActionModal ref={adminModalRef} onCompleted={() => tableRef.current?.reload()} />
+
+      <Drawer
+        open={outboxOpen}
+        title={t('workflow.monitor.outboxTitle')}
+        width={520}
+        onClose={() => setOutboxOpen(false)}
       >
-        <Form layout="vertical">
-          {kind === 'transfer' ? (
-            <Form.Item label={t('workflow.monitor.targetUser')} required>
-              <UserSelect source="workflow"
-                value={toUserId ?? undefined}
-                placeholder={t('workflow.monitor.targetUser')}
-                onChange={(value) => setToUserId(value as number | string | null)}
-              />
-            </Form.Item>
-          ) : null}
-          {kind !== 'terminate' ? (
-            <Form.Item label={t('workflow.monitor.nodeId')} required>
-              <Select
-                loading={nodesLoading}
-                value={nodeId ?? undefined}
-                placeholder={t('workflow.monitor.nodeId')}
-                options={activeNodes.map((node) => ({ label: node.name, value: node.id }))}
-                onChange={(value) => setNodeId(value)}
-              />
-            </Form.Item>
-          ) : null}
-          <Form.Item label={t('workflow.monitor.reason')} required>
-            <Input.TextArea value={reason} maxLength={512} showCount rows={3} onChange={(e) => setReason(e.target.value)} />
-          </Form.Item>
-        </Form>
-      </Modal>
+        <Spin spinning={outboxLoading}>
+          {outboxItems.length > 0 ? (
+            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+              {outboxItems.map((item) => (
+                <div
+                  key={String(item.id)}
+                  style={{
+                    padding: '10px 12px',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 6,
+                  }}
+                >
+                  <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+                    <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+                      <Space size={6}>
+                        <Tag color="error">{item.messageType || '—'}</Tag>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          #{item.instanceId} · {t('workflow.monitor.attempts')} {item.attemptCount ?? 0}
+                        </Typography.Text>
+                      </Space>
+                      {has('POST:/api/v1/workflow/outbox/{id:long}/replay') ? (
+                        <Button
+                          size="small"
+                          type="link"
+                          loading={replayingId === String(item.id)}
+                          onClick={() => void replayOutbox(item)}
+                        >
+                          {t('workflow.monitor.outboxReplay')}
+                        </Button>
+                      ) : null}
+                    </Space>
+                    {item.lastError ? (
+                      <Typography.Text type="danger" style={{ fontSize: 12, wordBreak: 'break-all' }}>
+                        {t('workflow.monitor.lastError')}：{item.lastError}
+                      </Typography.Text>
+                    ) : null}
+                  </Space>
+                </div>
+              ))}
+            </Space>
+          ) : (
+            <Empty description={t('workflow.monitor.outboxEmpty')} />
+          )}
+        </Spin>
+      </Drawer>
     </>
   )
 }

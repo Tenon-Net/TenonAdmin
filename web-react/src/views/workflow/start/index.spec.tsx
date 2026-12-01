@@ -11,7 +11,8 @@ vi.mock('react-router-dom', () => ({
   useNavigate: () => vi.fn(),
   useSearchParams: () => [new URLSearchParams()],
 }))
-vi.mock('@/api/workflow', () => ({
+vi.mock('@/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api')>(),
   wfInstanceApi: {
     startable: vi.fn(),
     startableDetail: vi.fn(),
@@ -19,7 +20,7 @@ vi.mock('@/api/workflow', () => ({
   },
 }))
 
-import { wfInstanceApi } from '@/api/workflow'
+import { wfInstanceApi } from '@/api'
 import WfStartPage from './index'
 
 function deferred<T>() {

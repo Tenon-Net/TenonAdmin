@@ -128,18 +128,18 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
-export function createWfFormField(type: 'text', key?: string): WfFormFieldOfType<'text'>
-export function createWfFormField(type: 'textarea', key?: string): WfFormFieldOfType<'textarea'>
-export function createWfFormField(type: 'number', key?: string): WfFormFieldOfType<'number'>
-export function createWfFormField(type: 'money', key?: string): WfFormFieldOfType<'money'>
-export function createWfFormField(type: 'date', key?: string): WfFormFieldOfType<'date'>
-export function createWfFormField(type: 'datetime', key?: string): WfFormFieldOfType<'datetime'>
-export function createWfFormField(type: 'select', key?: string): WfFormFieldOfType<'select'>
-export function createWfFormField(type: 'multiSelect', key?: string): WfFormFieldOfType<'multiSelect'>
-export function createWfFormField(type: 'user', key?: string): WfFormFieldOfType<'user'>
-export function createWfFormField(type: 'attachment', key?: string): WfFormFieldOfType<'attachment'>
-export function createWfFormField(type: WfFormFieldType, key?: string): WfFormField
-export function createWfFormField(type: WfFormFieldType, key: string = type): WfFormField {
+export function createWfFormField(type: 'text', key?: string, defaultOptionLabel?: string): WfFormFieldOfType<'text'>
+export function createWfFormField(type: 'textarea', key?: string, defaultOptionLabel?: string): WfFormFieldOfType<'textarea'>
+export function createWfFormField(type: 'number', key?: string, defaultOptionLabel?: string): WfFormFieldOfType<'number'>
+export function createWfFormField(type: 'money', key?: string, defaultOptionLabel?: string): WfFormFieldOfType<'money'>
+export function createWfFormField(type: 'date', key?: string, defaultOptionLabel?: string): WfFormFieldOfType<'date'>
+export function createWfFormField(type: 'datetime', key?: string, defaultOptionLabel?: string): WfFormFieldOfType<'datetime'>
+export function createWfFormField(type: 'select', key?: string, defaultOptionLabel?: string): WfFormFieldOfType<'select'>
+export function createWfFormField(type: 'multiSelect', key?: string, defaultOptionLabel?: string): WfFormFieldOfType<'multiSelect'>
+export function createWfFormField(type: 'user', key?: string, defaultOptionLabel?: string): WfFormFieldOfType<'user'>
+export function createWfFormField(type: 'attachment', key?: string, defaultOptionLabel?: string): WfFormFieldOfType<'attachment'>
+export function createWfFormField(type: WfFormFieldType, key?: string, defaultOptionLabel?: string): WfFormField
+export function createWfFormField(type: WfFormFieldType, key: string = type, defaultOptionLabel: string = '选项 1'): WfFormField {
   const base = { key, label: '', required: false as const }
   switch (type) {
     case 'text': return { ...base, type, props: clone(defaults.text) }
@@ -148,18 +148,18 @@ export function createWfFormField(type: WfFormFieldType, key: string = type): Wf
     case 'money': return { ...base, type, props: clone(defaults.money) }
     case 'date': return { ...base, type, props: clone(defaults.date) }
     case 'datetime': return { ...base, type, props: clone(defaults.datetime) }
-    case 'select': return { ...base, type, props: clone(defaults.select) }
-    case 'multiSelect': return { ...base, type, props: clone(defaults.multiSelect) }
+    case 'select': return { ...base, type, props: { options: [{ label: defaultOptionLabel, value: 'option1' }] } }
+    case 'multiSelect': return { ...base, type, props: { options: [{ label: defaultOptionLabel, value: 'option1' }], maxSelected: 1 } }
     case 'user': return { ...base, type, props: clone(defaults.user) }
     case 'attachment': return { ...base, type, props: clone(defaults.attachment) }
   }
 }
 
-export function addWfFormField(schema: WfFormSchema | null, type: WfFormFieldType): WfFormSchema {
+export function addWfFormField(schema: WfFormSchema | null, type: WfFormFieldType, defaultOptionLabel?: string): WfFormSchema {
   const fields = schema?.fields ?? []
   let suffix = 1
   while (fields.some((field) => field.key === `${type}${suffix}`)) suffix += 1
-  return { version: 1, fields: [...fields, createWfFormField(type, `${type}${suffix}`)] }
+  return { version: 1, fields: [...fields, createWfFormField(type, `${type}${suffix}`, defaultOptionLabel)] }
 }
 
 export function removeWfFormField(schema: WfFormSchema, index: number): WfFormSchema | null {

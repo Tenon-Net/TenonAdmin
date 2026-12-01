@@ -30,6 +30,7 @@ vi.mock('@/api', () => {
     roleApi: { page: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
     positionApi: { page: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
     orgApi: { list: vi.fn().mockResolvedValue([]) },
+    wfDefinitionApi: { get: vi.fn(), update: vi.fn().mockResolvedValue(true), publish: vi.fn().mockResolvedValue(true), add: vi.fn(), versions: vi.fn().mockResolvedValue([]) },
   }
 })
 vi.mock('react-router-dom', () => ({
@@ -37,13 +38,9 @@ vi.mock('react-router-dom', () => ({
   useSearchParams: () => [new URLSearchParams(testState.query)],
 }))
 vi.mock('@/stores/auth', () => ({ useHasPerm: () => testState.has }))
-vi.mock('@/hooks/useConfirm', () => ({ useConfirm: () => ({ run: vi.fn().mockResolvedValue(true) }) }))
-vi.mock('@/api/workflow', () => ({
-  wfDefinitionApi: { get: vi.fn(), update: vi.fn().mockResolvedValue(true), publish: vi.fn().mockResolvedValue(true), add: vi.fn() },
-}))
+vi.mock('@/hooks/useConfirm', () => ({ useConfirm: () => ({ run: vi.fn().mockResolvedValue(true), ask: vi.fn().mockResolvedValue(true) }) }))
 
-import { ApiError } from '@/api'
-import { wfDefinitionApi } from '@/api/workflow'
+import { ApiError, wfDefinitionApi } from '@/api'
 import WfDesignerPage from './designer'
 
 /** 只有一条空并行臂的模型:validateModel 必然报错(并行至少两臂),用来钉住保存闸门。 */
@@ -120,7 +117,7 @@ describe('WfDesignerPage', () => {
     await waitFor(() => expect(wfDefinitionApi.get).toHaveBeenCalled())
 
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }))
-    await waitFor(() => expect(screen.getAllByText('流程结构不合法,请检查节点').length).toBeGreaterThan(0))
+    await waitFor(() => expect(screen.getAllByText(/并行节点至少需要两条并行臂/).length).toBeGreaterThan(0))
     expect(wfDefinitionApi.update).not.toHaveBeenCalled()
   })
 

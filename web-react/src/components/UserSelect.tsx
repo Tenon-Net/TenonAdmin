@@ -1,6 +1,5 @@
 import { ApiSelect, type ApiFetch, type ApiSelectOption, type ApiSelectProps } from './ApiSelect'
-import { userApi } from '@/api'
-import { wfParticipantApi } from '@/api/workflow'
+import { userApi, wfParticipantApi } from '@/api'
 import type { ApiId, UserItem } from '@/types/api'
 import { rememberParticipantName } from '@/workflow/participantNames'
 
