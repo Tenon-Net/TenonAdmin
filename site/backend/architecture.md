@@ -20,7 +20,7 @@ TenonAdmin             Meta-package: references AspNetCore only; installing it p
 
 Optional extension packages are not included by the meta-package and fall into two tiers:
 
-- **Lightweight extensions (depend only on `TenonAdmin.Core`)**: `TenonAdmin.Caching.Redis`, `TenonAdmin.Excel`, and four external login packages (`TenonAdmin.Auth.WeCom`, `TenonAdmin.Auth.DingTalk`, `TenonAdmin.Auth.GitHub`, `TenonAdmin.Auth.WeChat`). None of them pull in the full host stack; the four login packages depend only on `Microsoft.*` and call provider APIs over standard `HttpClient`.
+- **Lightweight extensions (depend only on `TenonAdmin.Core`)**: `TenonAdmin.Caching.Redis`, `TenonAdmin.Excel`, `TenonAdmin.Email.MailKit`, and four external login packages (`TenonAdmin.Auth.WeCom`, `TenonAdmin.Auth.DingTalk`, `TenonAdmin.Auth.GitHub`, `TenonAdmin.Auth.WeChat`). None of them pull in the full host stack; the four login packages depend only on `Microsoft.*` and call provider APIs over standard `HttpClient`.
 - **Host-level feature packages (depend on `TenonAdmin.AspNetCore`)**: `TenonAdmin.Workflow` (approval workflows) and `TenonAdmin.Integration` (system integration & open APIs). Both register their own controllers and participate in the host pipeline, so you register their services and enable them explicitly in the options callback.
 
 The responsibilities and runtime dependencies of every package are summarized below:
@@ -34,6 +34,7 @@ The responsibilities and runtime dependencies of every package are summarized be
 | `TenonAdmin` (meta-package) | Convenience entry point pulling in the full core stack | `AspNetCore` | None |
 | `TenonAdmin.Caching.Redis` (optional) | Distributed `ICacheProvider` backed by `StackExchange.Redis` | `Core` only | `StackExchange.Redis` |
 | `TenonAdmin.Excel` (optional) | Excel read/write and template generation with dropdown options | `Core` only | `MiniExcel`, `DocumentFormat.OpenXml` |
+| `TenonAdmin.Email.MailKit` (optional) | MailKit-based `IEmailSender` with implicit TLS on port 465 | `Core` only | `MailKit` (brings in `MimeKit`, `BouncyCastle.Cryptography`) |
 | `TenonAdmin.Auth.WeCom` (optional) | WeCom QR code and web login | `Core` only | `Microsoft.*` only |
 | `TenonAdmin.Auth.DingTalk` (optional) | DingTalk QR code and web login | `Core` only | `Microsoft.*` only |
 | `TenonAdmin.Auth.GitHub` (optional) | GitHub OAuth App login | `Core` only | `Microsoft.*` only |

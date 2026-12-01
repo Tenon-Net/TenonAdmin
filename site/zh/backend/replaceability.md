@@ -33,7 +33,7 @@ services.TryAddScoped<IUserService, UserService>();
 services.TryAdd(ServiceDescriptor.Scoped(typeof(IRepository<>), typeof(SqlSugarRepository<>)));
 ```
 
-可选扩展包 `TenonAdmin.Caching.Redis` 和 `TenonAdmin.Excel` 也是利用这一机制工作：在 `AddTenonAdmin()` 之前注册 Redis 缓存或 Excel 读写实现，框架初始化时就会自动跳过默认的内存缓存或占位实现。
+可选扩展包 `TenonAdmin.Caching.Redis`、`TenonAdmin.Excel` 和 `TenonAdmin.Email.MailKit` 也是利用这一机制工作：在 `AddTenonAdmin()` 之前注册 Redis 缓存、Excel 读写或 MailKit 发信实现，框架初始化时就会自动跳过默认的内存缓存、占位实现或默认发信器。
 
 ::: warning 注册顺序决定了替换是否生效
 消费方的自定义服务必须注册在 `AddTenonAdmin()` **之前**。如果写在后面，内置服务已经先完成注册，后续调用 `TryAdd*` 不会生效，而且启动阶段不会抛出异常。接入后建议从容器解析一次目标接口或运行一条业务路径进行确认。

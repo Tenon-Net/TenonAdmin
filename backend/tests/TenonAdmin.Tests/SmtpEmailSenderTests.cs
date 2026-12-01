@@ -142,6 +142,15 @@ public class SmtpEmailSenderTests
     }
 
     [Fact]
+    public async Task Ssl_on_connect_is_rejected_with_pointer_to_mailkit_package()
+    {
+        var sender = new ProbeSender(Opts(o => o.SecurityMode = SmtpSecurityMode.SslOnConnect));
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() => sender.SendAsync("a@x.com", "s", "b"));
+        Assert.Contains("TenonAdmin.Email.MailKit", ex.Message);
+        Assert.Empty(sender.Captured);
+    }
+
+    [Fact]
     public void Options_defaults_keep_legacy_behavior()
     {
         var o = new AdminEmailOptions();

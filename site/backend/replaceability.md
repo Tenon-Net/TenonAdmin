@@ -33,7 +33,7 @@ services.TryAddScoped<IUserService, UserService>();
 services.TryAdd(ServiceDescriptor.Scoped(typeof(IRepository<>), typeof(SqlSugarRepository<>)));
 ```
 
-Optional packages such as `TenonAdmin.Caching.Redis` and `TenonAdmin.Excel` work the exact same way: registering their Redis cache or Excel implementations before `AddTenonAdmin()` causes the kernel to skip the default in-memory cache or placeholder implementations automatically.
+Optional packages such as `TenonAdmin.Caching.Redis`, `TenonAdmin.Excel`, and `TenonAdmin.Email.MailKit` work the exact same way: registering their Redis cache, Excel, or MailKit sender implementations before `AddTenonAdmin()` causes the kernel to skip the default in-memory cache, placeholder, or default email sender automatically.
 
 ::: warning Registration order determines whether a replacement takes effect
 Register custom services **before** `AddTenonAdmin()`. If you register them afterward, the built-in service is already in the container, so a later `TryAdd*` does nothing and startup does not throw an error. After wiring a replacement, resolve the target interface once or exercise the code path to verify it is active.

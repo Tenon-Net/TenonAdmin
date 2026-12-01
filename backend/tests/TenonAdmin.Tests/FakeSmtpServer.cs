@@ -1,5 +1,8 @@
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
 namespace TenonAdmin.Tests;
@@ -13,11 +16,15 @@ internal sealed class FakeSmtpServer : IDisposable
 {
     private readonly TcpListener _listener;
     private readonly bool _silent;
+    private readonly X509Certificate2? _tlsCertificate;
     private readonly CancellationTokenSource _cts = new();
 
-    public FakeSmtpServer(bool silent = false)
+    /// <param name="silent">只接受连接、从不应答(超时测试)</param>
+    /// <param name="implicitTlsCertificate">给出证书则连接即 TLS(模拟 465 隐式 TLS)</param>
+    public FakeSmtpServer(bool silent = false, X509Certificate2? implicitTlsCertificate = null)
     {
         _silent = silent;
+        _tlsCertificate = implicitTlsCertificate;
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -32,6 +39,7 @@ internal sealed class FakeSmtpServer : IDisposable
     public List<string> Commands { get; } = [];
     public List<string> Recipients { get; } = [];
     public string? MailFrom { get; private set; }
+    public bool UsedImplicitTls { get; private set; }
     public bool AuthAttempted { get; private set; }
     public string? AuthUser { get; private set; }
     public string? AuthPassword { get; private set; }
@@ -50,7 +58,15 @@ internal sealed class FakeSmtpServer : IDisposable
                 return;
             }
 
-            var stream = client.GetStream();
+            Stream stream = client.GetStream();
+            if (_tlsCertificate is not null)
+            {
+                var ssl = new SslStream(stream, leaveInnerStreamOpen: false);
+                await ssl.AuthenticateAsServerAsync(
+                    new SslServerAuthenticationOptions { ServerCertificate = _tlsCertificate }, _cts.Token);
+                UsedImplicitTls = true;
+                stream = ssl;
+            }
             var latin1 = Encoding.Latin1;
             using var reader = new StreamReader(stream, latin1);
             await using var writer = new StreamWriter(stream, latin1) { NewLine = "\r\n", AutoFlush = true };
@@ -138,6 +154,20 @@ internal sealed class FakeSmtpServer : IDisposable
         var start = rcptLine.IndexOf('<');
         var end = rcptLine.IndexOf('>');
         return start >= 0 && end > start ? rcptLine[(start + 1)..end] : rcptLine;
+    }
+
+    /// <summary>生成回环用自签证书(localhost / 127.0.0.1)</summary>
+    public static X509Certificate2 CreateSelfSignedCertificate()
+    {
+        using var rsa = RSA.Create(2048);
+        var req = new CertificateRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName("localhost");
+        san.AddIpAddress(IPAddress.Loopback);
+        req.CertificateExtensions.Add(san.Build());
+        using var cert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        // 经 PFX 往返,让私钥落成 SslStream 能直接用的形态(Linux 上 CreateSelfSigned 的临时密钥有时不可用于 TLS)
+        return X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), null);
     }
 
     public void Dispose()

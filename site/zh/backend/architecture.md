@@ -20,7 +20,7 @@ TenonAdmin             元包：只引用 AspNetCore，安装这一个即可传�
 
 可选扩展包不会由元包自动引入，按依赖层级分为两类：
 
-- **轻量扩展包（仅依赖 `TenonAdmin.Core`）**：`TenonAdmin.Caching.Redis`、`TenonAdmin.Excel`，以及四个第三方登录包（`TenonAdmin.Auth.WeCom`、`TenonAdmin.Auth.DingTalk`、`TenonAdmin.Auth.GitHub`、`TenonAdmin.Auth.WeChat`）。它们不引入完整宿主栈，其中四个登录包仅依赖 `Microsoft.*`，通过标准 `HttpClient` 对接平台接口。
+- **轻量扩展包（仅依赖 `TenonAdmin.Core`）**：`TenonAdmin.Caching.Redis`、`TenonAdmin.Excel`、`TenonAdmin.Email.MailKit`，以及四个第三方登录包（`TenonAdmin.Auth.WeCom`、`TenonAdmin.Auth.DingTalk`、`TenonAdmin.Auth.GitHub`、`TenonAdmin.Auth.WeChat`）。它们不引入完整宿主栈，其中四个登录包仅依赖 `Microsoft.*`，通过标准 `HttpClient` 对接平台接口。
 - **宿主级功能包（依赖 `TenonAdmin.AspNetCore`）**：`TenonAdmin.Workflow`（审批工作流）与 `TenonAdmin.Integration`（系统集成与开放接口）。两者都会注册自己的业务控制器并复用宿主管线，需要完成服务注册并在配置回调中显式启用。
 
 各包职责与运行时依赖汇总如下：
@@ -34,6 +34,7 @@ TenonAdmin             元包：只引用 AspNetCore，安装这一个即可传�
 | `TenonAdmin`（元包） | 聚合入口，引入完整核心栈 | `AspNetCore` | 无 |
 | `TenonAdmin.Caching.Redis`（可选） | 基于 `StackExchange.Redis` 的分布式 `ICacheProvider` | 仅 `Core` | `StackExchange.Redis` |
 | `TenonAdmin.Excel`（可选） | Excel 读写与带下拉选项的模板生成 | 仅 `Core` | `MiniExcel`、`DocumentFormat.OpenXml` |
+| `TenonAdmin.Email.MailKit`（可选） | 基于 MailKit 的 `IEmailSender`，支持 465 隐式 TLS | 仅 `Core` | `MailKit`（传递 `MimeKit`、`BouncyCastle.Cryptography`） |
 | `TenonAdmin.Auth.WeCom`（可选） | 企业微信扫码与网页登录 | 仅 `Core` | 仅 `Microsoft.*` |
 | `TenonAdmin.Auth.DingTalk`（可选） | 钉钉扫码与网页登录 | 仅 `Core` | 仅 `Microsoft.*` |
 | `TenonAdmin.Auth.GitHub`（可选） | GitHub OAuth App 登录 | 仅 `Core` | 仅 `Microsoft.*` |

@@ -3,8 +3,9 @@ namespace TenonAdmin.Core;
 /// <summary>
 /// 邮件通道配置(对应 <c>TenonAdmin:Email</c> 节,设计 §14 投递通道)。
 /// <para><see cref="Host"/> 为空(默认)时用日志实现(<c>LoggingEmailSender</c>,开发期把邮件写日志);
-/// 配了 <see cref="Host"/> 则内核用 <c>SmtpEmailSender</c>(BCL SMTP)。消费方需现代协议(OAuth2 SMTP、
-/// 465 隐式 TLS、云厂商 API)时前置注册自有 <see cref="IEmailSender"/> 即接管,本配置随之不生效。</para>
+/// 配了 <see cref="Host"/> 则内核用 <c>SmtpEmailSender</c>(BCL SMTP)。需要 465 隐式 TLS 时安装可选包
+/// <c>TenonAdmin.Email.MailKit</c>(<c>AddTenonAdminMailKit()</c>,沿用本配置);需要 OAuth2 SMTP、云厂商 API 时
+/// 前置注册自有 <see cref="IEmailSender"/> 即接管,本配置随之不生效。</para>
 /// <para>企业内网匿名中继(IP 白名单免认证):<see cref="User"/> 留空即可,内核不会发起 SMTP AUTH。</para>
 /// </summary>
 public class AdminEmailOptions

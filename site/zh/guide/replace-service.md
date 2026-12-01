@@ -60,7 +60,7 @@ builder.Services.AddTenonAdmin(builder.Configuration);
 | `ICacheProvider` | `MemoryCacheProvider` | 切换为 Redis（使用 `TenonAdmin.Caching.Redis` 包即为同一机制） |
 | `IFileStorage` | `LocalFileStorage` | 对接阿里云 OSS、AWS S3、MinIO 等对象存储 |
 | `ISmsSender` | `LoggingSmsSender` | 对接真实短信平台发送验证码 |
-| `IEmailSender` | `LoggingEmailSender` / `SmtpEmailSender` | 对接自定义邮件发送网关 |
+| `IEmailSender` | `LoggingEmailSender` / `SmtpEmailSender` | 对接自定义邮件发送网关（465 隐式 TLS 可直接使用 `TenonAdmin.Email.MailKit` 包，同一机制） |
 | `IAuthService` | `AuthService` | 整体接管登录与令牌签发流程 |
 | `IDataScopeProvider` | `DataScopeProvider` | 定制多组织数据范围计算规则 |
 | `IIdGenerator` | `SnowflakeIdGenerator` | 定制符合 `long` 主键约定的编号生成策略 |

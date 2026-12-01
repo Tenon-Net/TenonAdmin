@@ -281,7 +281,7 @@ The original `SendAsync(to, subject, htmlBody)` is unchanged, so existing caller
 | `From` | blank | Sender address |
 | `FromName` | blank | Sender display name; blank shows the bare address |
 | `User` / `Password` | blank | SMTP credentials; a blank or whitespace `User` skips authentication |
-| `SecurityMode` | `Auto` | `Auto` follows `EnableSsl`; `None` is plaintext; `StartTls` requires STARTTLS |
+| `SecurityMode` | `Auto` | `Auto` follows `EnableSsl`; `None` is plaintext; `StartTls` requires STARTTLS; `SslOnConnect` is implicit TLS on port 465 and needs `TenonAdmin.Email.MailKit` |
 | `EnableSsl` | `true` | Only applies when `SecurityMode` is `Auto`, so existing config files keep working |
 | `TimeoutMs` | `15000` | Per-send timeout; throws `TimeoutException`; `0` or negative means no limit |
 
@@ -305,9 +305,39 @@ An intranet SMTP gateway that allows by source IP needs no account. Leave `User`
 
 With `SecurityMode` set to `None` and a `User` configured, the credentials cross the network in plaintext, so use that only on a trusted network.
 
-### Limits and Custom Implementations
+### Limits and Port 465
 
-The built-in sender is based on the BCL: it supports plaintext and STARTTLS, but not implicit TLS on port 465 or OAuth2. If you need either, or a cloud email API, implement `IEmailSender` (for example with MailKit) and register it before `AddTenonAdmin()`.
+The built-in sender is based on the BCL: it supports plaintext and STARTTLS, but not implicit TLS on port 465 or OAuth2. A mail server that only opens port 465 needs the optional `TenonAdmin.Email.MailKit` package, enabled before `AddTenonAdmin()`:
+
+```bash
+dotnet add package TenonAdmin.Email.MailKit
+```
+
+```csharp
+builder.Services.AddTenonAdminMailKit();   // must come before AddTenonAdmin()
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
+
+Configuration stays under `TenonAdmin:Email`; set `SecurityMode` to `SslOnConnect`:
+
+```jsonc
+{
+  "TenonAdmin": {
+    "Email": {
+      "Host": "smtp.corp.local",
+      "Port": 465,
+      "SecurityMode": "SslOnConnect",
+      "From": "noreply@corp.local",
+      "User": "noreply@corp.local",
+      "Password": "..."
+    }
+  }
+}
+```
+
+The MailKit sender cleans recipients, applies the display name, supports anonymous relay and attachments, and enforces the timeout exactly as the built-in sender does; with a blank `Host` it also only logs. If `SecurityMode` is `SslOnConnect` but the package is not installed, the built-in sender throws `NotSupportedException` at send time and says how to install it.
+
+OAuth2 and cloud email APIs are outside this package: implement `IEmailSender` yourself and register it before `AddTenonAdmin()`.
 
 Custom implementations written before this upgrade, with only the old signature, keep working: when a message goes through the new entry point, the kernel calls the old method once per primary recipient. If the message carries Cc, Bcc, ReplyTo, or attachments, such an implementation throws `NotSupportedException`; add `SendAsync(EmailMessage, CancellationToken)` to support them.
 

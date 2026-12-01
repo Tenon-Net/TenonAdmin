@@ -281,7 +281,7 @@ await emailSender.SendAsync(new EmailMessage
 | `From` | 空 | 发件人地址 |
 | `FromName` | 空 | 发件人显示名，例如 `预防计划管理系统`；为空时只显示邮箱地址 |
 | `User` / `Password` | 空 | SMTP 账号和密码；`User` 为空或空白时不发起认证 |
-| `SecurityMode` | `Auto` | `Auto` 沿用 `EnableSsl`；`None` 明文；`StartTls` 强制 STARTTLS |
+| `SecurityMode` | `Auto` | `Auto` 沿用 `EnableSsl`；`None` 明文；`StartTls` 强制 STARTTLS；`SslOnConnect` 为 465 端口隐式 TLS，需安装 `TenonAdmin.Email.MailKit` |
 | `EnableSsl` | `true` | 仅在 `SecurityMode` 为 `Auto` 时生效，旧配置文件不用改 |
 | `TimeoutMs` | `15000` | 单次发信超时，超时抛出 `TimeoutException`；`0` 或负数表示不限时 |
 
@@ -305,9 +305,39 @@ await emailSender.SendAsync(new EmailMessage
 
 `SecurityMode` 为 `None` 又配了 `User` 时，账号密码会以明文走网络，只应在可信内网使用。
 
-### 能力边界与自定义实现
+### 能力边界与 465 端口
 
-内置实现基于 BCL，支持明文和 STARTTLS，不支持 465 端口的隐式 TLS 与 OAuth2。需要这些，或者要对接云厂商邮件 API 时，自行实现 `IEmailSender`（例如基于 MailKit），并在 `AddTenonAdmin()` 之前注册替换。
+内置实现基于 BCL，支持明文和 STARTTLS，不支持 465 端口的隐式 TLS 和 OAuth2。只开 465 端口的邮件服务器，需要安装可选包 `TenonAdmin.Email.MailKit`，并在 `AddTenonAdmin()` 之前启用：
+
+```bash
+dotnet add package TenonAdmin.Email.MailKit
+```
+
+```csharp
+builder.Services.AddTenonAdminMailKit();   // 必须在 AddTenonAdmin() 之前
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
+
+配置仍然写在 `TenonAdmin:Email`，把 `SecurityMode` 设为 `SslOnConnect`：
+
+```jsonc
+{
+  "TenonAdmin": {
+    "Email": {
+      "Host": "smtp.corp.local",
+      "Port": 465,
+      "SecurityMode": "SslOnConnect",
+      "From": "noreply@corp.local",
+      "User": "noreply@corp.local",
+      "Password": "..."
+    }
+  }
+}
+```
+
+MailKit 版发信器的收件人整理、发件人显示名、匿名中继、附件和超时行为与内置实现一致，`Host` 为空时同样只写日志。没装这个包却把 `SecurityMode` 设成 `SslOnConnect`，内置实现会在发信时抛出 `NotSupportedException`，提示安装方式。
+
+OAuth2 和云厂商邮件 API 不在这个包里，需要自行实现 `IEmailSender`，并在 `AddTenonAdmin()` 之前注册替换。
 
 升级前就写好、只实现了旧签名的自定义实现照常可用：用新入口发送时，内核按主送人逐个调用旧方法。邮件带有 Cc、Bcc、ReplyTo 或附件时，这类实现会抛出 `NotSupportedException`，补上 `SendAsync(EmailMessage, CancellationToken)` 即可支持。
 

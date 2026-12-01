@@ -22,6 +22,8 @@
     <!-- 仅 TenonAdmin.Excel 卫星包直接引用:MiniExcel 读写 xlsx;DocumentFormat.OpenXml 只生成带 dataValidation 的模板。核心四包不引 -->
     <PackageVersion Include="MiniExcel" Version="1.45.0" />
     <PackageVersion Include="DocumentFormat.OpenXml" Version="3.5.1" />
+    <!-- 仅 TenonAdmin.Email.MailKit 卫星包直接引用(会传递 MimeKit、BouncyCastle.Cryptography);核心四包不引 -->
+    <PackageVersion Include="MailKit" Version="4.18.2" />
     <!-- 可选包读取 TenonAdmin:Cache 配置节自装配用(RedisSetup);同属 Microsoft.* -->
     <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.0" />

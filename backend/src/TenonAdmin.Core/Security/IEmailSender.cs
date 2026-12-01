@@ -10,8 +10,9 @@ namespace TenonAdmin.Core;
 /// <c>=&gt; SendAsync(new EmailMessage { To = [to], Subject = subject, HtmlBody = htmlBody }, cancellationToken);</c>,
 /// 并实现 <see cref="SendAsync(EmailMessage, CancellationToken)"/>。仅实现旧入口的存量实现仍可用:
 /// 新入口的默认实现会按主送人逐个调用旧入口;若邮件带抄送 / 密送 / 回复地址 / 附件则抛 <see cref="NotSupportedException"/>。</para>
-/// <para>接现代协议(OAuth2 SMTP / 465 隐式 TLS / 云厂商 API):实现本接口并在 <c>AddTenonAdmin()</c> 之前注册即接管
-/// (TryAdd 前置替换,§5.2):<c>services.AddSingleton&lt;IEmailSender, MailKitEmailSender&gt;();</c></para>
+/// <para>465 隐式 TLS:安装可选包 <c>TenonAdmin.Email.MailKit</c> 并在 <c>AddTenonAdmin()</c> 之前调用
+/// <c>AddTenonAdminMailKit()</c>。OAuth2 SMTP / 云厂商 API:实现本接口并在 <c>AddTenonAdmin()</c> 之前注册即接管
+/// (TryAdd 前置替换,§5.2):<c>services.AddSingleton&lt;IEmailSender, MyEmailSender&gt;();</c></para>
 /// </summary>
 public interface IEmailSender
 {

@@ -13,8 +13,8 @@ namespace TenonAdmin.Services;
 /// <para>能力:多主送 / 抄送 / 密送(发送前 Trim、过滤空项、忽略大小写跨列表去重)、发件人显示名、回复地址、
 /// 附件、中文主题与附件名(UTF-8)、HTML + 纯文本双视图、单次发信超时;<c>User</c> 为空时跳过 SMTP AUTH(内网匿名中继)。</para>
 /// <para>ponytail: 天花板是 BCL <see cref="SmtpClient"/>——支持明文与 STARTTLS,但不支持 465 隐式 TLS、
-/// OAuth2 SMTP 与现代认证。需要这些的消费方前置注册基于 MailKit 的 <see cref="IEmailSender"/> 即接管
-/// (这正是把它做成可替换接口的原因,内核不引第三方邮件库)。</para>
+/// OAuth2 SMTP 与现代认证。465 隐式 TLS 安装可选包 <c>TenonAdmin.Email.MailKit</c>(<c>AddTenonAdminMailKit()</c>);
+/// OAuth2 等前置注册自有 <see cref="IEmailSender"/> 即接管(内核不引第三方邮件库)。</para>
 /// </summary>
 public class SmtpEmailSender(AdminEmailOptions options, ILogger<SmtpEmailSender> logger) : IEmailSender
 {
@@ -74,6 +74,9 @@ public class SmtpEmailSender(AdminEmailOptions options, ILogger<SmtpEmailSender>
     {
         SmtpSecurityMode.None => false,
         SmtpSecurityMode.StartTls => true,
+        SmtpSecurityMode.SslOnConnect => throw new NotSupportedException(
+            "内置 SMTP(System.Net.Mail)不支持 465 隐式 TLS(SecurityMode=SslOnConnect);"
+            + "请安装 TenonAdmin.Email.MailKit 并在 AddTenonAdmin() 之前调用 AddTenonAdminMailKit()。"),
         _ => options.EnableSsl,
     };
 
