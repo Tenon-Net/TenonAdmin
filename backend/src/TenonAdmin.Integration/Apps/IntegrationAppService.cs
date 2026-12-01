@@ -34,8 +34,7 @@ public partial class IntegrationAppService(
         var page = await apps.AsQueryable()
             .WhereIF(hasKeyword, a => a.Code.Contains(keyword!) || a.Name.Contains(keyword!))
             .WhereIF(input.Enabled.HasValue, a => a.Enabled == enabled)
-            .OrderBy(a => a.Id, OrderByType.Desc)
-            .ToPagedListAsync(input.Current, input.Size);
+            .ToPagedListAsync(input, q => q.OrderBy(a => a.Id, OrderByType.Desc));
 
         var ids = page.Items.Select(a => a.Id).ToList();
         var creds = ids.Count == 0
@@ -65,6 +64,7 @@ public partial class IntegrationAppService(
             .OrderBy(c => c.Id, OrderByType.Desc)
             .ToListAsync(cancellationToken);
         var orgNames = await LoadOrgNamesAsync([app.OwnerOrgId], cancellationToken);
+        var revokerNames = await OpenAppCredentialService.LoadRevokerNamesAsync(apps.Db, creds, cancellationToken);
         var nowUtc = time.GetUtcNow().UtcDateTime;
         var item = MapListItem(app, creds, orgNames, nowUtc);
 
@@ -82,7 +82,8 @@ public partial class IntegrationAppService(
             LastUsedAt = item.LastUsedAt,
             CreateTime = item.CreateTime,
             UpdateTime = app.UpdateTime,
-            Credentials = creds.Select(c => OpenAppCredentialService.MapView(c, nowUtc)).ToList(),
+            Credentials = creds.Select(c => OpenAppCredentialService.MapView(
+                c, nowUtc, c.RevokedBy is { } uid && revokerNames.TryGetValue(uid, out var name) ? name : null)).ToList(),
         };
     }
 
@@ -126,7 +127,9 @@ public partial class IntegrationAppService(
         // 归属机构是应用写入数据的范围锚点:相对刚读到的行真的改了才写这一列,也只有这时才要求超管。
         // 只改名称/说明/限流的请求不碰这一列,读取之后并发发生的归属机构变更不会被表单里的旧值盖回去
         var ownerChanged = input.OwnerOrgId != app.OwnerOrgId;
-        if (ownerChanged) EnsureSuperAdmin();
+        // 解除限流上限(改为 0 = 不限)同样会显著扩大应用调用能力,仅超管可做
+        var unlimitedOpened = input.RateLimitPerMinute == 0 && app.RateLimitPerMinute != 0;
+        if (ownerChanged || unlimitedOpened) EnsureSuperAdmin();
         var name = NormalizeName(input.Name);
         var description = NormalizeDescription(input.Description);
         ValidateRateLimit(input.RateLimitPerMinute);

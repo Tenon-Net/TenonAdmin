@@ -3,6 +3,8 @@ extern alias integrationhost;
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SqlSugar;
@@ -349,6 +351,108 @@ public class IntegrationOpenApiConventionTests
         Assert.Equal(keyId, data.GetProperty("keyId").GetString());
         Assert.DoesNotContain(secret, data.GetRawText());
         Assert.True(DateTimeOffset.TryParse(data.GetProperty("serverTime").GetString(), out _));
+    }
+
+    [Fact]
+    public async Task Open_document_describes_int64_ids_as_integer_or_string_and_documents_49004()
+    {
+        using var f = new IntegrationAppFactory();
+        using var response = await f.CreateClient().GetAsync("/openapi/open-v1.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+
+        var idProp = root.GetProperty("components").GetProperty("schemas").GetProperty("TicketOpenDto").GetProperty("properties").GetProperty("id");
+        Assert.Equal(JsonValueKind.Array, idProp.GetProperty("type").ValueKind);
+        var idTypes = idProp.GetProperty("type").EnumerateArray().Select(e => e.GetString()).ToHashSet();
+        Assert.Contains("integer", idTypes);
+        Assert.Contains("string", idTypes);
+
+        var forbiddenDesc = root.GetProperty("paths").GetProperty("/api/open/v1/ping").GetProperty("get")
+            .GetProperty("responses").GetProperty("403").GetProperty("description").GetString()!;
+        Assert.Contains("49004", forbiddenDesc);
+    }
+
+    [Fact]
+    public async Task Global_rate_limit_yields_open_api_routes_to_integration_limiters()
+    {
+        using var f = new IntegrationAppFactory
+        {
+            Settings = new Dictionary<string, string?>
+            {
+                ["TenonAdmin:Security:RateLimit:Enabled"] = "true",
+                ["TenonAdmin:Security:RateLimit:PermitLimit"] = "1",
+                ["TenonAdmin:Security:RateLimit:WindowSeconds"] = "60",
+                ["TenonAdmin:Integration:OpenApi:DefaultRateLimitPerMinute"] = "2",
+            },
+        };
+        var (_, key) = await NewAppAsync(f.Services, "rl-open", [Ping], []);
+        var client = f.OpenClient(key);
+
+        // 超过内核全局 1 次上限但未超过模块 2 次上限时仍放行
+        Assert.Equal(200, (await client.Send(HttpMethod.Get, "/api/open/v1/ping")).Status);
+        Assert.Equal(200, (await client.Send(HttpMethod.Get, "/api/open/v1/ping")).Status);
+        // 第 3 次由模块限流器拒绝:返回 49005、带 X-Trace-Id 并写入开放调用记录
+        using var third = await client.GetAsync("/api/open/v1/ping");
+        Assert.Equal(HttpStatusCode.TooManyRequests, third.StatusCode);
+        Assert.Equal(IntegrationErrorCode.RateLimited, (await third.ReadEnvelope()).Code());
+        Assert.False(string.IsNullOrEmpty(third.Headers.GetValues(OpenApiHeaders.TraceId).Single()));
+        using var scope = f.Services.CreateScope();
+        var logs = await scope.ServiceProvider.GetRequiredService<ISqlSugarClient>().Queryable<IntegrationInboundLog>()
+            .Where(l => l.Outcome == InboundCallOutcome.RateLimited).ToListAsync();
+        Assert.Single(logs);
+    }
+
+    [Fact]
+    public async Task Demo_mode_evaluates_open_authorization_first_and_logs_short_circuited_writes()
+    {
+        using var f = new IntegrationAppFactory
+        {
+            Settings = new Dictionary<string, string?> { ["TenonAdmin:DemoMode"] = "true" },
+        };
+        var org = await NewOrgAsync(f.Services, "演示机构");
+        var (_, deniedKey) = await NewAppAsync(f.Services, "demo-denied", [OrgList], [OrgScope(org)], ownerOrgId: org);
+        var (_, grantedKey) = await NewAppAsync(f.Services, "demo-granted", [OrgCreate], [OrgScope(org)], ownerOrgId: org);
+
+        // 未授权应用先触发开放授权拒绝(49002),不会先撞演示模式(41002)
+        using var denied = await f.OpenClient(deniedKey).PostJson("/api/open/v1/org-tickets", new { title = "t", partnerCode = "P1", amount = 1 });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(IntegrationErrorCode.PermissionDenied, (await denied.ReadEnvelope()).Code());
+
+        // 已授权应用被演示模式短路:仍带 X-Trace-Id 且落开放调用记录(demo_mode)
+        using var blocked = await f.OpenClient(grantedKey).PostJson("/api/open/v1/org-tickets", new { title = "t", partnerCode = "P1", amount = 1 });
+        Assert.Equal((int)ErrorCode.DemoModeReadOnly, (await blocked.ReadEnvelope()).Code());
+        Assert.False(string.IsNullOrEmpty(blocked.Headers.GetValues(OpenApiHeaders.TraceId).Single()));
+
+        using var scope = f.Services.CreateScope();
+        var logs = await scope.ServiceProvider.GetRequiredService<ISqlSugarClient>().Queryable<IntegrationInboundLog>()
+            .OrderBy(l => l.Id).ToListAsync();
+        Assert.Equal(2, logs.Count);
+        Assert.Equal("not_granted", logs[0].FailureReason);
+        Assert.Equal("demo_mode", logs[1].FailureReason);
+        Assert.Equal((int)ErrorCode.DemoModeReadOnly, logs[1].ResultCode);
+    }
+
+    [Fact]
+    public void Startup_validator_rejects_minimal_api_under_open_prefix()
+    {
+        using var f = new IntegrationAppFactory
+        {
+            Overrides = s => s.AddTransient<IStartupFilter, SneakyOpenMinimalApiFilter>(),
+        };
+        var ex = Assert.ThrowsAny<Exception>(() => f.CreateClient());
+        Assert.Contains("Minimal API", ex.ToString());
+        Assert.Contains("api/open/v1/sneaky", ex.ToString());
+    }
+
+    private sealed class SneakyOpenMinimalApiFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            next(app);
+            if (app is WebApplication web) web.MapGet("/api/open/v1/sneaky", () => "oops");
+            else app.UseEndpoints(endpoints => endpoints.MapGet("/api/open/v1/sneaky", () => "oops"));
+        };
     }
 
     private sealed class CountingValidator(IOpenAppCredentialValidator inner, int[] counter) : IOpenAppCredentialValidator

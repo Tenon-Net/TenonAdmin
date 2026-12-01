@@ -50,13 +50,44 @@ public class OpenAppAuthenticationHandler(
         }
 
         var values = Request.Headers[Options.HeaderName];
-        var throttleKey = ThrottleKey(values.Count == 1 ? values[0] : null);
-        var throttle = await rateLimiter.CheckAuthenticationAsync(throttleKey, Context.RequestAborted);
-        if (!throttle.Allowed)
+        var rawKey = values.Count == 1 ? values[0] : null;
+        var hasValidFormat = OpenAppApiKey.TryParse(rawKey, out var keyId, out _);
+        var clientKey = ClientKey();
+        var cache = Context.RequestServices.GetService<ICacheProvider>();
+
+        if (!hasValidFormat)
         {
-            state.AuthThrottledRetryAfter = throttle.RetryAfterSeconds;
-            state.Validation = OpenAppCredentialValidation.Fail(OpenAppCredentialFailure.Missing);
-            return AuthenticateResult.Fail("认证失败过多,暂时拒绝。");
+            var throttle = await rateLimiter.CheckAuthenticationAsync(clientKey, Context.RequestAborted);
+            if (!throttle.Allowed)
+            {
+                state.AuthThrottledRetryAfter = throttle.RetryAfterSeconds;
+                state.Validation = OpenAppCredentialValidation.Fail(OpenAppCredentialFailure.Missing);
+                return AuthenticateResult.Fail("认证失败过多,暂时拒绝。");
+            }
+        }
+        else
+        {
+            var keyThrottle = await rateLimiter.CheckAuthenticationAsync($"{clientKey}#{keyId}", Context.RequestAborted);
+            if (!keyThrottle.Allowed)
+            {
+                state.AuthThrottledRetryAfter = keyThrottle.RetryAfterSeconds;
+                state.Validation = OpenAppCredentialValidation.Fail(OpenAppCredentialFailure.Missing, keyId: keyId);
+                return AuthenticateResult.Fail("认证失败过多,暂时拒绝。");
+            }
+
+            // 未命中近期已知凭据缓存的标识额外受每 IP 的「未知标识防枚举」桶保护:
+            // 防止攻击者单 IP 不断变换随机 keyId 穿透查库与灌爆缓存;近期活跃的合法凭据不受牵连。
+            var known = cache is not null && await cache.GetAsync<bool>(KnownKeyCacheKey(keyId), Context.RequestAborted);
+            if (!known)
+            {
+                var notFoundThrottle = await rateLimiter.CheckAuthenticationAsync(NotFoundThrottleKey(clientKey), Context.RequestAborted);
+                if (!notFoundThrottle.Allowed)
+                {
+                    state.AuthThrottledRetryAfter = notFoundThrottle.RetryAfterSeconds;
+                    state.Validation = OpenAppCredentialValidation.Fail(OpenAppCredentialFailure.Missing, keyId: keyId);
+                    return AuthenticateResult.Fail("认证失败过多,暂时拒绝。");
+                }
+            }
         }
 
         var validation = values.Count switch
@@ -69,9 +100,26 @@ public class OpenAppAuthenticationHandler(
 
         if (!validation.IsValid)
         {
-            await rateLimiter.RecordAuthenticationFailureAsync(throttleKey, Context.RequestAborted);
+            if (!hasValidFormat)
+            {
+                await rateLimiter.RecordAuthenticationFailureAsync(clientKey, Context.RequestAborted);
+            }
+            else if (validation.Failure == OpenAppCredentialFailure.NotFound)
+            {
+                // 不存在的随机 keyId 统一归入单 IP 未知标识桶,绝不为每个随机 keyId 生成独立缓存键(防内存/Redis 键膨胀)
+                await rateLimiter.RecordAuthenticationFailureAsync(NotFoundThrottleKey(clientKey), Context.RequestAborted);
+            }
+            else
+            {
+                if (cache is not null)
+                    await cache.SetAsync(KnownKeyCacheKey(keyId), true, KnownKeyTtl, Context.RequestAborted);
+                await rateLimiter.RecordAuthenticationFailureAsync($"{clientKey}#{keyId}", Context.RequestAborted);
+            }
             return AuthenticateResult.Fail("接入凭据无效。");   // 固定文案:不带原因、不带凭据
         }
+
+        if (cache is not null && hasValidFormat)
+            await cache.SetAsync(KnownKeyCacheKey(keyId), true, KnownKeyTtl, Context.RequestAborted);
 
         var principal = validation.Identity!.ToPrincipal(Scheme.Name);
         return AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
@@ -114,6 +162,12 @@ public class OpenAppAuthenticationHandler(
             .RecordDeniedAsync(Context, StatusCodes.Status403Forbidden, IntegrationErrorCode.PermissionDenied,
                 InboundCallOutcome.Forbidden, "forbidden");
     }
+
+    private static readonly TimeSpan KnownKeyTtl = TimeSpan.FromMinutes(10);
+
+    private static string KnownKeyCacheKey(string keyId) => $"itg:rl:known:{keyId}";
+
+    private static string NotFoundThrottleKey(string clientKey) => $"{clientKey}#notfound";
 
     /// <summary>来源:客户端 IP(反代后须由内核转发头配置还原真实 IP)。</summary>
     protected virtual string ClientKey() => Context.Connection.RemoteIpAddress?.ToString() ?? "unknown";

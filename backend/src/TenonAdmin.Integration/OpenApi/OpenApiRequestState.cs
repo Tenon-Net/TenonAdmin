@@ -26,6 +26,9 @@ internal sealed partial class OpenApiRequestState
     /// <summary>授权过滤器全部通过后置真;<see cref="IOpenAppContext.IsOpenAppRequest"/> 只认它。</summary>
     public bool Authorized { get; set; }
 
+    /// <summary>本请求是否已进入资源过滤器(进入后由 <see cref="OpenApiCallLogFilter"/> 负责落库,结果过滤器不提前补记)。</summary>
+    public bool EnteredResourceFilter { get; set; }
+
     /// <summary>本请求是否已写过调用记录(拒绝路径与完成路径只记一次)。</summary>
     public bool Recorded { get; set; }
 

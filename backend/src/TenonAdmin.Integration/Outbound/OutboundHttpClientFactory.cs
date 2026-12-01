@@ -4,6 +4,11 @@ using System.Net.Sockets;
 
 namespace TenonAdmin.Integration;
 
+internal sealed class OutboundConnectProgress
+{
+    public volatile bool Connected;
+}
+
 /// <summary>
 /// 按目标隔离的 <see cref="HttpClient"/>(单例;不引 <c>Microsoft.Extensions.Http</c>,与内核 <c>JobHttpClient</c> 同一做法)。
 /// <para>每个目标两个客户端:<b>读</b>(GET/HEAD/OPTIONS)走连接池;<b>写</b>(其余方法)每次新建连接并带 <c>Connection: close</c>。
@@ -17,6 +22,8 @@ namespace TenonAdmin.Integration;
 /// </summary>
 public class OutboundHttpClientFactory : IDisposable
 {
+    internal static readonly HttpRequestOptionsKey<OutboundConnectProgress> ConnectProgressKey = new("Tenon.Outbound.ConnectProgress");
+
     private readonly ConcurrentDictionary<(string Target, bool Write), Lazy<HttpClient>> _clients = new();
 
     /// <summary>取目标的客户端(按目标名与读写分别缓存)。</summary>
@@ -68,6 +75,8 @@ public class OutboundHttpClientFactory : IDisposable
             try
             {
                 await socket.ConnectAsync(allowed, context.DnsEndPoint.Port, cancellationToken);
+                if (context.InitialRequestMessage.Options.TryGetValue(ConnectProgressKey, out var progress))
+                    progress.Connected = true;
                 return new NetworkStream(socket, ownsSocket: true);
             }
             catch

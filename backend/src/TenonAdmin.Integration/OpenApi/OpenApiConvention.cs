@@ -24,10 +24,10 @@ public sealed class OpenApiConvention : IApplicationModelConvention
             {
                 if (!controllerOpen && !action.Attributes.OfType<OpenApiAttribute>().Any()) continue;
 
-                action.Filters.Add(new TypeFilterAttribute(typeof(OpenApiAuthorizationFilter)));
+                action.Filters.Add(new TypeFilterAttribute(typeof(OpenApiAuthorizationFilter)) { Order = -1000 });
                 action.Filters.Add(new TypeFilterAttribute(typeof(OpenApiCallLogFilter)));
                 action.Filters.Add(new TypeFilterAttribute(typeof(OpenApiExceptionFilter)) { Order = int.MinValue });
-                action.Filters.Add(new OpenApiProblemEnvelopeFilter());
+                action.Filters.Add(new TypeFilterAttribute(typeof(OpenApiProblemEnvelopeFilter)));
 
                 var template = CombinedTemplate(controller, action);
                 action.ApiExplorer.GroupName = GroupNamePrefix + (OpenApiCatalog.VersionOf(template) ?? "invalid");

@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using TenonAdmin.Core;
 
 namespace TenonAdmin.AspNetCore;
@@ -34,6 +36,10 @@ internal sealed class RateLimitMiddleware(
     /// <summary>认证端点(登录/刷新/验证码):爆破的主战场,单独一档更严的阈值。</summary>
     private const string AUTH_PREFIX = "/api/v1/auth";
 
+    /// <summary>开放接口前缀与认证方案名(启用 TenonAdmin.Integration 时由开放接口自身限流器接管)。</summary>
+    private const string OPEN_API_PREFIX = "/api/open";
+    private const string OPEN_APP_SCHEME = "TenonOpenApp";
+
     public async Task InvokeAsync(HttpContext context)
     {
         var snapshot = runtime.Current;
@@ -41,6 +47,18 @@ internal sealed class RateLimitMiddleware(
         {
             await next(context);
             return;
+        }
+
+        // 启用第三方接入模块时,开放接口自带认证前防爆破限流(49006)与应用级配额限流(49005),
+        // 且须在开放管道内输出 X-Trace-Id 并写入调用记录,不能被内核全局 IP 限流提前截胡。
+        if (context.Request.Path.StartsWithSegments(OPEN_API_PREFIX, StringComparison.OrdinalIgnoreCase))
+        {
+            var schemes = context.RequestServices.GetService<IAuthenticationSchemeProvider>();
+            if (schemes is not null && await schemes.GetSchemeAsync(OPEN_APP_SCHEME) is not null)
+            {
+                await next(context);
+                return;
+            }
         }
 
         var isAuth = context.Request.Path.StartsWithSegments(AUTH_PREFIX);

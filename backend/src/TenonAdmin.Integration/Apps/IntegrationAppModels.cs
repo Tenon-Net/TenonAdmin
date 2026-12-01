@@ -107,6 +107,7 @@ public record OpenAppCredentialView
     public DateTimeOffset? ExpiresAt { get; init; }
     public DateTimeOffset? RevokedAt { get; init; }
     public long? RevokedBy { get; init; }
+    public string? RevokedByName { get; init; }
     public long? RotatedFromId { get; init; }
     public DateTimeOffset? LastUsedAt { get; init; }
     public DateTime CreateTime { get; init; }

@@ -88,14 +88,19 @@ public class OutboundHttpInvoker(
 
         var write = OutboundHttpClientFactory.IsWrite(request.Method);
         var message = BuildMessage(request, target, uri, callId, write);
+        var connectProgress = new OutboundConnectProgress();
+        message.Options.Set(OutboundHttpClientFactory.ConnectProgressKey, connectProgress);
+        var timeout = ResolveTimeout(request, target);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeout);
         try
         {
             try
             {
                 if (request.Authenticate is { } authenticate)
-                    await authenticate(message, target, cancellationToken);
+                    await authenticate(message, target, timeoutCts.Token);
                 else
-                    await authenticator.ApplyAsync(message, target, cancellationToken);
+                    await authenticator.ApplyAsync(message, target, timeoutCts.Token);
             }
             catch (OutboundCredentialUnavailableException ex)
             {
@@ -105,6 +110,11 @@ public class OutboundHttpInvoker(
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return Failure(target.Name, callId, started, new(OutboundOutcome.Cancelled, "cancelled"), "调用方已取消(请求未发出)。");
+            }
+            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
+            {
+                var authTimeout = new OutboundClassification(OutboundOutcome.NotSent, "auth_timeout", Transient: true);
+                return Failure(target.Name, callId, started, authTimeout, Describe(authTimeout, timeout));
             }
             catch (Exception ex)
             {
@@ -116,10 +126,6 @@ public class OutboundHttpInvoker(
                     ex.GetType().Name);
             }
 
-            var timeout = ResolveTimeout(request, target);
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(timeout);
-
             HttpResponseMessage httpResponse;
             try
             {
@@ -128,7 +134,10 @@ public class OutboundHttpInvoker(
             }
             catch (Exception ex) when (ex is not (ArgumentException or InvalidOperationException))
             {
-                var classification = ClassifyException(ex, cancellationToken.IsCancellationRequested, timeoutCts.IsCancellationRequested);
+                // 单次请求超时短于目标 ConnectTimeout 时:若连 TCP Socket 都尚未建立,说明请求 1 字节未发,仍按 connect_timeout(NotSent)处理
+                var classification = !cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested && !connectProgress.Connected
+                    ? new OutboundClassification(OutboundOutcome.NotSent, "connect_timeout", Transient: true)
+                    : ClassifyException(ex, cancellationToken.IsCancellationRequested, timeoutCts.IsCancellationRequested);
                 return Failure(target.Name, callId, started, classification, Describe(classification, timeout));
             }
 
@@ -164,6 +173,12 @@ public class OutboundHttpInvoker(
                     verdict = new OutboundClassification(OutboundOutcome.Unknown, "classifier_failed");
                 }
 
+                var errorSummary = verdict.Outcome is OutboundOutcome.Succeeded or OutboundOutcome.Accepted
+                    ? null
+                    : IntegrationText.Truncate(
+                        string.IsNullOrEmpty(verdict.Reason) ? $"HTTP {status}" : $"HTTP {status} ({verdict.Reason})",
+                        500);
+
                 return new OutboundResponse
                 {
                     CallId = callId,
@@ -171,6 +186,7 @@ public class OutboundHttpInvoker(
                     Outcome = verdict.Outcome,
                     Transient = verdict.Transient,
                     Reason = verdict.Reason,
+                    ErrorSummary = errorSummary,
                     RetryAfter = verdict.RetryAfter,
                     StatusCode = status,
                     Body = body,
@@ -199,6 +215,8 @@ public class OutboundHttpInvoker(
         if (timedOut) return new(OutboundOutcome.Unknown, "timeout");
         // SocketsHttpHandler.ConnectTimeout 到期:OperationCanceledException + 内层 TimeoutException,调用双方的令牌都未触发
         if (exception is OperationCanceledException && Find<TimeoutException>(exception) is not null)
+            return new(OutboundOutcome.NotSent, "connect_timeout", Transient: true);
+        if (Find<System.Net.Sockets.SocketException>(exception)?.SocketErrorCode == System.Net.Sockets.SocketError.TimedOut)
             return new(OutboundOutcome.NotSent, "connect_timeout", Transient: true);
         return Find<HttpRequestException>(exception)?.HttpRequestError switch
         {
@@ -358,6 +376,8 @@ public class OutboundHttpInvoker(
     private static string Describe(OutboundClassification classification, TimeSpan timeout) => classification.Reason switch
     {
         "cancelled" => "调用方已取消。",
+        "auth_timeout" => $"认证步骤超过 {timeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)} 秒未完成(请求未发出)。",
+        "connect_timeout" => $"建连超时(超过 {timeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)} 秒未连上目标,请求未发出)。",
         "timeout" => $"超过 {timeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)} 秒未完成。",
         "response_incomplete" => "响应未完整接收。",
         _ => "出站传输失败。",

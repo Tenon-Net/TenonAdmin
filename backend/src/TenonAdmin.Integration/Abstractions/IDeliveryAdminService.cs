@@ -24,7 +24,14 @@ public static class DeliveryActions
 /// <summary>投递记录分页入参(全部可选;时间按入队时间,本地时间口径与内核日志一致)。</summary>
 public record DeliveryPageInput : PageInputBase
 {
+    /// <summary>投递记录 Id(精确,从出站调用记录深链定位时使用)。</summary>
+    public long? Id { get; init; }
+
     public DeliveryStatus? Status { get; init; }
+
+    /// <summary>多状态过滤(如「待人工处理」聚合视图);与 <see cref="Status"/> 同时指定时两者都生效。</summary>
+    public DeliveryStatus[]? Statuses { get; init; }
+
     public string? Adapter { get; init; }
 
     /// <summary>业务操作名关键字(模糊)。</summary>
@@ -100,6 +107,7 @@ public record DeliveryDetail : DeliveryListItem
     public DateTimeOffset? LeaseUntil { get; init; }
     public string? LeaseOwner { get; init; }
     public long? ResolvedBy { get; init; }
+    public string? ResolvedByName { get; init; }
     public string? ResolutionNote { get; init; }
 
     /// <summary>适配器仍已注册。</summary>

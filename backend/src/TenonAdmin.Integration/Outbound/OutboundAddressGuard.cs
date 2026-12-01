@@ -19,15 +19,22 @@ public sealed class OutboundTargetBlockedException(string host)
 public static class OutboundAddressGuard
 {
     private static readonly string[] AlwaysBlocked =
-        ["0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4", "::/128", "fe80::/10", "ff00::/8"];
+    [
+        "0.0.0.0/8", "169.254.0.0/16", "192.0.0.0/24", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
+        "224.0.0.0/4", "240.0.0.0/4", "::/128", "100::/64", "2001:2::/48", "2001:db8::/32", "fe80::/10", "ff00::/8",
+    ];
 
     private static readonly string[] InternalRanges =
     [
         "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "198.18.0.0/15",
-        "::1/128", "fc00::/7", "fec0::/10",
+        "::1/128", "fc00::/7", "fec0::/10", "2001:0000::/32",
     ];
 
-    private static readonly string[] Nat64 = ["64:ff9b::/96"];
+    private static readonly string[] Nat64 = ["64:ff9b::/96", "64:ff9b:1::/48"];
+    private static readonly string[] SixToFour = ["2002::/16"];
+    private static readonly string[] Teredo = ["2001:0000::/32"];
+    private static readonly string[] SiitTranslated = ["::ffff:0:0:0/96"];
+    private static readonly string[] Ipv4Compatible = ["::/96"];
 
     /// <summary>该地址是否允许连接。</summary>
     public static bool IsAllowed(IPAddress address, IReadOnlyList<string> trustedCidrs)
@@ -35,13 +42,35 @@ public static class OutboundAddressGuard
         ArgumentNullException.ThrowIfNull(address);
         ArgumentNullException.ThrowIfNull(trustedCidrs);
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-        if (JobHttpFence.IsBlocked(address, Nat64))
-        {
-            var bytes = address.GetAddressBytes();
-            var embedded = new IPAddress(bytes[12..]);
-            return IsAllowed(embedded, trustedCidrs);
-        }
         if (JobHttpFence.IsBlocked(address, AlwaysBlocked)) return false;
+
+        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            if (JobHttpFence.IsBlocked(address, Nat64) || JobHttpFence.IsBlocked(address, SiitTranslated))
+            {
+                var bytes = address.GetAddressBytes();
+                return IsAllowed(new IPAddress(bytes[12..]), trustedCidrs);
+            }
+            if (JobHttpFence.IsBlocked(address, SixToFour))
+            {
+                var bytes = address.GetAddressBytes();
+                return IsAllowed(new IPAddress(bytes[2..6]), trustedCidrs);
+            }
+            if (JobHttpFence.IsBlocked(address, Teredo))
+            {
+                var bytes = address.GetAddressBytes();
+                var embedded = new IPAddress([(byte)~bytes[12], (byte)~bytes[13], (byte)~bytes[14], (byte)~bytes[15]]);
+                if (JobHttpFence.IsBlocked(embedded, AlwaysBlocked)) return false;
+                if (!IsAllowed(embedded, trustedCidrs)) return false;
+                return JobHttpFence.IsBlocked(address, trustedCidrs as string[] ?? [.. trustedCidrs]);
+            }
+            if (!address.Equals(IPAddress.IPv6Loopback) && JobHttpFence.IsBlocked(address, Ipv4Compatible))
+            {
+                var bytes = address.GetAddressBytes();
+                return IsAllowed(new IPAddress(bytes[12..]), trustedCidrs);
+            }
+        }
+
         if (JobHttpFence.IsBlocked(address, InternalRanges))
             return JobHttpFence.IsBlocked(address, trustedCidrs as string[] ?? [.. trustedCidrs]);
         return true;

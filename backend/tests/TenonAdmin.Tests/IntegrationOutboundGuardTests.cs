@@ -30,6 +30,15 @@ public class IntegrationOutboundGuardTests
     [InlineData("::ffff:10.0.0.1", false)]
     [InlineData("64:ff9b::a9fe:a9fe", false)]       // NAT64 内嵌 169.254.169.254
     [InlineData("64:ff9b::808:808", true)]          // NAT64 内嵌公网 8.8.8.8
+    [InlineData("64:ff9b:1::a9fe:a9fe", false)]     // RFC 8215 本地 NAT64 内嵌 169.254.169.254
+    [InlineData("64:ff9b:1::a00:1", false)]         // RFC 8215 本地 NAT64 内嵌 10.0.0.1
+    [InlineData("2002:7f00:0001::1", false)]        // 6to4 内嵌 127.0.0.1
+    [InlineData("2002:a9fe:a9fe::1", false)]        // 6to4 内嵌 169.254.169.254
+    [InlineData("2001:0000:4136:e378:8000:63bf:f5ff:fffe", false)]  // Teredo 内嵌 10.0.0.1(按位取反)
+    [InlineData("::ffff:0:127.0.0.1", false)]       // SIIT 翻译内嵌 127.0.0.1
+    [InlineData("::127.0.0.1", false)]              // IPv4 兼容 IPv6 内嵌 127.0.0.1
+    [InlineData("192.0.2.1", false)]                // TEST-NET-1 文档保留段
+    [InlineData("2001:db8::1", false)]              // IPv6 文档保留段
     public void Untrusted_internal_and_special_addresses_are_refused_by_default(string address, bool allowed) =>
         Assert.Equal(allowed, OutboundAddressGuard.IsAllowed(IPAddress.Parse(address), []));
 
@@ -88,6 +97,13 @@ public class IntegrationOutboundGuardTests
         var bad = new IntegrationOptions();
         bad.Outbound.Targets["bad name"] = new OutboundTargetOptions { BaseUrl = "https://erp.example.com/" };
         Assert.Contains("目标名", Assert.Throws<InvalidOperationException>(() => IntegrationOptionsValidation.Validate(bad)).Message);
+
+        var badConcurrencyZero = new IntegrationOptions();
+        badConcurrencyZero.Delivery.MaxConcurrency = 0;
+        Assert.Contains("Delivery:MaxConcurrency", Assert.Throws<InvalidOperationException>(() => IntegrationOptionsValidation.Validate(badConcurrencyZero)).Message);
+        var badConcurrencyHigh = new IntegrationOptions();
+        badConcurrencyHigh.Delivery.MaxConcurrency = 33;
+        Assert.Contains("Delivery:MaxConcurrency", Assert.Throws<InvalidOperationException>(() => IntegrationOptionsValidation.Validate(badConcurrencyHigh)).Message);
 
         // 内部地址显式受信后可用
         var trusted = new IntegrationOptions();

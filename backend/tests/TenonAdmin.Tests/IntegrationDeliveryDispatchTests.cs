@@ -878,4 +878,138 @@ public class IntegrationDeliveryDispatchTests(MockPartnerFixture mock) : IClassF
         });
         Assert.Equal(DeliveryStatus.Succeeded, (await RowAsync(f, "by-job")).Status);
     }
+
+    [Fact]
+    public async Task Failed_delivery_rejects_conflicting_late_success_callback()
+    {
+        var clock = IntegrationTestSupport.NewClock();
+        using var f = NewHost(clock);
+        mock.Script("tickets", "reject");
+        var id = (await EnqueueAsync(f, Dedupe, "failed-cb")).Id;
+        await RunAsync(f);
+        Assert.Equal(DeliveryStatus.Failed, (await RowAsync(f, "failed-cb")).Status);
+
+        var outcome = await InScopeAsync(f.Services, sp => sp.GetRequiredService<IDeliveryConfirmationService>()
+            .ConfirmAsync(new DeliveryConfirmation
+            {
+                DeliveryKey = "failed-cb",
+                Succeeded = true,
+                Adapters = [Dedupe],
+                RemoteReference = "T-LATE",
+            }));
+        Assert.Equal(DeliveryConfirmOutcome.Rejected, outcome);
+        Assert.Equal(DeliveryStatus.Failed, (await RowAsync(f, "failed-cb")).Status);
+    }
+
+    [Fact]
+    public async Task Dispatcher_schedules_adapters_fairly_concurrently_enforces_lease_timeout_and_admin_filters()
+    {
+        var clock = IntegrationTestSupport.NewClock();
+        var slowGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fastDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowAdapter = new BarrierAdapter("slow-adapter", async ct =>
+        {
+            slowStarted.TrySetResult();
+            await slowGate.Task.WaitAsync(ct);
+            return new DeliverySendResult(OutboundOutcome.Succeeded);
+        });
+        var fastAdapter = new BarrierAdapter("fast-adapter", _ =>
+        {
+            fastDone.TrySetResult();
+            return Task.FromResult(new DeliverySendResult(OutboundOutcome.Succeeded));
+        });
+        var stuckAdapter = new BarrierAdapter("stuck-adapter", async ct =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new DeliverySendResult(OutboundOutcome.Succeeded);
+        });
+
+        using var f = NewHost(clock,
+            extra: s =>
+            {
+                s["TenonAdmin:Integration:Delivery:BatchSize"] = "2";
+                s["TenonAdmin:Integration:Delivery:MaxConcurrency"] = "2";
+                s["TenonAdmin:Integration:Delivery:LeaseSeconds"] = "32";
+                s["TenonAdmin:Integration:Outbound:DefaultTimeoutSeconds"] = "1";
+                s["TenonAdmin:Integration:Outbound:Targets:partner:TimeoutSeconds"] = "1";
+            },
+            overrides: s =>
+            {
+                s.AddSingleton<IDeliveryAdapter>(slowAdapter);
+                s.AddSingleton<IDeliveryAdapter>(fastAdapter);
+                s.AddSingleton<IDeliveryAdapter>(stuckAdapter);
+            });
+
+        // 1) 积压 3 条 slow-adapter 在前、1 条 fast-adapter 在后,BatchSize=2:轮询公平选批应把 fast-adapter 纳入本批且并发执行
+        await EnqueueAsync(f, "slow-adapter", "fair-slow-1");
+        await EnqueueAsync(f, "slow-adapter", "fair-slow-2");
+        await EnqueueAsync(f, "slow-adapter", "fair-slow-3");
+        await EnqueueAsync(f, "fast-adapter", "fair-fast-1");
+
+        var runTask = RunAsync(f);
+        await slowStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        // 即使 slow-adapter 阻塞未返回,fast-adapter 仍并发完成(证明未串行阻塞)
+        await fastDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        slowGate.SetResult();
+        var summary = await runTask;
+        Assert.Equal(2, summary.Scanned);
+        Assert.Equal(DeliveryStatus.Succeeded, (await RowAsync(f, "fair-fast-1")).Status);
+        Assert.Equal(DeliveryStatus.Succeeded, (await RowAsync(f, "fair-slow-1")).Status);
+
+        // 2) 适配器忽视自身超时且超过 LeaseSeconds - 30(=2s):Dispatcher 级 leaseCts 强制取消并按 Unknown(lease_timeout) 收敛
+        var stuckId = (await EnqueueAsync(f, "stuck-adapter", "stuck-lease")).Id;
+        // 把前两条未发的 slow 记录先置为成功避免占 BatchSize
+        await InScopeAsync(f.Services, async sp =>
+        {
+            var db = sp.GetRequiredService<ISqlSugarClient>();
+            var ok = DeliveryStatus.Succeeded;
+            await db.Updateable<IntegrationDelivery>().SetColumns(d => d.Status == ok)
+                .Where(d => d.Adapter == "slow-adapter").ExecuteCommandAsync();
+        });
+        await RunAsync(f);
+        var stuckRow = await RowAsync(f, "stuck-lease");
+        Assert.Equal(DeliveryStatus.NeedsReconciliation, stuckRow.Status);
+        Assert.Equal("lease_timeout", stuckRow.LastError);
+
+        // 3) 管理查询 Id / Statuses 过滤 + ResolvedByName + Credential RevokedByName + InboundLog KeyId/ResultCode 过滤
+        var admin = await AuthProbe.SuperAdmin(f);
+        var byStatuses = (await admin.Send(HttpMethod.Get,
+            $"/api/v1/integration/delivery/page?statuses={(int)DeliveryStatus.NeedsReconciliation}&statuses={(int)DeliveryStatus.Failed}"))
+            .Body.GetProperty("data");
+        Assert.Equal(1, byStatuses.GetProperty("total").GetInt32());
+        var byId = (await admin.Send(HttpMethod.Get, $"/api/v1/integration/delivery/page?id={stuckId}")).Body.GetProperty("data");
+        Assert.Equal(1, byId.GetProperty("total").GetInt32());
+
+        var confirmed = (await admin.Send(HttpMethod.Post, $"/api/v1/integration/delivery/{stuckId}/confirm-succeeded", new { note = "已核实" }))
+            .Body.GetProperty("data");
+        Assert.False(string.IsNullOrEmpty(confirmed.GetProperty("resolvedByName").GetString()));
+
+        var appId = (await (await admin.PostJson("/api/v1/integration/app", new { code = "revoker-app", name = "撤销展示" })).ReadEnvelope())
+            .GetProperty("data").GetInt64();
+        var issued = (await (await admin.PostJson($"/api/v1/integration/app/{appId}/credentials", new { name = "k1" })).ReadEnvelope())
+            .GetProperty("data");
+        var credId = issued.GetProperty("credential").GetProperty("id").GetInt64();
+        var keyId = issued.GetProperty("credential").GetProperty("keyId").GetString()!;
+        var apiKey = issued.GetProperty("apiKey").GetString()!;
+        Assert.Equal(0, (await (await admin.PostJson($"/api/v1/integration/app/{appId}/credentials/{credId}/revoke", new { })).ReadEnvelope()).Code());
+        var creds = (await (await admin.GetAsync($"/api/v1/integration/app/{appId}/credentials")).ReadEnvelope()).GetProperty("data");
+        Assert.False(string.IsNullOrEmpty(creds[0].GetProperty("revokedByName").GetString()));
+
+        // 用已撤销凭据调一次开放接口,再按 KeyId + ResultCode=49001 精确过滤入站记录
+        await f.OpenClient(apiKey).GetAsync("/api/open/v1/ping");
+        var inbound = (await admin.Send(HttpMethod.Get, $"/api/v1/integration/inbound-log/page?keyId={keyId}&resultCode=49001"))
+            .Body.GetProperty("data");
+        Assert.Equal(1, inbound.GetProperty("total").GetInt32());
+    }
+
+    private sealed class BarrierAdapter(string name, Func<CancellationToken, Task<DeliverySendResult>> send) : IDeliveryAdapter
+    {
+        public string Name => name;
+        public bool SupportsIdempotency => false;
+        public bool SupportsQuery => false;
+        public Task<DeliverySendResult> SendAsync(DeliveryContext context, CancellationToken cancellationToken) => send(cancellationToken);
+        public Task<DeliveryQueryResult> QueryAsync(DeliveryContext context, CancellationToken cancellationToken) =>
+            Task.FromResult(new DeliveryQueryResult(RemoteDeliveryState.Unknown));
+    }
 }

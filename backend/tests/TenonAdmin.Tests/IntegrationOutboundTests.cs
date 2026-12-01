@@ -310,7 +310,12 @@ public class IntegrationOutboundTests(MockPartnerFixture mock) : IClassFixture<M
             foreach (var filler in fillers) _ = filler.ConnectAsync(IPAddress.Loopback, port);
             await Task.Delay(300);
 
-            using var f = NewHost(s => s[$"TenonAdmin:Integration:Outbound:Targets:partner-closed:BaseUrl"] = $"http://127.0.0.1:{port}/api/");
+            using var f = NewHost(s =>
+            {
+                s["TenonAdmin:Integration:Outbound:Targets:partner-closed:BaseUrl"] = $"http://127.0.0.1:{port}/api/";
+                // 目标超时 3s → 建连超时 1.5s,早于 Windows 回环满队列约 2s 的 RST 放弃时刻,跨平台稳定命中建连超时
+                s["TenonAdmin:Integration:Outbound:Targets:partner-closed:TimeoutSeconds"] = "3";
+            });
             var response = await CallAsync(f, Get("partner-closed", "partners/acme", TimeSpan.FromSeconds(5)));
             Assert.Equal(OutboundOutcome.NotSent, response.Outcome);
             Assert.Equal("connect_timeout", response.Reason);
@@ -588,6 +593,50 @@ public class IntegrationOutboundTests(MockPartnerFixture mock) : IClassFixture<M
         Assert.Equal(3, result.OutboundLogs);
         Assert.Equal(new HashSet<string> { "c-29", "c0" }, (await db.Queryable<IntegrationOutboundLog>().Select(l => l.CallId).ToListAsync()).ToHashSet());
         Assert.Contains("出站调用记录 3 行", result.ToString());
+    }
+
+    [Fact]
+    public async Task Short_timeout_before_connect_and_auth_timeout_are_not_sent_and_non_2xx_records_error_summary()
+    {
+        var slowDns = new DelayedDnsClientFactory(TimeSpan.FromSeconds(3));
+        using var f = NewHost(overrides: s => s.AddSingleton<OutboundHttpClientFactory>(slowDns));
+
+        // 1) 单次请求超时短于 ConnectTimeout 且尚未完成 TCP 建连 → NotSent / connect_timeout(绝不按 Unknown 判)
+        var shortConnect = await CallAsync(f, Get("partner-dns", "partners/acme", TimeSpan.FromMilliseconds(250)));
+        Assert.Equal(OutboundOutcome.NotSent, shortConnect.Outcome);
+        Assert.Equal("connect_timeout", shortConnect.Reason);
+        Assert.True(shortConnect.Transient);
+
+        // 2) 自定义认证步骤卡住超过请求超时 → NotSent / auth_timeout(请求未发出)
+        var authTimeout = await CallAsync(f, new OutboundRequest
+        {
+            Target = "partner",
+            Method = HttpMethod.Get,
+            Path = "partners/acme",
+            Timeout = TimeSpan.FromMilliseconds(200),
+            Operation = "test.auth-timeout",
+            Authenticate = async (_, _, ct) => await Task.Delay(TimeSpan.FromSeconds(5), ct),
+        });
+        Assert.Equal(OutboundOutcome.NotSent, authTimeout.Outcome);
+        Assert.Equal("auth_timeout", authTimeout.Reason);
+        Assert.True(authTimeout.Transient);
+
+        // 3) 非成功 HTTP 响应在出站日志中填充脱敏 ErrorSummary(HTTP {status} ({reason}))
+        var fail = await CallAsync(f, Get("partner", "status/503"));
+        Assert.Equal(OutboundOutcome.Unknown, fail.Outcome);
+        Assert.Equal("HTTP 503 (http_503)", fail.ErrorSummary);
+        var logs = await LogsAsync(f);
+        var loggedFail = logs.Single(l => l.CallId == fail.CallId);
+        Assert.Equal("HTTP 503 (http_503)", loggedFail.ErrorSummary);
+    }
+
+    private sealed class DelayedDnsClientFactory(TimeSpan delay) : OutboundHttpClientFactory
+    {
+        protected override async ValueTask<IPAddress[]> ResolveAsync(string host, CancellationToken cancellationToken)
+        {
+            await Task.Delay(delay, cancellationToken);
+            return [IPAddress.Loopback];
+        }
     }
 
     /// <summary>可编排的 DNS:按主机名依次返回预设答案(null 表示解析失败),每个答案都照常经过地址策略。</summary>

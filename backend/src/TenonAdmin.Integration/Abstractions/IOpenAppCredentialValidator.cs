@@ -47,20 +47,30 @@ public sealed record OpenAppCredentialValidation(
     long? CredentialId = null,
     string? KeyId = null)
 {
+    /// <summary>可识别时的应用编码(供失败调用记录定位应用)。</summary>
+    public string? AppCode { get; init; }
+
     /// <summary>是否通过</summary>
     public bool IsValid => Failure == OpenAppCredentialFailure.None && Identity is not null;
 
     /// <summary>通过</summary>
     public static OpenAppCredentialValidation Success(OpenAppIdentity identity) =>
-        new(OpenAppCredentialFailure.None, identity, identity.AppId, identity.CredentialId, identity.KeyId);
+        new(OpenAppCredentialFailure.None, identity, identity.AppId, identity.CredentialId, identity.KeyId)
+        {
+            AppCode = identity.AppCode,
+        };
 
     /// <summary>失败(不携带身份)</summary>
     public static OpenAppCredentialValidation Fail(
         OpenAppCredentialFailure failure,
         long? appId = null,
         long? credentialId = null,
-        string? keyId = null) =>
-        new(failure, null, appId, credentialId, keyId);
+        string? keyId = null,
+        string? appCode = null) =>
+        new(failure, null, appId, credentialId, keyId)
+        {
+            AppCode = appCode,
+        };
 }
 
 /// <summary>

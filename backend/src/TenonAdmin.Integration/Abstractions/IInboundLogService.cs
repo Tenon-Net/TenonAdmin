@@ -38,6 +38,12 @@ public record InboundLogPageInput : PageInputBase
     /// <summary>调用方请求标识(精确)。</summary>
     public string? ClientRequestId { get; init; }
 
+    /// <summary>凭据公开标识(精确)。</summary>
+    public string? KeyId { get; init; }
+
+    /// <summary>响应业务码(精确,0=成功)。</summary>
+    public int? ResultCode { get; init; }
+
     public DateTime? StartTime { get; init; }
     public DateTime? EndTime { get; init; }
 }

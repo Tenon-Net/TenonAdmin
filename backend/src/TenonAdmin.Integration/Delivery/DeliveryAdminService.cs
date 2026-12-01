@@ -28,7 +28,10 @@ public class DeliveryAdminService(
     public virtual async Task<PagedList<DeliveryListItem>> PageAsync(DeliveryPageInput input, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
+        var deliveryId = input.Id ?? 0;
         var status = input.Status ?? DeliveryStatus.Pending;
+        var statusList = input.Statuses is { Length: > 0 } rawStatuses ? rawStatuses.Distinct().ToList() : [];
+        var hasStatuses = statusList.Count > 0;
         var adapter = input.Adapter?.Trim();
         var operation = input.Operation?.Trim();
         var key = input.DeliveryKey?.Trim();
@@ -37,15 +40,16 @@ public class DeliveryAdminService(
         var end = input.EndTime ?? DateTime.MaxValue;
 
         var page = await db.Queryable<IntegrationDelivery>()
+            .WhereIF(input.Id.HasValue, d => d.Id == deliveryId)
             .WhereIF(input.Status.HasValue, d => d.Status == status)
+            .WhereIF(hasStatuses, d => statusList.Contains(d.Status))
             .WhereIF(!string.IsNullOrEmpty(adapter), d => d.Adapter == adapter)
             .WhereIF(!string.IsNullOrEmpty(operation), d => d.Operation.Contains(operation!))
             .WhereIF(!string.IsNullOrEmpty(key), d => d.DeliveryKey == key)
             .WhereIF(!string.IsNullOrEmpty(businessKey), d => d.BusinessKey == businessKey)
             .WhereIF(input.StartTime.HasValue, d => d.CreateTime >= start)
             .WhereIF(input.EndTime.HasValue, d => d.CreateTime <= end)
-            .OrderBy(d => d.Id, OrderByType.Desc)
-            .ToPagedListAsync(input.Current, input.Size);
+            .ToPagedListAsync(input, q => q.OrderBy(d => d.Id, OrderByType.Desc));
 
         return new PagedList<DeliveryListItem>
         {
@@ -65,14 +69,20 @@ public class DeliveryAdminService(
             .OrderBy(a => a.Id, OrderByType.Desc)
             .Take(MaxAttemptsInDetail)
             .ToListAsync(cancellationToken);
-        var operatorIds = attempts.Where(a => a.OperatorId.HasValue).Select(a => a.OperatorId!.Value).Distinct().ToList();
+        var operatorIds = attempts.Where(a => a.OperatorId.HasValue).Select(a => a.OperatorId!.Value).ToList();
+        if (row.ResolvedBy.HasValue) operatorIds.Add(row.ResolvedBy.Value);
+        operatorIds = operatorIds.Distinct().ToList();
         var names = operatorIds.Count == 0
             ? new Dictionary<long, string>()
             : (await db.Queryable<SysUser>().Where(u => operatorIds.Contains(u.Id)).Select(u => new { u.Id, u.Name }).ToListAsync(cancellationToken))
                 .ToDictionary(u => u.Id, u => u.Name);
         var capabilities = DeliveryAdapterCapabilities.Of(FindAdapter(row.Adapter));
         var allowed = DeliveryStateMachine.AllowedActions(row, capabilities, await HasUnsafeUnknownAsync(row, capabilities, cancellationToken));
-        return ToDetail(row, capabilities, allowed, attempts.Select(a => ToAttemptView(a, names)).ToList());
+        var resolvedByName = row.ResolvedBy is { } resolvedId && names.TryGetValue(resolvedId, out var rName) ? rName : null;
+        return ToDetail(row, capabilities, allowed, attempts.Select(a => ToAttemptView(a, names)).ToList()) with
+        {
+            ResolvedByName = resolvedByName,
+        };
     }
 
     /// <inheritdoc />

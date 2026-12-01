@@ -31,7 +31,9 @@ public class DeliveryConfirmationService(
             if (row is null || !IsConfirmable(row, confirmation)) return DeliveryConfirmOutcome.NotFound;
             var target = succeeded ? DeliveryStatus.Succeeded : DeliveryStatus.Failed;
             if (row.Status == target) return DeliveryConfirmOutcome.AlreadyApplied;
-            if (row.Status is DeliveryStatus.Cancelled || (row.Status == DeliveryStatus.Succeeded && !succeeded))
+            if (row.Status is DeliveryStatus.Cancelled
+                || (row.Status == DeliveryStatus.Succeeded && !succeeded)
+                || (row.Status == DeliveryStatus.Failed && succeeded))
                 return DeliveryConfirmOutcome.Rejected;
 
             var now = IntegrationAppState.FloorSeconds(time.GetUtcNow().UtcDateTime);
@@ -73,5 +75,5 @@ public class DeliveryConfirmationService(
     protected virtual bool IsConfirmable(IntegrationDelivery row, DeliveryConfirmation confirmation) =>
         confirmation.Adapters.Any(a => string.Equals(a, row.Adapter, StringComparison.OrdinalIgnoreCase))
         && (confirmation.BusinessKey is null || string.Equals(confirmation.BusinessKey, row.BusinessKey, StringComparison.Ordinal))
-        && row.AttemptCount > 0;
+        && DeliveryStateMachine.SendsInBudget(row) > 0;
 }

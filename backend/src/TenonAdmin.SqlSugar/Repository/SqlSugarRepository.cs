@@ -15,7 +15,7 @@ namespace TenonAdmin.SqlSugar;
 /// public 类型(§8 六件套契约),加必需构造参数就是源码破坏性变更——现有 <c>: SqlSugarRepository&lt;T&gt;(db)</c>
 /// 的子类会编译不过。两者只在软删审计留痕时用到,缺省即回退系统时钟 / 无操作人。</para>
 /// </summary>
-public class SqlSugarRepository<TEntity>(ISqlSugarClient db, TimeProvider? time = null, ICurrentUser? currentUser = null)
+public class SqlSugarRepository<TEntity>(ISqlSugarClient db, TimeProvider? time = null, ICurrentUser? currentUser = null, IDataScopeContext? dataScope = null)
     : IRepository<TEntity>
     where TEntity : AuditEntity, new()
 {
@@ -57,18 +57,54 @@ public class SqlSugarRepository<TEntity>(ISqlSugarClient db, TimeProvider? time 
     public virtual Task<bool> AnyAsync(Expression<Func<TEntity, bool>> predicate) =>
         db.Queryable<TEntity>().AnyAsync(predicate);
 
-    /// <inheritdoc />
-    public virtual Task<int> InsertAsync(TEntity entity) =>
-        db.Insertable(entity).ExecuteCommandAsync();
+    /// <summary>
+    /// 开放应用等「无用户身份且受机构范围约束」上下文下的写前范围守卫:
+    /// 防止未设归属机构写入无主黑洞数据,或把数据写入范围外机构(对应开放接口 49004)。
+    /// 后台登录用户、系统上下文与不受限范围直接放行,不改变内核既有语义。
+    /// </summary>
+    protected virtual void EnsureOrgWriteAllowed(TEntity entity, bool isInsert)
+    {
+        if (!IsOrgScoped || entity is not IOrgScoped scoped) return;
+        if (currentUser is not { IsAuthenticated: true, UserId: null }) return;
+        if (dataScope?.Current is not { IsUnrestricted: false, IncludeSelf: false } scope) return;
+
+        if (isInsert)
+        {
+            var targetOrgId = scoped.CreateOrgId ?? currentUser.OrgId;
+            if (targetOrgId is null || !scope.OrgIds.Contains(targetOrgId.Value))
+                throw new AdminException(
+                    (ErrorCode)49004,
+                    new Dictionary<string, object?> { ["scope"] = "org" },
+                    targetOrgId is null ? "接入应用未设置归属机构,无法创建受机构范围约束的数据。" : "目标数据不在接入应用的数据范围内。");
+            return;
+        }
+
+        if (scoped.CreateOrgId is { } newOrg && !scope.OrgIds.Contains(newOrg))
+            throw new AdminException(
+                (ErrorCode)49004,
+                new Dictionary<string, object?> { ["scope"] = "org" },
+                "目标数据不在接入应用的数据范围内。");
+    }
 
     /// <inheritdoc />
-    public virtual Task<int> InsertRangeAsync(List<TEntity> entities) =>
-        db.Insertable(entities).ExecuteCommandAsync();
+    public virtual Task<int> InsertAsync(TEntity entity)
+    {
+        EnsureOrgWriteAllowed(entity, isInsert: true);
+        return db.Insertable(entity).ExecuteCommandAsync();
+    }
+
+    /// <inheritdoc />
+    public virtual Task<int> InsertRangeAsync(List<TEntity> entities)
+    {
+        foreach (var entity in entities) EnsureOrgWriteAllowed(entity, isInsert: true);
+        return db.Insertable(entities).ExecuteCommandAsync();
+    }
 
     /// <inheritdoc />
     public virtual async Task<int> UpdateAsync(TEntity entity)
     {
         if (!await InScopeAsync(entity.Id)) return 0;   // 越权改防护(仅 IOrgScoped 实体触发实际检查)
+        EnsureOrgWriteAllowed(entity, isInsert: false);
         return await db.Updateable(entity).ExecuteCommandAsync();
     }
 

@@ -15,6 +15,7 @@ using TenonAdmin.AspNetCore;
 using TenonAdmin.Core;
 using TenonAdmin.Integration;
 using TenonAdmin.Services;
+using TenonAdmin.SqlSugar;
 using static TenonAdmin.Tests.IntegrationOpenApiTestKit;
 using static TenonAdmin.Tests.IntegrationTestSupport;
 
@@ -452,6 +453,99 @@ public class IntegrationOpenApiAuthorizationTests
         Assert.Equal([own], page.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetInt64()).ToArray());
     }
 
+    [Fact]
+    public async Task Random_nonexistent_key_flood_is_throttled_per_ip_without_blocking_valid_keys()
+    {
+        var clock = IntegrationTestSupport.NewClock();
+        using var f = new IntegrationAppFactory
+        {
+            Settings = new Dictionary<string, string?> { ["TenonAdmin:Integration:OpenApi:AuthFailuresPerMinutePerIp"] = "3" },
+            Overrides = IntegrationTestSupport.UseClock(clock),
+        };
+        var (_, validKey) = await NewAppAsync(f.Services, "flood-valid", [Ping], []);
+        // 预先命中一次合法凭据,使其进入 known 短期缓存
+        Assert.Equal(200, (await f.OpenClient(validKey).Send(HttpMethod.Get, "/api/open/v1/ping")).Status);
+
+        // 每次更换随机不存在的 keyId:共用按 IP 的 #notfound 桶,第 4 次在查库前直接 429(49006)
+        for (var i = 0; i < 3; i++)
+        {
+            var fake = OpenAppApiKey.Format($"{i:x16}", new string('X', OpenAppApiKey.SecretLength));
+            Assert.Equal(401, (await f.OpenClient(fake).Send(HttpMethod.Get, "/api/open/v1/ping")).Status);
+        }
+        var fourthFake = OpenAppApiKey.Format("deadbeef00000004", new string('X', OpenAppApiKey.SecretLength));
+        using (var throttled = await f.OpenClient(fourthFake).GetAsync("/api/open/v1/ping"))
+        {
+            Assert.Equal(HttpStatusCode.TooManyRequests, throttled.StatusCode);
+            Assert.Equal(IntegrationErrorCode.AuthenticationThrottled, (await throttled.ReadEnvelope()).Code());
+        }
+        // 同 IP 下的合法已知凭据不受随机探测洪泛牵连
+        Assert.Equal(200, (await f.OpenClient(validKey).Send(HttpMethod.Get, "/api/open/v1/ping")).Status);
+    }
+
+    [Fact]
+    public async Task Data_out_of_scope_returns_http_403_and_401_logs_keep_app_code()
+    {
+        using var f = new IntegrationAppFactory();
+        var (_, key) = await NewAppAsync(f.Services, "scope-403-app", [PartnerCreate], [PartnerScope("P1")]);
+        // 写入范围外的合作方编码 → 49004 须返回 HTTP 403 且记录 data_out_of_scope
+        using var denied = await f.OpenClient(key).PostJson("/api/open/v1/partner-tickets", new { title = "越权", partnerCode = "P2", amount = 5 });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(IntegrationErrorCode.DataOutOfScope, (await denied.ReadEnvelope()).Code());
+
+        // 密码错误 → 401 且入站记录仍保留 AppCode 便于按应用排查
+        var wrongSecret = OpenAppApiKey.Format(KeyIdOf(key), new string('Z', OpenAppApiKey.SecretLength));
+        using var badSecret = await f.OpenClient(wrongSecret).GetAsync("/api/open/v1/ping");
+        Assert.Equal(HttpStatusCode.Unauthorized, badSecret.StatusCode);
+
+        using var scope = f.Services.CreateScope();
+        var logs = await scope.ServiceProvider.GetRequiredService<ISqlSugarClient>().Queryable<IntegrationInboundLog>()
+            .OrderBy(l => l.Id).ToListAsync();
+        Assert.Equal(2, logs.Count);
+        Assert.Equal((403, IntegrationErrorCode.DataOutOfScope, "data_out_of_scope"), (logs[0].StatusCode, logs[0].ResultCode, logs[0].FailureReason));
+        Assert.Equal((401, "credential_mismatch", "scope-403-app"), (logs[1].StatusCode, logs[1].FailureReason, logs[1].AppCode));
+    }
+
+    [Fact]
+    public async Task Repository_blocks_open_app_from_writing_org_scoped_entities_outside_its_org_scope()
+    {
+        using var f = new IntegrationAppFactory();
+        var orgA = await NewOrgAsync(f.Services, "机构A");
+        var orgB = await NewOrgAsync(f.Services, "机构B");
+        var (_, noOwnerKey) = await NewAppAsync(f.Services, "no-owner", [OrgCreate], [OrgScope(orgA)], ownerOrgId: null);
+        // 未设归属机构的应用尝试插入 IOrgScoped 实体:仓储自动写防线拦截并抛 49004 → HTTP 403
+        using var noOwnerRes = await f.OpenClient(noOwnerKey).PostJson("/api/open/v1/org-tickets", new { title = "无归属写入", partnerCode = "P1", amount = 10 });
+        Assert.Equal(HttpStatusCode.Forbidden, noOwnerRes.StatusCode);
+        Assert.Equal(IntegrationErrorCode.DataOutOfScope, (await noOwnerRes.ReadEnvelope()).Code());
+
+        // 归属机构不在绑定范围内的应用同样无法通过仓储写入越界机构
+        var (_, mismatchKey) = await NewAppAsync(f.Services, "mismatch-owner", [OrgCreate], [OrgScope(orgA)], ownerOrgId: orgB);
+        using var mismatchRes = await f.OpenClient(mismatchKey).PostJson("/api/open/v1/org-tickets", new { title = "跨机构写入", partnerCode = "P1", amount = 10 });
+        Assert.Equal(HttpStatusCode.Forbidden, mismatchRes.StatusCode);
+        Assert.Equal(IntegrationErrorCode.DataOutOfScope, (await mismatchRes.ReadEnvelope()).Code());
+    }
+
+    [Fact]
+    public async Task Non_super_admin_cannot_lift_rate_limit_to_unlimited_and_catalog_meta_is_active_session()
+    {
+        using var f = new IntegrationAppFactory();
+        var admin = await AuthProbe.SuperAdmin(f);
+        var appId = (await (await admin.PostJson("/api/v1/integration/app", new { code = "rl-guard", name = "限流守卫", rateLimitPerMinute = 100 })).ReadEnvelope())
+            .GetProperty("data").GetInt64();
+
+        var operatorClient = await UserWithRoutesAsync(f, "PUT:/api/v1/integration/app/{id}");
+        // 普通管理员可以调整为正整数限流,但不能改为 0(不限)
+        var raised = await (await operatorClient.PutJson($"/api/v1/integration/app/{appId}", new { name = "限流守卫", rateLimitPerMinute = 50 })).ReadEnvelope();
+        Assert.Equal(0, raised.Code());
+        var unlimited = await (await operatorClient.PutJson($"/api/v1/integration/app/{appId}", new { name = "限流守卫", rateLimitPerMinute = 0 })).ReadEnvelope();
+        Assert.Equal((int)ErrorCode.SuperAdminRequired, unlimited.Code());
+
+        // catalog/meta 是只读 [ActiveSession] 端点:任意已登录用户可读,未登录仍 401
+        await AuthProbe.AssertUnauthorized(await f.CreateClient().GetAsync("/api/v1/integration/catalog/meta"));
+        var meta = (await (await (await AuthProbe.PingOnly(f)).GetAsync("/api/v1/integration/catalog/meta")).ReadEnvelope()).GetProperty("data");
+        Assert.Contains("v1", meta.GetProperty("openApiVersions").EnumerateArray().Select(e => e.GetString()));
+        Assert.True(meta.GetProperty("defaultRateLimitPerMinute").GetInt32() > 0);
+    }
+
     private static ControllerActionDescriptor Action(string method, string template, string? verb, params object[] metadata)
     {
         var info = typeof(RuleProbe).GetMethod(method)!;
@@ -465,6 +559,28 @@ public class IntegrationOpenApiAuthorizationTests
             ActionConstraints = verb is null ? [] : [new HttpMethodActionConstraint([verb])],
             EndpointMetadata = metadata.ToList(),
         };
+    }
+
+    private static async Task<HttpClient> UserWithRoutesAsync(IntegrationAppFactory f, params string[] routes)
+    {
+        var account = "itg-rl-" + Guid.CreateVersion7().ToString("N")[..8];
+        const string password = "Operator@123456";
+        using (var serviceScope = f.Services.CreateScope())
+        {
+            var sp = serviceScope.ServiceProvider;
+            var menuIds = await sp.GetRequiredService<ISqlSugarClient>().Queryable<SysMenu>()
+                .Where(m => routes.Contains(m.Permission)).Select(m => m.Id).ToListAsync();
+            var role = new SysRole { Name = "集成操作员", Code = account, Enabled = true };
+            await sp.GetRequiredService<IRepository<SysRole>>().InsertAsync(role);
+            await sp.GetRequiredService<IRbacService>().SetRoleMenusAsync(role.Id, menuIds);
+            await sp.GetRequiredService<IUserService>().AddAsync(new AddUserInput
+            {
+                Account = account, Password = password, Name = "集成操作员", Enabled = true, RoleIds = [role.Id],
+            });
+        }
+        var client = f.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await client.LoginToken(account, password));
+        return client;
     }
 
     private static string KeyIdOf(string apiKey) =>

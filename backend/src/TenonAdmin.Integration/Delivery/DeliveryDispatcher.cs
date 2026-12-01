@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using SqlSugar;
 using TenonAdmin.Core;
@@ -21,9 +22,11 @@ public class DeliveryDispatcher(
     IntegrationOptions options,
     TenonAdminOptions adminOptions,
     TimeProvider time,
-    ILogger<DeliveryDispatcher> logger) : IDeliveryDispatcher
+    ILogger<DeliveryDispatcher> logger,
+    IServiceScopeFactory? scopeFactory = null) : IDeliveryDispatcher
 {
     private const string LateNote = "迟到的结果:记录已被恢复或他人处理,未覆盖当前状态。";
+    private const string LatePromotedNote = "迟到的结果:记录曾进入待核对,已按本次成功/受理结果推进。";
 
     /// <summary>领取者标识(仅供排障展示;正确性只靠栅栏)。</summary>
     protected virtual string NodeName =>
@@ -37,7 +40,66 @@ public class DeliveryDispatcher(
         var summary = new DeliveryDispatchSummary();
         var candidates = await LoadCandidatesAsync(time.GetUtcNow().UtcDateTime, cancellationToken);
         summary.Scanned = candidates.Count;
-        foreach (var row in candidates)
+        if (candidates.Count == 0) return summary;
+
+        var groups = candidates
+            .GroupBy(c => c.Adapter, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.ToList())
+            .ToList();
+
+        if (options.Delivery.MaxConcurrency <= 1 || scopeFactory is null || groups.Count <= 1)
+        {
+            await ProcessBatchAsync(candidates, summary, cancellationToken);
+            return summary;
+        }
+
+        var maxConcurrency = Math.Min(options.Delivery.MaxConcurrency, groups.Count);
+        using var gate = new SemaphoreSlim(maxConcurrency, maxConcurrency);
+        var groupSummaries = new DeliveryDispatchSummary[groups.Count];
+        var tasks = new Task[groups.Count];
+
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var idx = i;
+            var group = groups[idx];
+            tasks[idx] = Task.Run(async () =>
+            {
+                await gate.WaitAsync(cancellationToken);
+                try
+                {
+                    var local = new DeliveryDispatchSummary();
+                    await using var scope = scopeFactory.CreateAsyncScope();
+                    if (scope.ServiceProvider.GetService<IDeliveryDispatcher>() is DeliveryDispatcher scoped)
+                        await scoped.ProcessBatchAsync(group, local, cancellationToken);
+                    else
+                        await ProcessBatchAsync(group, local, cancellationToken);
+                    groupSummaries[idx] = local;
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }, cancellationToken);
+        }
+
+        await Task.WhenAll(tasks);
+        foreach (var local in groupSummaries)
+        {
+            if (local is null) continue;
+            summary.Claimed += local.Claimed;
+            summary.Sent += local.Sent;
+            summary.Queried += local.Queried;
+            summary.Recovered += local.Recovered;
+            summary.Succeeded += local.Succeeded;
+            summary.NeedAttention += local.NeedAttention;
+            summary.Late += local.Late;
+        }
+        return summary;
+    }
+
+    private async Task ProcessBatchAsync(List<IntegrationDelivery> batch, DeliveryDispatchSummary summary, CancellationToken cancellationToken)
+    {
+        foreach (var row in batch)
         {
             if (cancellationToken.IsCancellationRequested) break;
             try
@@ -51,21 +113,44 @@ public class DeliveryDispatcher(
                     row.Id, row.DeliveryKey, ex.GetType().Name);
             }
         }
-        return summary;
     }
 
-    /// <summary>候选:到期的待处理/待确认记录,以及租约已过期的处理中记录(最早到期的在前)。</summary>
-    protected virtual Task<List<IntegrationDelivery>> LoadCandidatesAsync(DateTime nowUtc, CancellationToken cancellationToken)
+    /// <summary>候选:到期的待处理/待确认记录,以及租约已过期的处理中记录(按适配器轮询交错选取,避免单一故障适配器饿死其余适配器)。</summary>
+    protected virtual async Task<List<IntegrationDelivery>> LoadCandidatesAsync(DateTime nowUtc, CancellationToken cancellationToken)
     {
         var pending = DeliveryStatus.Pending;
         var awaiting = DeliveryStatus.AwaitingConfirmation;
         var dispatching = DeliveryStatus.Dispatching;
-        return db.Queryable<IntegrationDelivery>()
+        var fetchLimit = Math.Min(options.Delivery.BatchSize * 4, 200);
+        var raw = await db.Queryable<IntegrationDelivery>()
             .Where(d => ((d.Status == pending || d.Status == awaiting) && d.NextAttemptAtUtc <= nowUtc)
                 || (d.Status == dispatching && d.LeaseUntilUtc < nowUtc))
             .OrderBy(d => d.NextAttemptAtUtc)
-            .Take(options.Delivery.BatchSize)
+            .Take(fetchLimit)
             .ToListAsync(cancellationToken);
+
+        if (raw.Count <= 1) return raw;
+        var queues = raw
+            .GroupBy(d => d.Adapter, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new Queue<IntegrationDelivery>(g))
+            .ToList();
+        if (queues.Count <= 1)
+            return raw.Count <= options.Delivery.BatchSize ? raw : raw.GetRange(0, options.Delivery.BatchSize);
+
+        var result = new List<IntegrationDelivery>(Math.Min(raw.Count, options.Delivery.BatchSize));
+        while (result.Count < options.Delivery.BatchSize)
+        {
+            var progressed = false;
+            foreach (var q in queues)
+            {
+                if (q.Count == 0) continue;
+                result.Add(q.Dequeue());
+                progressed = true;
+                if (result.Count >= options.Delivery.BatchSize) break;
+            }
+            if (!progressed) break;
+        }
+        return result;
     }
 
     /// <summary>按记录状态与适配器能力决定动作并执行。</summary>
@@ -141,9 +226,17 @@ public class DeliveryDispatcher(
         summary.Sent++;
         var started = time.GetUtcNow().UtcDateTime;
         DeliverySendResult result;
+        using var leaseCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        leaseCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, options.Delivery.LeaseSeconds - IntegrationDeliveryOptions.LeaseSafetyMarginSeconds)));
         try
         {
-            result = await adapter.SendAsync(ContextOf(row), cancellationToken);
+            result = await adapter.SendAsync(ContextOf(row), leaseCts.Token);
+        }
+        catch (OperationCanceledException) when (leaseCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("投递适配器 {Adapter} 发送超过租约安全窗口,按结果未知处理。DeliveryKey={DeliveryKey}",
+                adapter.Name, row.DeliveryKey);
+            result = new DeliverySendResult(OutboundOutcome.Unknown, Reason: "lease_timeout");
         }
         catch (Exception ex)
         {
@@ -172,9 +265,17 @@ public class DeliveryDispatcher(
         summary.Queried++;
         var started = time.GetUtcNow().UtcDateTime;
         DeliveryQueryResult result;
+        using var leaseCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        leaseCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, options.Delivery.LeaseSeconds - IntegrationDeliveryOptions.LeaseSafetyMarginSeconds)));
         try
         {
-            result = await adapter.QueryAsync(ContextOf(row), cancellationToken);
+            result = await adapter.QueryAsync(ContextOf(row), leaseCts.Token);
+        }
+        catch (OperationCanceledException) when (leaseCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("投递适配器 {Adapter} 查询超过租约安全窗口,按查询失败处理。DeliveryKey={DeliveryKey}",
+                adapter.Name, row.DeliveryKey);
+            result = new DeliveryQueryResult(RemoteDeliveryState.Unknown, Reason: "lease_timeout");
         }
         catch (Exception ex)
         {
@@ -289,6 +390,15 @@ public class DeliveryDispatcher(
         if (promote.Status is DeliveryStatus.Succeeded or DeliveryStatus.AwaitingConfirmation
             && await DeliveryStore.ApplyAsync(db, current.Id, current.Fence, current.Status, promote, CancellationToken.None))
         {
+            if (attempt is { Id: > 0 })
+            {
+                var attemptId = attempt.Id;
+                var promotedNote = LatePromotedNote;
+                await db.Updateable<IntegrationDeliveryAttempt>()
+                    .SetColumns(a => a.Note == promotedNote)
+                    .Where(a => a.Id == attemptId)
+                    .ExecuteCommandAsync(CancellationToken.None);
+            }
             logger.LogInformation("迟到的成功/受理证据推进了待核对记录。DeliveryKey={DeliveryKey} → {Status}", claimed.DeliveryKey, promote.Status);
             Count(promote, summary);
         }

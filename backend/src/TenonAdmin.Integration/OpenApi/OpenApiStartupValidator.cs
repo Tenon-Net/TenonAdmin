@@ -1,10 +1,12 @@
 using System.Collections;
 using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TenonAdmin.AspNetCore;
@@ -17,8 +19,10 @@ namespace TenonAdmin.Integration;
 /// 开放接口声明的启动校验(实现契约 §4.5):任一违规即拒绝启动,把消费者的声明错误挡在上线之前。
 /// 规则见 <see cref="OpenApiConventionRules"/>。
 /// </summary>
-internal sealed class OpenApiStartupValidator(IServiceProvider services) : IHostedService
+internal sealed class OpenApiStartupValidator(IServiceProvider services) : IHostedLifecycleService
 {
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         var actions = services.GetService<IActionDescriptorCollectionProvider>();
@@ -40,12 +44,49 @@ internal sealed class OpenApiStartupValidator(IServiceProvider services) : IHost
         var errors = OpenApiConventionRules.Validate(actions.ActionDescriptors.Items, registry.IsDeclarable,
             name => policies.GetValueOrDefault(name),
             await policyProvider.GetDefaultPolicyAsync(),
-            await policyProvider.GetFallbackPolicyAsync());
+            await policyProvider.GetFallbackPolicyAsync()).ToList();
+
         if (errors.Count > 0)
             throw new InvalidOperationException("开放接口声明不合法,拒绝启动:\n- " + string.Join("\n- ", errors));
     }
 
+    /// <summary>
+    /// 在所有托管服务(含 GenericWebHostService 执行完 Startup.Configure / MapGet / UseEndpoints)启动后再兜底扫描路由表,
+    /// 确保不会因 Minimal API 晚于 StartAsync 装配而漏检 api/open/ 下的非控制器端点。
+    /// </summary>
+    public Task StartedAsync(CancellationToken cancellationToken)
+    {
+        var sources = services.GetServices<EndpointDataSource>().ToList();
+        if (sources.Count == 0) return Task.CompletedTask;
+
+        var errors = new List<string>();
+        var seen = new HashSet<Endpoint>();
+        foreach (var source in sources)
+        {
+            foreach (var endpoint in source.Endpoints.OfType<RouteEndpoint>())
+            {
+                if (!seen.Add(endpoint)) continue;
+                if (endpoint.Metadata.GetMetadata<ControllerActionDescriptor>() is not null) continue;
+                var raw = (endpoint.RoutePattern.RawText ?? "").TrimStart('/');
+                if (raw.StartsWith("api/open/", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(raw, "api/open", StringComparison.OrdinalIgnoreCase))
+                {
+                    errors.Add($"{endpoint.DisplayName ?? raw}:路由 {raw} 位于 api/open/ 下,开放接口必须使用标注 [OpenApi] 的控制器,不能以 Minimal API 暴露。");
+                }
+            }
+        }
+
+        if (errors.Count > 0)
+            throw new InvalidOperationException("开放接口声明不合法,拒绝启动:\n- " + string.Join("\n- ", errors));
+
+        return Task.CompletedTask;
+    }
+
+    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>

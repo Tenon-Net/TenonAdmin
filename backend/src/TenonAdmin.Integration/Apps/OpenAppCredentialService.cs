@@ -1,5 +1,6 @@
 using SqlSugar;
 using TenonAdmin.Core;
+using TenonAdmin.Services;
 using TenonAdmin.SqlSugar;
 
 namespace TenonAdmin.Integration;
@@ -28,7 +29,8 @@ public class OpenAppCredentialService(
             .Where(c => c.AppId == appId)
             .OrderBy(c => c.Id, OrderByType.Desc)
             .ToListAsync(cancellationToken);
-        return rows.Select(c => MapView(c, nowUtc)).ToList();
+        var revokerNames = await LoadRevokerNamesAsync(credentials.Db, rows, cancellationToken);
+        return rows.Select(c => MapView(c, nowUtc, c.RevokedBy is { } uid && revokerNames.TryGetValue(uid, out var name) ? name : null)).ToList();
     }
 
     /// <inheritdoc />
@@ -160,7 +162,11 @@ public class OpenAppCredentialService(
     }
 
     /// <summary>实体 → 公开视图(不含摘要)。</summary>
-    public static OpenAppCredentialView MapView(IntegrationAppCredential credential, DateTime nowUtc)
+    public static OpenAppCredentialView MapView(IntegrationAppCredential credential, DateTime nowUtc) =>
+        MapView(credential, nowUtc, null);
+
+    /// <summary>实体 → 公开视图(不含摘要,附带撤销人名称)。</summary>
+    public static OpenAppCredentialView MapView(IntegrationAppCredential credential, DateTime nowUtc, string? revokedByName)
     {
         ArgumentNullException.ThrowIfNull(credential);
         return new OpenAppCredentialView
@@ -173,10 +179,25 @@ public class OpenAppCredentialService(
             ExpiresAt = IntegrationAppState.ToOffset(credential.ExpiresAtUtc),
             RevokedAt = IntegrationAppState.ToOffset(credential.RevokedAtUtc),
             RevokedBy = credential.RevokedBy,
+            RevokedByName = revokedByName,
             RotatedFromId = credential.RotatedFromId,
             LastUsedAt = IntegrationAppState.ToOffset(credential.LastUsedAtUtc),
             CreateTime = credential.CreateTime,
         };
+    }
+
+    internal static async Task<Dictionary<long, string>> LoadRevokerNamesAsync(
+        ISqlSugarClient db,
+        IEnumerable<IntegrationAppCredential> rows,
+        CancellationToken cancellationToken)
+    {
+        var ids = rows.Where(c => c.RevokedBy is > 0).Select(c => c.RevokedBy!.Value).Distinct().ToList();
+        if (ids.Count == 0) return [];
+        var users = await db.Queryable<SysUser>()
+            .Where(u => ids.Contains(u.Id))
+            .Select(u => new { u.Id, u.Name })
+            .ToListAsync(cancellationToken);
+        return users.ToDictionary(u => u.Id, u => u.Name);
     }
 
     /// <summary>
@@ -215,7 +236,7 @@ public class OpenAppCredentialService(
         {
             var key = keys.Generate();
             var keyId = key.KeyId;
-            if (!await credentials.AsQueryable().AnyAsync(c => c.KeyId == keyId, cancellationToken))
+            if (!await credentials.AsQueryable().ClearFilter<ISoftDelete>().AnyAsync(c => c.KeyId == keyId, cancellationToken))
                 return key;
         }
         throw new InvalidOperationException("连续生成的接入凭据标识均已存在,请检查 IOpenAppKeyGenerator 实现的随机性。");

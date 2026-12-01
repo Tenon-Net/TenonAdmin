@@ -49,8 +49,7 @@ public class OutboundLogService(ISqlSugarClient db, ILogger<OutboundLogService> 
             .WhereIF(!string.IsNullOrEmpty(traceId), l => l.TraceId == traceId)
             .WhereIF(input.StartTime.HasValue, l => l.CreateTime >= start)
             .WhereIF(input.EndTime.HasValue, l => l.CreateTime <= end)
-            .OrderBy(l => l.Id, OrderByType.Desc)
-            .ToPagedListAsync(input.Current, input.Size);
+            .ToPagedListAsync(input, q => q.OrderBy(l => l.Id, OrderByType.Desc));
 
         return new PagedList<OutboundLogView>
         {

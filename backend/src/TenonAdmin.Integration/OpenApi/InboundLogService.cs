@@ -29,8 +29,10 @@ public class InboundLogService(ISqlSugarClient db, ILogger<InboundLogService> lo
         var route = input.Route?.Trim();
         var traceId = input.TraceId?.Trim();
         var requestId = input.ClientRequestId?.Trim();
+        var keyId = input.KeyId?.Trim();
         var appId = input.AppId ?? 0;
         var outcome = input.Outcome ?? InboundCallOutcome.Succeeded;
+        var resultCode = input.ResultCode ?? 0;
         var start = input.StartTime ?? DateTime.MinValue;
         var end = input.EndTime ?? DateTime.MaxValue;
 
@@ -40,10 +42,11 @@ public class InboundLogService(ISqlSugarClient db, ILogger<InboundLogService> lo
             .WhereIF(input.Outcome.HasValue, l => l.Outcome == outcome)
             .WhereIF(!string.IsNullOrEmpty(traceId), l => l.TraceId == traceId)
             .WhereIF(!string.IsNullOrEmpty(requestId), l => l.ClientRequestId == requestId)
+            .WhereIF(!string.IsNullOrEmpty(keyId), l => l.KeyId == keyId)
+            .WhereIF(input.ResultCode.HasValue, l => l.ResultCode == resultCode)
             .WhereIF(input.StartTime.HasValue, l => l.CreateTime >= start)
             .WhereIF(input.EndTime.HasValue, l => l.CreateTime <= end)
-            .OrderBy(l => l.Id, OrderByType.Desc)
-            .ToPagedListAsync(input.Current, input.Size);
+            .ToPagedListAsync(input, q => q.OrderBy(l => l.Id, OrderByType.Desc));
 
         return new PagedList<InboundLogView>
         {

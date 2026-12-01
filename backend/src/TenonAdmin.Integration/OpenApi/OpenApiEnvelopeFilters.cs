@@ -33,14 +33,16 @@ internal sealed class OpenApiExceptionFilter(ILogger<OpenApiExceptionFilter> log
 }
 
 /// <summary>
-/// 开放端点的框架级 4xx(模型校验失败等 <see cref="ProblemDetails"/>)改写为统一信封:
-/// 状态码不变,业务码 <see cref="IntegrationErrorCode.RequestInvalid"/>,<c>args.errors</c> 带字段错误。
-/// 第三方调用方因此只需处理一种错误形状。
+/// 开放端点的框架级 4xx(模型校验失败等 <see cref="ProblemDetails"/>)改写为统一信封,
+/// 同时把业务数据越界(<see cref="IntegrationErrorCode.DataOutOfScope"/>)对齐为 HTTP 403,
+/// 并对其他全局授权过滤器(如演示模式)短路的路径兜底追踪响应头与调用记录。
 /// </summary>
-internal sealed class OpenApiProblemEnvelopeFilter : IAsyncAlwaysRunResultFilter
+internal sealed class OpenApiProblemEnvelopeFilter(TimeProvider time, OpenApiCallRecorder recorder) : IAsyncAlwaysRunResultFilter
 {
-    public Task OnResultExecutionAsync(ResultExecutingContext context, ResultExecutionDelegate next)
+    public async Task OnResultExecutionAsync(ResultExecutingContext context, ResultExecutionDelegate next)
     {
+        OpenApiResponseHeaders.Apply(context.HttpContext, time);
+
         if (context.Result is ObjectResult { Value: ProblemDetails problem } result)
         {
             var status = result.StatusCode ?? problem.Status ?? StatusCodes.Status400BadRequest;
@@ -52,6 +54,29 @@ internal sealed class OpenApiProblemEnvelopeFilter : IAsyncAlwaysRunResultFilter
                 StatusCode = status,
             };
         }
-        return next();
+        else if (context.Result is ObjectResult { Value: IResultEnvelope { Code: IntegrationErrorCode.DataOutOfScope } } outOfScopeResult)
+        {
+            outOfScopeResult.StatusCode = StatusCodes.Status403Forbidden;
+        }
+
+        var executed = await next();
+
+        // 若请求在授权阶段被全局过滤器(如 DemoModeFilter)短路,ResourceFilter 不会执行;这里兜底补记调用记录
+        var http = context.HttpContext;
+        if (OpenApiRequestState.Peek(http) is { Recorded: false, EnteredResourceFilter: false } && executed.Result is ObjectResult { Value: IResultEnvelope envelope } obj)
+        {
+            var status = obj.StatusCode ?? http.Response.StatusCode;
+            var outcome = status switch
+            {
+                StatusCodes.Status401Unauthorized => InboundCallOutcome.Unauthorized,
+                StatusCodes.Status403Forbidden => InboundCallOutcome.Forbidden,
+                StatusCodes.Status429TooManyRequests => InboundCallOutcome.RateLimited,
+                >= 500 => InboundCallOutcome.Error,
+                >= 400 => InboundCallOutcome.InvalidRequest,
+                _ => envelope.Code == 0 ? InboundCallOutcome.Succeeded : InboundCallOutcome.BusinessFailed,
+            };
+            var reason = envelope.Code == (int)ErrorCode.DemoModeReadOnly ? "demo_mode" : "short_circuited";
+            await recorder.RecordDeniedAsync(http, status, envelope.Code, outcome, reason);
+        }
     }
 }

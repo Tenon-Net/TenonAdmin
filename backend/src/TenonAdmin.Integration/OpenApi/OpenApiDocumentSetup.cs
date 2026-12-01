@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
 
@@ -35,6 +36,32 @@ internal static class OpenApiDocumentSetup
                 o.AddOperationTransformer((operation, _, _) =>
                 {
                     DescribeOperation(operation);
+                    return Task.CompletedTask;
+                });
+                o.AddSchemaTransformer((schema, context, _) =>
+                {
+                    var type = context.JsonTypeInfo.Type;
+                    if ((Nullable.GetUnderlyingType(type) ?? type) == typeof(long))
+                    {
+                        // 与内核 JavaScriptSafeInt64Converter 一致:超过 JS 安全整数上限的雪花 Id 按十进制字符串输出
+                        schema.Type = JsonSchemaType.Integer | JsonSchemaType.String;
+                        if (Nullable.GetUnderlyingType(type) != null)
+                            schema.Type |= JsonSchemaType.Null;
+                        schema.Format = "int64";
+                    }
+                    else if (type == typeof(JsonElement))
+                    {
+                        schema.Type = null;
+                        schema.AdditionalPropertiesAllowed = true;
+                        schema.AdditionalProperties = null;
+                    }
+                    else if (type == typeof(Dictionary<string, JsonElement>)
+                             || type == typeof(IReadOnlyDictionary<string, JsonElement>))
+                    {
+                        schema.Type = JsonSchemaType.Object;
+                        schema.AdditionalPropertiesAllowed = true;
+                        schema.AdditionalProperties = new OpenApiSchema();
+                    }
                     return Task.CompletedTask;
                 });
             });
@@ -96,7 +123,7 @@ internal static class OpenApiDocumentSetup
         {
             ("400", "请求参数不合法(49007)。"),
             ("401", "接入凭据缺失、无效、已撤销、已过期或应用已停用(49001)。"),
-            ("403", "应用未被授予该接口(49002)或未绑定其数据范围(49003)。"),
+            ("403", "应用未被授予该接口(49002)、未绑定其数据范围(49003)或目标数据超出绑定范围(49004)。"),
             ("429", "调用过于频繁(49005)或认证失败过多(49006),见 Retry-After。"),
             ("500", "服务端错误(50000),args.traceId 为追踪标识。"),
         })

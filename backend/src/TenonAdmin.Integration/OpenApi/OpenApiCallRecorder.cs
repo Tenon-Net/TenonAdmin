@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Logging;
 using TenonAdmin.Core;
@@ -11,7 +12,7 @@ namespace TenonAdmin.Integration;
 /// 同一请求只记一次。认证失败且凭据不可识别(缺失、格式错、标识不存在)时不落库——这类请求对应不到任何应用,
 /// 落库只会给未认证洪泛一个写放大入口;改为不含凭据的信息级日志。
 /// </summary>
-internal sealed class OpenApiCallRecorder(IInboundLogService logs, TimeProvider time, ILogger<OpenApiCallRecorder> logger)
+internal sealed class OpenApiCallRecorder(IInboundLogService logs, IOpenApiCatalog catalog, TimeProvider time, ILogger<OpenApiCallRecorder> logger)
 {
     /// <summary>认证失败出口(401,或来源失败过多的 429)。<paramref name="reasonOverride"/> 为空时按凭据校验结果取原因。</summary>
     public Task RecordAuthenticationFailureAsync(HttpContext http, int statusCode, int resultCode, string? reasonOverride = null)
@@ -26,7 +27,7 @@ internal sealed class OpenApiCallRecorder(IInboundLogService logs, TimeProvider 
             {
                 state.Recorded = true;
                 logger.LogInformation("开放接口认证失败(凭据不可识别,不落库)。Reason={Reason} Path={Path} TraceId={TraceId}",
-                    reason, http.Request.Path.Value, state.TraceId);
+                    reason, SanitizeLogPath(http.Request.Path.Value), state.TraceId);
             }
             return Task.CompletedTask;
         }
@@ -47,7 +48,9 @@ internal sealed class OpenApiCallRecorder(IInboundLogService logs, TimeProvider 
 
         var status = http.Response.StatusCode;
         var code = executed.Result is ObjectResult { Value: IResultEnvelope envelope } ? envelope.Code : 0;
-        var reason = OpenApiRequestState.Peek(http)?.ExceptionType is { } type ? "exception:" + type : null;
+        var reason = OpenApiRequestState.Peek(http)?.ExceptionType is { } type
+            ? "exception:" + type
+            : code == IntegrationErrorCode.DataOutOfScope ? "data_out_of_scope" : null;
         var outcome = status switch
         {
             >= 500 => InboundCallOutcome.Error,
@@ -68,14 +71,18 @@ internal sealed class OpenApiCallRecorder(IInboundLogService logs, TimeProvider 
 
         var identity = state.Identity;
         var validation = state.Validation;
+        var route = state.Endpoint?.Permission;
+        if (string.IsNullOrEmpty(route) && http.GetEndpoint()?.Metadata.GetMetadata<ActionDescriptor>() is { } action)
+            route = catalog.Find(action, http.Request.Method)?.Permission;
+
         await logs.RecordAsync(new InboundLogEntry
         {
             AppId = identity?.AppId ?? validation?.AppId,
-            AppCode = identity?.AppCode,
+            AppCode = identity?.AppCode ?? validation?.AppCode,
             CredentialId = identity?.CredentialId ?? validation?.CredentialId,
             KeyId = identity?.KeyId ?? validation?.KeyId,
             HttpMethod = http.Request.Method,
-            Route = state.Endpoint?.Permission ?? "",
+            Route = route ?? "",
             Path = http.Request.Path.Value ?? "",
             StatusCode = statusCode,
             ResultCode = resultCode,
@@ -86,6 +93,13 @@ internal sealed class OpenApiCallRecorder(IInboundLogService logs, TimeProvider 
             ClientRequestId = state.ClientRequestId,
             ClientIp = http.Connection.RemoteIpAddress?.ToString(),
         }, http.RequestAborted);
+    }
+
+    private static string SanitizeLogPath(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return "";
+        var clean = path.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
+        return IntegrationText.Truncate(clean, 256) ?? "";
     }
 
     /// <summary>凭据失败原因 → 调用记录短码。</summary>

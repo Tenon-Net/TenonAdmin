@@ -94,6 +94,9 @@ public class IntegrationDeliveryOptions
     /// <summary>每次扫描最多处理的记录数。默认 20。</summary>
     public int BatchSize { get; set; } = 20;
 
+    /// <summary>单轮调度按适配器分组的最大并发数(同一适配器内仍顺序执行);1 表示纯串行。默认 4。</summary>
+    public int MaxConcurrency { get; set; } = 4;
+
     /// <summary>单条载荷上限(字节,UTF-8)。默认 256 KB。</summary>
     public int MaxPayloadBytes { get; set; } = 256 * 1024;
 }
@@ -156,6 +159,7 @@ public static class IntegrationOptionsValidation
         Require(d.ConfirmPollSeconds is >= 5 and <= 3600, "Delivery:ConfirmPollSeconds 须在 5..3600 之间。");
         Require(d.ConfirmDeadlineHours is >= 1 and <= 720, "Delivery:ConfirmDeadlineHours 须在 1..720 之间。");
         Require(d.BatchSize is >= 1 and <= 500, "Delivery:BatchSize 须在 1..500 之间。");
+        Require(d.MaxConcurrency is >= 1 and <= 32, "Delivery:MaxConcurrency 须在 1..32 之间。");
         Require(d.MaxPayloadBytes is >= 1024 and <= 16 * 1024 * 1024, "Delivery:MaxPayloadBytes 须在 1024..16777216 之间。");
         // 租约必须覆盖一次完整调用:租约先到期会让恢复与仍在进行的调用重叠
         var longestTimeout = Math.Max(outbound.DefaultTimeoutSeconds,

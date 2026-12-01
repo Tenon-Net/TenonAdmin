@@ -31,19 +31,19 @@ public class OpenAppCredentialValidator(
             return OpenAppCredentialValidation.Fail(OpenAppCredentialFailure.NotFound, keyId: keyId);
 
         if (!SecretMatches(secret, credential.SecretHash))
-            return Fail(OpenAppCredentialFailure.SecretMismatch, credential);
+            return await FailWithAppCodeAsync(OpenAppCredentialFailure.SecretMismatch, credential, cancellationToken);
 
         var nowUtc = time.GetUtcNow().UtcDateTime;
         if (credential.RevokedAtUtc is not null)
-            return Fail(OpenAppCredentialFailure.Revoked, credential);
+            return await FailWithAppCodeAsync(OpenAppCredentialFailure.Revoked, credential, cancellationToken);
         if (IsExpired(credential, nowUtc))
-            return Fail(OpenAppCredentialFailure.Expired, credential);
+            return await FailWithAppCodeAsync(OpenAppCredentialFailure.Expired, credential, cancellationToken);
 
         var app = await FindAppAsync(credential.AppId, cancellationToken);
         if (app is null)
             return Fail(OpenAppCredentialFailure.AppNotFound, credential);
         if (!app.Enabled)
-            return Fail(OpenAppCredentialFailure.AppDisabled, credential);
+            return Fail(OpenAppCredentialFailure.AppDisabled, credential, app.Code);
 
         await TouchLastUsedAsync(credential, nowUtc, cancellationToken);
         return OpenAppCredentialValidation.Success(
@@ -100,6 +100,13 @@ public class OpenAppCredentialValidator(
         }
     }
 
-    private static OpenAppCredentialValidation Fail(OpenAppCredentialFailure failure, IntegrationAppCredential credential) =>
-        OpenAppCredentialValidation.Fail(failure, credential.AppId, credential.Id, credential.KeyId);
+    private async Task<OpenAppCredentialValidation> FailWithAppCodeAsync(
+        OpenAppCredentialFailure failure, IntegrationAppCredential credential, CancellationToken cancellationToken)
+    {
+        var app = await FindAppAsync(credential.AppId, cancellationToken);
+        return Fail(failure, credential, app?.Code);
+    }
+
+    private static OpenAppCredentialValidation Fail(OpenAppCredentialFailure failure, IntegrationAppCredential credential, string? appCode = null) =>
+        OpenAppCredentialValidation.Fail(failure, credential.AppId, credential.Id, credential.KeyId, appCode);
 }
