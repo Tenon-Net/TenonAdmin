@@ -21,6 +21,10 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 - `TenonAdmin:Email` 新增 `FromName`（发件人显示名）、`TimeoutMs`（默认 15000，超时抛 `TimeoutException`）和 `SecurityMode`（`Auto` / `None` / `StartTls`）。`SecurityMode` 默认 `Auto`，沿用原 `EnableSsl` 语义；`User` 为空时跳过 SMTP AUTH，可直连内网匿名中继。
 - `LoggingEmailSender` 记录 To、Cc、Bcc、ReplyTo、主题、附件数量与明细，方便无 SMTP 环境验证。
 
+### Fixed
+
+- `TenonAdmin.SqlSugar` 直接引用 MySqlConnector 2.6.2，覆盖 SqlSugarCore 传递的 2.2.5，消除下游项目的 NU1902 警告（GHSA-473q-m89c-ghf8，2.6.1 起修补）。
+
 ## 0.7.3 - 2026-10-23
 
 ### Added
