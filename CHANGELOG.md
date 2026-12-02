@@ -15,16 +15,33 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-02
+
+补齐邮件发送能力（多收件人、附件、内网匿名中继与可选 MailKit 隐式 TLS），加固开放接口与投递调度，并完善两套前端的工作流和集成管理体验。
+
 ### Added
 
-- 新增可选包 `TenonAdmin.Email.MailKit`：在 `AddTenonAdmin()` 之前调用 `AddTenonAdminMailKit()` 即换用基于 MailKit 的发信器，配置沿用 `TenonAdmin:Email`，并支持 `SecurityMode=SslOnConnect`（465 端口隐式 TLS）。内置发信器仍是默认实现，遇到 `SslOnConnect` 会抛出带安装提示的 `NotSupportedException`。
-- 邮件通道支持多主送、抄送、密送、回复地址、附件和 HTML + 纯文本双视图：新增 `EmailMessage` / `EmailAttachment` 与 `IEmailSender.SendAsync(EmailMessage, CancellationToken)`。收件人发送前统一 Trim、过滤空项并跨列表忽略大小写去重，没有有效主送人时抛 `ArgumentException`。原单收件人 `SendAsync(to, subject, htmlBody)` 签名不变，仅实现旧签名的自定义发信器无需修改。
-- `TenonAdmin:Email` 新增 `FromName`（发件人显示名）、`TimeoutMs`（默认 15000，超时抛 `TimeoutException`）和 `SecurityMode`（`Auto` / `None` / `StartTls`）。`SecurityMode` 默认 `Auto`，沿用原 `EnableSsl` 语义；`User` 为空时跳过 SMTP AUTH，可直连内网匿名中继。
-- `LoggingEmailSender` 记录 To、Cc、Bcc、ReplyTo、主题、附件数量与明细，方便无 SMTP 环境验证。
+- 新增可选包 `TenonAdmin.Email.MailKit`：在 `AddTenonAdmin()` 之前调用 `AddTenonAdminMailKit()` 即可换用基于 MailKit 的发信器，配置沿用 `TenonAdmin:Email`，并支持 `SecurityMode=SslOnConnect`（465 端口隐式 TLS）。默认内置发信器保持不变，遇到 `SslOnConnect` 会抛出带安装指引的 `NotSupportedException`。
+- 扩展邮件消息模型与发信接口：新增 `EmailMessage`、`EmailAttachment` 及 `IEmailSender.SendAsync(EmailMessage, CancellationToken)`，支持多收件人、抄送、密送、回复地址、附件以及 HTML 与纯文本双视图。发送前自动清理空白并跨列表忽略大小写去重，无有效主送人时抛 `ArgumentException`。原有单收件人 `SendAsync(to, subject, htmlBody)` 签名保持不变，已有自定义发信器无需修改。
+- `TenonAdmin:Email` 新增 `FromName`（发件人显示名）、`TimeoutMs`（默认 15000ms，超时抛 `TimeoutException`）和 `SecurityMode`（`Auto` / `None` / `StartTls`，默认 `Auto` 沿用原 `EnableSsl` 语义）；`User` 为空时跳过 SMTP 认证，可直接对接内网匿名中继。`LoggingEmailSender` 同步输出完整收件人列表与附件明细，方便在无 SMTP 环境下核对发信内容。
+- 开放接口目录新增 `GET /api/v1/integration/catalog/meta`；投递管理支持按 `KeyId`、结果码、记录 ID 和多个状态筛选，并返回撤销人与处理人姓名。
+- Vue、React 两套前端的集成管理页补齐多项交互：一次性密钥弹窗在未复制前防误关，非 HTTPS 环境下提供剪贴板回退；支持动态 OpenAPI 文档版本、默认限流提示、仅清理过期授权、从关联页跳转投递记录、按多个异常状态筛选投递以及查看 JSON 报文预览。
+- 两套前端的工作流设计器支持字段与选项补全、图标选择、版本历史、删除确认和未保存离开提醒；发起页增加分组快捷入口，待办支持筛选与标为已读；监控干预携带幂等请求号，并支持重放出站死信。
+
+### Changed
+
+- 开放接口 `/api/open` 认证生效时不再叠加内核全局 IP 限流；不存在的 `KeyId` 按来源 IP 限流防探测；授权校验提前到演示模式之前，被拦截的请求同样写入 `X-Trace-Id` 和入站日志，401 响应记录应用编码。
+- 禁止在 `api/open/` 下注册 Minimal API；超出应用绑定组织范围的写入返回 `49004`（HTTP 403）。
+- 出站地址防护新增拦截 NAT64、6to4、Teredo、SIIT 及保留网段；投递调度改按适配器轮询取批，并通过 `Delivery.MaxConcurrency` 限制同批并发，发送耗时超过租约安全窗口时按「结果未知」处理。
+- 工作流任务、抄送和监控查询改用 SQL `JOIN` 与 `EXISTS`，不再在内存中拼接大批 ID 的 `IN` 列表；任务列表返回当前节点摘要，抄送已读改按本地时间批量更新。
+- 文档站改版中英文首页与导航结构，并同步更新集成、部署与安全配置说明。
 
 ### Fixed
 
-- `TenonAdmin.SqlSugar` 直接引用 MySqlConnector 2.6.2，覆盖 SqlSugarCore 传递的 2.2.5，消除下游项目的 NU1902 警告（GHSA-473q-m89c-ghf8，2.6.1 起修补）。
+- `TenonAdmin.SqlSugar` 直接引用 `MySqlConnector 2.6.2`，覆盖 `SqlSugarCore` 传递带入的 `2.2.5`，消除下游构建时的 NU1902 警告（GHSA-473q-m89c-ghf8，2.6.1 起修补）。
+- 修复工作流「退回待重提」状态被误判为「无审批人阻塞」的问题，该状态下禁止跳过或强制转办；停在空闲态的 Webhook 与 AI 决策节点现支持管理员干预恢复。
+- 修复出站建连前超时与认证超时被记为「结果未知」的问题，现归类为「未发出」。
+- 修复到期时刻相同的投递在 SQL Server 下排序不稳定、导致公平调度可能漏掉最早记录的问题，现按 ID 先入先出；已失败的投递不再允许被回调改回成功。
 
 ## 0.7.3 - 2026-10-23
 
