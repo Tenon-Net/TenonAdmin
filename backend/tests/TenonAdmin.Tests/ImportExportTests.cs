@@ -918,4 +918,219 @@ public class ImportExportTests
         Assert.Contains(result.Failures, r =>
             r.Errors.Any(e => e.Code == ErrorCode.ImportOrgOutOfScope));
     }
+
+    // ── 安全 / 覆盖保留 / 边界防御 / 操作日志摘要 回归锁 ─────────────────
+
+    /// <summary>
+    /// 覆盖导入不得清空不在模板列中的既有字段(头像 Avatar 与强制 MFA 标志 ForceTotp)。
+    /// 变异:去掉 UserImportProfile 覆盖分支对 Avatar / ForceTotp 的透传 → 本条红。
+    /// </summary>
+    [Fact]
+    public async Task Overwrite_PreservesAvatarAndForceTotp()
+    {
+        using var f = new AdminAppFactory();
+        using var scope = f.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var runner = sp.GetRequiredService<IImportRunner>();
+        var profile = sp.GetRequiredService<UserImportProfile>();
+        var userSvc = sp.GetRequiredService<IUserService>();
+        var signer = sp.GetRequiredService<IFileUrlSigner>();
+        var users = sp.GetRequiredService<IRepository<SysUser>>();
+
+        var avatarUrl = signer.BuildUrl(12345);
+        await userSvc.AddAsync(new AddUserInput
+        {
+            Account = "keep-avatar-mfa",
+            Password = "Keep@123456",
+            Name = "原名",
+            Avatar = avatarUrl,
+            ForceTotp = true,
+            Enabled = true,
+            OrgId = 3,
+            RoleIds = [],
+        });
+
+        var result = await runner.CommitAsync(
+            [Row(1, "keep-avatar-mfa", "覆盖后名")],
+            profile, DuplicateStrategy.Overwrite);
+        Assert.Equal(1, result.Updated);
+
+        var updated = await users.GetFirstAsync(u => u.Account == "keep-avatar-mfa");
+        Assert.NotNull(updated);
+        Assert.Equal("覆盖后名", updated!.Name);
+        Assert.Equal(avatarUrl, updated.Avatar);
+        Assert.True(updated.ForceTotp, "覆盖导入不得将既有 ForceTotp 静默重置为 false");
+    }
+
+    /// <summary>
+    /// POST /api/v1/sys/user/import/commit 属于批量建号/赋权高危写操作,必须纳入默认高敏权限集
+    /// 并在开启 TOTP 时要求短时再认证([RequireReauth])。
+    /// </summary>
+    [Fact]
+    public async Task ImportCommit_RequiresReauth_WhenTotpEnabled_AndInHighSensitivityDefaults()
+    {
+        Assert.True(HighSensitivityPermissions.IsDefault("POST:/api/v1/sys/user/import/commit"));
+
+        using var f = new AdminAppFactory
+        {
+            Settings = new Dictionary<string, string?>
+            {
+                ["TenonAdmin:Security:Totp:Enabled"] = "true",
+                ["TenonAdmin:Security:Totp:RequireForSuperAdmin"] = "false",
+                ["TenonAdmin:Security:Totp:RequireForHighSensitivity"] = "false",
+            },
+            Overrides = UseRealExcelCodecs,
+        };
+        var client = f.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", await client.LoginToken("superAdmin", "Test@123456"));
+
+        var resp = await client.PostJson("/api/v1/sys/user/import/commit", new
+        {
+            strategy = 0,
+            rows = new[]
+            {
+                new
+                {
+                    index = 1,
+                    cells = new Dictionary<string, string?>
+                    {
+                        ["Account"] = "reauth-import-u",
+                        ["Name"] = "需再认证",
+                        ["OrgCode"] = "tenon_tech",
+                    },
+                    errors = Array.Empty<object>(),
+                },
+            },
+        });
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, resp.StatusCode);
+        var env = await resp.ReadEnvelope();
+        Assert.Equal((int)ErrorCode.ReauthRequired, env.GetProperty("code").GetInt32());
+    }
+
+    /// <summary>
+    /// 导出列去重与空列防护:?columns=Account,Account 不得抛 DuplicateNameException(500);
+    /// ?columns=,,, 须返回 ExportColumnInvalid(46013)。
+    /// </summary>
+    [Fact]
+    public async Task Export_DuplicateColumns_Succeeds_AndEmptyCommas_Rejected()
+    {
+        using var f = new AdminAppFactory { Overrides = UseRealExcelCodecs };
+        var client = f.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", await client.LoginToken("superAdmin", "Test@123456"));
+
+        var dupResp = await client.GetAsync("/api/v1/sys/user/export?columns=Account,Account,Name");
+        Assert.True(dupResp.IsSuccessStatusCode, await dupResp.Content.ReadAsStringAsync());
+        Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            dupResp.Content.Headers.ContentType?.MediaType);
+
+        var emptyResp = await client.GetAsync("/api/v1/sys/user/export?columns=,,,");
+        var env = await emptyResp.ReadEnvelope();
+        Assert.Equal((int)ErrorCode.ExportColumnInvalid, env.GetProperty("code").GetInt32());
+    }
+
+    /// <summary>
+    /// 畸形 mapping JSON 须返回业务错误码而非 500;重复映射同一目标列时不以空列覆盖已有值。
+    /// </summary>
+    [Fact]
+    public async Task ImportPreview_MalformedMapping_ReturnsBusinessError_AndDuplicateTargetMappingDeduped()
+    {
+        using var f = new AdminAppFactory { Overrides = UseRealExcelCodecs };
+        var writer = new MiniExcelWriter();
+        await using var sheet = await writer.WriteAsync(new ExportSheet
+        {
+            SheetName = "数据",
+            Columns =
+            [
+                new ExportColumn { Key = "A", Title = "主账号" },
+                new ExportColumn { Key = "B", Title = "空账号" },
+                new ExportColumn { Key = "Name", Title = "姓名" },
+                new ExportColumn { Key = "OrgCode", Title = "所属机构编码" },
+            ],
+            Rows =
+            [
+                new Dictionary<string, object?>
+                {
+                    ["A"] = "dedup-map-u",
+                    ["B"] = null,
+                    ["Name"] = "映射去重",
+                    ["OrgCode"] = "tenon_tech",
+                },
+            ],
+        });
+        var xlsxBytes = ((MemoryStream)sheet).ToArray();
+
+        var client = f.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", await client.LoginToken("superAdmin", "Test@123456"));
+
+        using (var form = new MultipartFormDataContent())
+        {
+            form.Add(new ByteArrayContent(xlsxBytes), "file", "test.xlsx");
+            form.Add(new StringContent("{not-json"), "mapping");
+            var bad = await client.PostAsync("/api/v1/sys/user/import/preview", form);
+            Assert.True(bad.IsSuccessStatusCode);
+            var env = await bad.ReadEnvelope();
+            Assert.Equal((int)ErrorCode.ImportCellFormatInvalid, env.GetProperty("code").GetInt32());
+        }
+
+        using (var form = new MultipartFormDataContent())
+        {
+            form.Add(new ByteArrayContent(xlsxBytes), "file", "test.xlsx");
+            form.Add(new StringContent("""{"主账号":"Account","空账号":"Account","姓名":"Name","所属机构编码":"OrgCode"}"""), "mapping");
+            var ok = await client.PostAsync("/api/v1/sys/user/import/preview", form);
+            Assert.True(ok.IsSuccessStatusCode, await ok.Content.ReadAsStringAsync());
+            var env = await ok.ReadEnvelope();
+            Assert.Equal(0, env.GetProperty("code").GetInt32());
+            var row0 = env.GetProperty("data").GetProperty("rows")[0];
+            Assert.Equal("dedup-map-u", row0.GetProperty("cells").GetProperty("Account").GetString());
+        }
+    }
+
+    /// <summary>
+    /// CellError JSON 序列化必须自带语义 msgKey(含提交期非 46xxx 业务错误),
+    /// 且 import/commit 操作日志只摘要记录行数与策略,不把整批行 PII 落进 ParamJson。
+    /// </summary>
+    [Fact]
+    public async Task ImportCommit_EmitsCellErrorMsgKey_AndSummarizesOpLogParamJson()
+    {
+        using var f = new AdminAppFactory { Overrides = UseRealExcelCodecs };
+        var client = f.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", await client.LoginToken("superAdmin", "Test@123456"));
+
+        // 覆盖 superAdmin 自身 → UserService.UpdateAsync 抛 CannotOperateSelf(42029)
+        var commit = await client.PostJson("/api/v1/sys/user/import/commit", new
+        {
+            strategy = 1,
+            rows = new[]
+            {
+                new
+                {
+                    index = 1,
+                    cells = new Dictionary<string, string?>
+                    {
+                        ["Account"] = "superAdmin",
+                        ["Name"] = "试图改自己",
+                        ["Phone"] = "13800138999",
+                        ["OrgCode"] = "tenon_tech",
+                    },
+                    errors = Array.Empty<object>(),
+                },
+            },
+        });
+        Assert.True(commit.IsSuccessStatusCode, await commit.Content.ReadAsStringAsync());
+        var env = await commit.ReadEnvelope();
+        var err = env.GetProperty("data").GetProperty("failures")[0].GetProperty("errors")[0];
+        Assert.Equal((int)ErrorCode.CannotOperateSelf, err.GetProperty("code").GetInt32());
+        Assert.Equal("error.user.cannotOperateSelf", err.GetProperty("msgKey").GetString());
+
+        var logs = await (await client.GetAsync(
+            "/api/v1/sys/log/op/page?Current=1&Size=20&Path=/api/v1/sys/user/import/commit")).ReadEnvelope();
+        var item = logs.GetProperty("data").GetProperty("items")[0];
+        var paramJson = item.GetProperty("paramJson").GetString() ?? "";
+        Assert.Contains("rowCount", paramJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("13800138999", paramJson, StringComparison.Ordinal);
+    }
 }

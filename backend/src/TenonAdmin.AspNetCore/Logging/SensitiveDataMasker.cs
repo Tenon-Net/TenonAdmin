@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
+using TenonAdmin.Core;
 
 namespace TenonAdmin.AspNetCore;
 
@@ -7,7 +9,8 @@ namespace TenonAdmin.AspNetCore;
 /// 入参脱敏(设计 §14)——把动作入参序列化成 JSON,并把<b>名字像密码/密钥/令牌</b>的字段值替换为 <c>***</c>,
 /// 再写进操作日志。避免明文口令随日志落库。
 /// <para>按<b>字段名</b>脱敏(不看值):任何名字含 password/pwd/secret/token/credential 的属性都被打码,
-/// 递归处理嵌套对象与数组。序列化失败(如含 IFormFile 等不可序列化入参)不阻断请求,记占位串。</para>
+/// 递归处理嵌套对象与数组。批量导入行入参只摘要记行数与策略(防数千行 PII 撑爆日志列);
+/// 超长 JSON 截断;序列化失败(如含 IFormFile 等不可序列化入参)不阻断请求,记占位串。</para>
 /// </summary>
 public static class SensitiveDataMasker
 {
@@ -19,16 +22,34 @@ public static class SensitiveDataMasker
 
     private const string REDACTED = "***";
     private const string UNSERIALIZABLE = "<unserializable>";
+    private const int MAX_PARAM_JSON_LENGTH = 8192;
 
     /// <summary>把动作入参字典(参数名 → 值)脱敏序列化为 JSON 字符串。</summary>
     public static string Mask(IDictionary<string, object?> arguments)
     {
         try
         {
+            var shaped = new Dictionary<string, object?>(arguments.Count, StringComparer.Ordinal);
+            foreach (var (k, v) in arguments)
+            {
+                // CancellationToken 不可 JSON 序列化(含 WaitHandle),忽略以免拖垮整包入参记录
+                if (v is CancellationToken) continue;
+                shaped[k] = v switch
+                {
+                    ImportCommitInput commit => new { rowCount = commit.Rows?.Count ?? 0, strategy = commit.Strategy },
+                    ImportRowsInput rows => new { rowCount = rows.Rows?.Count ?? 0 },
+                    IFormFile file => new { fileName = file.FileName, length = file.Length },
+                    _ => v,
+                };
+            }
+
             // 先整体序列化成可变 JSON 树,再原地打码——比逐类型反射简单且对匿名/嵌套类型通用
-            var node = JsonSerializer.SerializeToNode(arguments);
+            var node = JsonSerializer.SerializeToNode(shaped);
             Redact(node);
-            return node?.ToJsonString() ?? "null";
+            var json = node?.ToJsonString() ?? "null";
+            return json.Length <= MAX_PARAM_JSON_LENGTH
+                ? json
+                : json[..MAX_PARAM_JSON_LENGTH] + "...(truncated)";
         }
         catch
         {

@@ -26,6 +26,7 @@ public static class HighSensitivityPermissions
         "POST:/api/v1/sys/user/batch-delete",
         "PUT:/api/v1/sys/user/{id}/password",
         "PUT:/api/v1/sys/user/{id}/enabled",
+        "POST:/api/v1/sys/user/import/commit",
 
         "POST:/api/v1/sys/role/add",
         "PUT:/api/v1/sys/role/{id}",

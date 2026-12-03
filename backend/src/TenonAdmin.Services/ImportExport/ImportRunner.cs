@@ -24,7 +24,9 @@ public class ImportRunner(
         if (headers.Count == 0)
             throw new AdminException(ErrorCode.ImportFileEmpty);
 
-        var effective = mapping ?? SuggestMapping(headers, profile.Columns);
+        var effective = mapping is null
+            ? SuggestMapping(headers, profile.Columns)
+            : DeduplicateMapping(mapping);
         var columnErrors = CheckRequiredColumns(effective, profile.Columns);
 
         // 读流可能已前进;codec 若不可回绕需调用方重开流。MiniExcel 读头通常已消费流——
@@ -338,6 +340,22 @@ public class ImportRunner(
             map[header] = hit.Key;
         }
         return map;
+    }
+
+    /// <summary>规范化调用方传入的显式列映射:忽略空目标列,同一目标列只保留先声明的表头,防后列空值覆盖前列。</summary>
+    protected virtual IReadOnlyDictionary<string, string> DeduplicateMapping(
+        IReadOnlyDictionary<string, string> mapping)
+    {
+        var clean = new Dictionary<string, string>(StringComparer.Ordinal);
+        var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (header, key) in mapping)
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            var trimmedKey = key.Trim();
+            if (!claimed.Add(trimmedKey)) continue;
+            clean[header] = trimmedKey;
+        }
+        return clean;
     }
 
     /// <summary>必填列是否被某表头映射到;缺失记 <see cref="ErrorCode.ImportColumnMissing"/>。</summary>

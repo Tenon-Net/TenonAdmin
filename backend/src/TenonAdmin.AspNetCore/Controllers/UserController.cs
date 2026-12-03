@@ -120,6 +120,7 @@ public class UserController(
             SheetName = "数据",
             Columns = importProfile.Columns,
             DictOptions = dictOptions,
+            MaxRows = excel.MaxImportRows,
         }, cancellationToken);
 
         // FileDownloadName 走 ASP.NET 的 Content-Disposition 编码(含 RFC 5987 filename*=UTF-8'')
@@ -142,8 +143,26 @@ public class UserController(
         IReadOnlyDictionary<string, string>? map = null;
         if (!string.IsNullOrWhiteSpace(mapping))
         {
-            map = JsonSerializer.Deserialize<Dictionary<string, string>>(mapping)
-                  ?? new Dictionary<string, string>();
+            Dictionary<string, string?>? parsed;
+            try
+            {
+                parsed = JsonSerializer.Deserialize<Dictionary<string, string?>>(mapping);
+            }
+            catch (JsonException)
+            {
+                throw new AdminException(ErrorCode.ImportCellFormatInvalid);
+            }
+
+            var clean = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (parsed is not null)
+            {
+                foreach (var (hdr, key) in parsed)
+                {
+                    if (!string.IsNullOrWhiteSpace(key))
+                        clean[hdr] = key.Trim();
+                }
+            }
+            map = clean;
         }
 
         await using var stream = file.OpenReadStream();
@@ -204,6 +223,7 @@ public class UserController(
     /// <summary>按策略提交导入。<b>部分提交</b>:有错行跳过。服务端会重跑完整校验,不信任前端 Errors(坑 6)。</summary>
     [HttpPost("import/commit")]
     [RolePermission]
+    [RequireReauth]
     [OperationLog("导入用户")]
     public async Task<Result<ImportCommitResult>> ImportCommit(
         ImportCommitInput input, CancellationToken cancellationToken)
@@ -267,20 +287,25 @@ public class UserController(
             new Dictionary<string, object?> { ["maxSizeMb"] = excel.MaxImportFileSizeMb });
     }
 
-    /// <summary>解析导出列:空 = 档案里 DefaultSelected;非空 = 逗号分隔 Key,非法 Key → ExportColumnInvalid。</summary>
+    /// <summary>解析导出列:空 = 档案里 DefaultSelected;非空 = 逗号分隔 Key(自动去重),非法或空集 → ExportColumnInvalid。</summary>
     internal static IReadOnlyList<ExportColumn> ResolveExportColumns(IExportProfile profile, string? columnsCsv)
     {
         if (string.IsNullOrWhiteSpace(columnsCsv))
             return profile.Columns.Where(c => c.DefaultSelected).ToList();
 
         var keys = columnsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        AdminException.ThrowIf(keys.Length == 0, ErrorCode.ExportColumnInvalid,
+            new Dictionary<string, object?> { ["column"] = columnsCsv });
+
         var byKey = profile.Columns.ToDictionary(c => c.Key, StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var list = new List<ExportColumn>(keys.Length);
         foreach (var key in keys)
         {
             AdminException.ThrowIf(!byKey.TryGetValue(key, out var col), ErrorCode.ExportColumnInvalid,
                 new Dictionary<string, object?> { ["column"] = key });
-            list.Add(col!);
+            if (seen.Add(col!.Key))
+                list.Add(col);
         }
         return list;
     }

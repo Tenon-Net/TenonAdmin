@@ -19,6 +19,13 @@ public partial class UserImportProfile(
     IDataScopeContext dataScope,
     IRoleGrantPolicy? roleGrantPolicy = null) : IImportProfile
 {
+    // 请求级(Scoped)外键查找缓存:单次 Preview/Validate/Commit 最多 5000 行,
+    // 机构/职位/角色全表体量小,懒加载一次即可把 ~4 万次逐行查询收敛为 3~4 次。
+    private Dictionary<string, long>? _orgIdByCode;
+    private Dictionary<string, long>? _posIdByCode;
+    private Dictionary<string, long>? _roleIdByCode;
+    private readonly Dictionary<string, long?> _directorIdByAccount = new(StringComparer.Ordinal);
+
     /// <inheritdoc />
     public virtual string Code => "sys-user";
 
@@ -83,26 +90,24 @@ public partial class UserImportProfile(
         // 机构按编码查 + 越权
         if (Cell(row, "OrgCode") is { Length: > 0 } orgCode)
         {
-            var org = await orgs.GetFirstAsync(o => o.Code == orgCode.Trim());
-            if (org is null)
+            var orgId = await ResolveOrgIdAsync(orgCode.Trim());
+            if (orgId is null)
                 errors.Add(new CellError("OrgCode", ErrorCode.ImportCellRefNotFound));
-            else if (!IsOrgInScope(org.Id))
+            else if (!IsOrgInScope(orgId.Value))
                 errors.Add(new CellError("OrgCode", ErrorCode.ImportOrgOutOfScope));
         }
 
         // 职位按编码查
         if (Cell(row, "PositionCode") is { Length: > 0 } posCode)
         {
-            var pos = await positions.GetFirstAsync(p => p.Code == posCode.Trim());
-            if (pos is null)
+            if (await ResolvePositionIdAsync(posCode.Trim()) is null)
                 errors.Add(new CellError("PositionCode", ErrorCode.ImportCellRefNotFound));
         }
 
         // 主管按账号查
         if (Cell(row, "DirectorAccount") is { Length: > 0 } dirAccount)
         {
-            var dir = await userRepo.GetFirstAsync(u => u.Account == dirAccount.Trim());
-            if (dir is null)
+            if (await ResolveDirectorIdAsync(dirAccount.Trim()) is null)
                 errors.Add(new CellError("DirectorAccount", ErrorCode.ImportCellRefNotFound));
         }
 
@@ -111,8 +116,7 @@ public partial class UserImportProfile(
         {
             foreach (var code in SplitNames(roleCodes))
             {
-                var role = await roles.GetFirstAsync(r => r.Code == code);
-                if (role is null)
+                if (await ResolveRoleIdAsync(code) is null)
                 {
                     errors.Add(new CellError("RoleCodes", ErrorCode.ImportCellRefNotFound));
                     break;
@@ -155,26 +159,24 @@ public partial class UserImportProfile(
         long? orgId = null;
         if (Cell(row, "OrgCode") is { Length: > 0 } orgCode)
         {
-            var org = await orgs.GetFirstAsync(o => o.Code == orgCode.Trim())
+            var resolvedOrgId = await ResolveOrgIdAsync(orgCode.Trim())
                 ?? throw new AdminException(ErrorCode.ImportCellRefNotFound);
-            AdminException.ThrowIf(!IsOrgInScope(org.Id), ErrorCode.ImportOrgOutOfScope);
-            orgId = org.Id;
+            AdminException.ThrowIf(!IsOrgInScope(resolvedOrgId), ErrorCode.ImportOrgOutOfScope);
+            orgId = resolvedOrgId;
         }
 
         long? positionId = null;
         if (Cell(row, "PositionCode") is { Length: > 0 } posCode)
         {
-            var pos = await positions.GetFirstAsync(p => p.Code == posCode.Trim())
+            positionId = await ResolvePositionIdAsync(posCode.Trim())
                 ?? throw new AdminException(ErrorCode.ImportCellRefNotFound);
-            positionId = pos.Id;
         }
 
         long? directorId = null;
         if (Cell(row, "DirectorAccount") is { Length: > 0 } dirAccount)
         {
-            var dir = await userRepo.GetFirstAsync(u => u.Account == dirAccount.Trim())
+            directorId = await ResolveDirectorIdAsync(dirAccount.Trim())
                 ?? throw new AdminException(ErrorCode.ImportCellRefNotFound);
-            directorId = dir.Id;
         }
 
         List<long>? roleIds = null;
@@ -183,9 +185,9 @@ public partial class UserImportProfile(
             roleIds = [];
             foreach (var rc in SplitNames(roleCodes))
             {
-                var role = await roles.GetFirstAsync(r => r.Code == rc)
+                var roleId = await ResolveRoleIdAsync(rc)
                     ?? throw new AdminException(ErrorCode.ImportCellRefNotFound);
-                roleIds.Add(role.Id);
+                roleIds.Add(roleId);
             }
         }
 
@@ -202,15 +204,17 @@ public partial class UserImportProfile(
             AdminException.ThrowIf(entity!.IsDelete, ErrorCode.UserNotFound);
             AdminException.ThrowIf(!IsOrgInScope(entity.OrgId ?? 0), ErrorCode.ImportOrgOutOfScope);
 
-            roleIds ??= (await rbac.GetUserRoleIdsAsync(entity.Id)).ToList();
+            var existingRoleIds = (await rbac.GetUserRoleIdsAsync(entity.Id)).ToList();
+            roleIds ??= existingRoleIds;
 
             if (roleGrantPolicy is not null && roleIds is { Count: > 0 })
             {
-                var existingRoleIds = (await rbac.GetUserRoleIdsAsync(entity.Id)).ToHashSet();
-                var addedRoleIds = roleIds.Where(r => !existingRoleIds.Contains(r)).ToList();
+                var existingRoleSet = existingRoleIds.ToHashSet();
+                var addedRoleIds = roleIds.Where(r => !existingRoleSet.Contains(r)).ToList();
                 await roleGrantPolicy.EnsureGrantableAsync(addedRoleIds, entity.Id, orgId ?? entity.OrgId);
             }
 
+            // 保留不在导入列中的既有字段(头像、强制 TOTP):避免覆盖导入静默清空头像或降级 MFA 策略
             await users.UpdateAsync(entity.Id, new UpdateUserInput
             {
                 Name = name,
@@ -218,10 +222,12 @@ public partial class UserImportProfile(
                 Phone = phone,
                 Email = email,
                 Gender = gender,
+                Avatar = entity.Avatar,
                 OrgId = orgId,
                 PositionId = positionId,
                 DirectorId = directorId,
                 Enabled = enabled,
+                ForceTotp = entity.ForceTotp,
                 RoleIds = roleIds,
             });
         }
@@ -230,7 +236,7 @@ public partial class UserImportProfile(
             if (roleGrantPolicy is not null && roleIds is { Count: > 0 })
                 await roleGrantPolicy.EnsureGrantableAsync(roleIds, null, orgId);
 
-            await users.AddAsync(new AddUserInput
+            var added = await users.AddAsync(new AddUserInput
             {
                 Account = account,
                 Name = name,
@@ -244,7 +250,57 @@ public partial class UserImportProfile(
                 Enabled = enabled,
                 RoleIds = roleIds ?? [],
             });
+            _directorIdByAccount[account] = added.Id;
         }
+    }
+
+    private async Task<long?> ResolveOrgIdAsync(string code)
+    {
+        if (_orgIdByCode is null)
+        {
+            var rows = await orgs.AsQueryable().Select(o => new { o.Id, o.Code }).ToListAsync();
+            var map = new Dictionary<string, long>(rows.Count, StringComparer.Ordinal);
+            foreach (var r in rows)
+                if (!string.IsNullOrEmpty(r.Code)) map[r.Code] = r.Id;
+            _orgIdByCode = map;
+        }
+        return _orgIdByCode.TryGetValue(code, out var id) ? id : null;
+    }
+
+    private async Task<long?> ResolvePositionIdAsync(string code)
+    {
+        if (_posIdByCode is null)
+        {
+            var rows = await positions.AsQueryable().Select(p => new { p.Id, p.Code }).ToListAsync();
+            var map = new Dictionary<string, long>(rows.Count, StringComparer.Ordinal);
+            foreach (var r in rows)
+                if (!string.IsNullOrEmpty(r.Code)) map[r.Code] = r.Id;
+            _posIdByCode = map;
+        }
+        return _posIdByCode.TryGetValue(code, out var id) ? id : null;
+    }
+
+    private async Task<long?> ResolveRoleIdAsync(string code)
+    {
+        if (_roleIdByCode is null)
+        {
+            var rows = await roles.AsQueryable().Select(r => new { r.Id, r.Code }).ToListAsync();
+            var map = new Dictionary<string, long>(rows.Count, StringComparer.Ordinal);
+            foreach (var r in rows)
+                if (!string.IsNullOrEmpty(r.Code)) map[r.Code] = r.Id;
+            _roleIdByCode = map;
+        }
+        return _roleIdByCode.TryGetValue(code, out var id) ? id : null;
+    }
+
+    private async Task<long?> ResolveDirectorIdAsync(string account)
+    {
+        if (_directorIdByAccount.TryGetValue(account, out var cached))
+            return cached;
+        var dir = await userRepo.GetFirstAsync(u => u.Account == account);
+        long? id = dir?.Id;
+        _directorIdByAccount[account] = id;
+        return id;
     }
 
     /// <summary>机构是否在当前用户数据范围内。不受限(超管/系统)恒 true。</summary>
