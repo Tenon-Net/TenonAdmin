@@ -3,8 +3,8 @@ layout: home
 
 hero:
   name: TenonAdmin
-  text: RBAC & Data Scope in Three Lines
-  tagline: Zero-config startup, replaceable modules without forking, optional workflows and system integration, with Vue or React frontends.
+  text: Add a .NET 10 Admin Framework in Three Lines
+  tagline: Install via NuGet and start with zero config. Customize and upgrade without forking, with Vue or React frontends.
   image:
     src: /icon-512.png
     alt: TenonAdmin

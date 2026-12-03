@@ -451,14 +451,14 @@ export default defineConfig({
     root: {
       label: 'English',
       lang: 'en',
-      description: 'RBAC & Data Scope in three lines for .NET 10. Zero-config startup, replaceable modules without forking, optional workflows and system integration, with Vue or React frontends.',
+      description: 'Add a .NET 10 admin framework in three lines. Install via NuGet and start with zero config. Customize and upgrade without forking, with Vue or React frontends.',
       themeConfig: enThemeConfig,
     },
     zh: {
       label: '简体中文',
       lang: 'zh-CN',
       link: '/zh/',
-      description: '三行代码接入 RBAC 与数据权限。零配置起步，不改源码即可替换任意模块，工作流与系统集成按需扩展，前端可选 Vue 或 React。',
+      description: '三行代码，为 .NET 10 接入后台管理框架。通过 NuGet 安装，零配置启动。不改框架源码就能定制和升级，前端可选 Vue 或 React。',
       themeConfig: zhThemeConfig,
     },
   },

@@ -3,8 +3,8 @@ layout: home
 
 hero:
   name: TenonAdmin
-  text: 三行代码接入 RBAC 与数据权限
-  tagline: 零配置起步，不改源码即可替换任意模块，工作流与系统集成按需扩展，前端可选 Vue 或 React。
+  text: 三行代码，为 .NET 10 接入后台管理框架
+  tagline: 通过 NuGet 安装，零配置启动。不改框架源码就能定制和升级，前端可选 Vue 或 React。
   image:
     src: /icon-512.png
     alt: TenonAdmin
