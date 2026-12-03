@@ -632,6 +632,13 @@ export enum JobFireMode {
   MissedSkipped = 4,
 }
 
+/** 执行记录留存策略(后端 JobLogMode)。 */
+export enum JobLogMode {
+  Always = 0,
+  SkipWhenIdle = 1,
+  FailureOnly = 2,
+}
+
 /** 任务行(后端 SysJob;page 返回整行,编辑表单直接用行数据回填)。 */
 export interface SysJob {
   id: ApiId
@@ -649,6 +656,7 @@ export interface SysJob {
   endTime?: string | null
   misfireStrategy: JobMisfireStrategy
   concurrencyMode: JobConcurrencyMode
+  logMode?: JobLogMode
   status: JobStatus
   nextRunTime?: string | null
   lastRunTime?: string | null
@@ -684,6 +692,7 @@ export interface JobInput {
   endTime?: string | null
   misfireStrategy: JobMisfireStrategy
   concurrencyMode: JobConcurrencyMode
+  logMode?: JobLogMode
   timeoutSeconds: number
   retryCount: number
   retryIntervalSeconds: number
@@ -751,6 +760,7 @@ export interface JobNodeItem {
   lastHeartbeat: string
   workerId: number
   pid: number
+  isOnline?: boolean
 }
 
 /** 任务监控仪表盘(后端 JobDashboardOutput)。 */

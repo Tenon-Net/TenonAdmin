@@ -18,12 +18,14 @@ const message = useMessage()
 
 const data = ref<JobDashboard | null>(null)
 const loading = shallowRef(true)
+const nowMs = shallowRef(Date.now())
 
 const poller = createSerialPoller({
   intervalMs: 15_000,
   fetch: () => jobApi.dashboard(),
   apply: (value) => {
     data.value = value
+    nowMs.value = Date.now()
     loading.value = false
   },
   onError: (e, silent) => {
@@ -40,6 +42,7 @@ onUnmounted(poller.stop)
 
 /** 计数未到位时显示 —,而不是先闪个 0。 */
 const num = (v: number | undefined) => (v === undefined ? '—' : v)
+const statusCounts = computed(() => data.value?.statusCounts ?? {})
 const stats = computed(() => [
   { key: 'todaySuccess', icon: 'ph:check-circle-duotone', value: num(data.value?.todaySuccess), color: 'var(--color-success)' },
   { key: 'todayFailed', icon: 'ph:x-circle-duotone', value: num(data.value?.todayFailed), color: 'var(--color-danger)' },
@@ -69,7 +72,7 @@ const fmt = (s?: string | null) => (s ? s.slice(0, 19).replace('T', ' ') : '—'
 
 /** 最后心跳的相对时间(轮询 15 秒一刷,精确到秒/分/时够用)。 */
 function relative(iso: string): string {
-  const diff = Math.max(0, Date.now() - new Date(iso).getTime())
+  const diff = Math.max(0, nowMs.value - new Date(iso).getTime())
   const sec = Math.floor(diff / 1000)
   if (sec < 10) return t('job.monitor.justNow')
   if (sec < 60) return t('job.monitor.secondsAgo', { n: sec })
@@ -84,14 +87,17 @@ const upcomingColumns: DataTableColumns<JobUpcomingItem> = [
 
 const nodeColumns: DataTableColumns<JobNodeItem> = [
   { title: () => t('job.monitor.nodeName'), key: 'nodeName', ellipsis: { tooltip: true } },
+  { title: () => t('job.monitor.hostName'), key: 'hostName', ellipsis: { tooltip: true } },
   {
     title: () => t('job.monitor.role'),
     key: 'isLeader',
-    width: 90,
-    render: (r) =>
-      h(NTag, { size: 'small', bordered: false, type: r.isLeader ? 'primary' : 'default' }, () =>
-        t(r.isLeader ? 'job.monitor.leader' : 'job.monitor.standby'),
-      ),
+    width: 95,
+    render: (r) => {
+      const online = r.isOnline !== false
+      const type = r.isLeader ? 'primary' : online ? 'success' : 'warning'
+      const label = r.isLeader ? 'job.monitor.leader' : online ? 'job.monitor.standby' : 'job.monitor.offline'
+      return h(NTag, { size: 'small', bordered: false, type }, () => t(label))
+    },
   },
   { title: () => t('job.monitor.lastHeartbeat'), key: 'lastHeartbeat', width: 110, render: (r) => relative(r.lastHeartbeat) },
   { title: () => t('job.monitor.workerId'), key: 'workerId', width: 90, align: 'center' },
@@ -109,6 +115,14 @@ const nodeColumns: DataTableColumns<JobNodeItem> = [
             <div>
               <div class="stat-val tabular">{{ s.value }}</div>
               <div class="stat-label">{{ t(`job.monitor.${s.key}`) }}</div>
+              <div v-if="s.key === 'totalJobs' && data" class="stat-sub">
+                {{ t('job.status.ready') }} {{ statusCounts.Ready ?? 0 }} ·
+                {{ t('job.status.paused') }} {{ statusCounts.Paused ?? 0 }} ·
+                {{ t('job.status.completed') }} {{ statusCounts.Completed ?? 0 }} ·
+                <span :class="{ 'stat-panic': (statusCounts.Panic ?? 0) > 0 }">
+                  {{ t('job.status.panic') }} {{ statusCounts.Panic ?? 0 }}
+                </span>
+              </div>
             </div>
           </div>
         </n-card>
@@ -181,5 +195,14 @@ const nodeColumns: DataTableColumns<JobNodeItem> = [
 .stat-label {
   color: var(--color-text-secondary);
   margin-top: 2px;
+}
+.stat-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-text-tertiary);
+}
+.stat-panic {
+  color: var(--color-danger);
+  font-weight: 600;
 }
 </style>

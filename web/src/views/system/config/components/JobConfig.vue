@@ -21,7 +21,9 @@ onMounted(async () => {
   try {
     const rows = await configApi.listByGroup('job')
     const map = new Map(rows.map((r) => [r.configKey, r.configValue ?? '']))
-    logRetentionDays.value = Number(map.get(KEY_LOG_RETENTION)) || 30
+    const rawDays = map.get(KEY_LOG_RETENTION)?.trim() ?? ''
+    const parsedDays = Number(rawDays)
+    logRetentionDays.value = rawDays !== '' && Number.isFinite(parsedDays) && parsedDays >= 0 ? parsedDays : 30
     alertEmails.value = map.get(KEY_ALERT_EMAILS) ?? ''
   } catch (e) {
     message.error(translateError(e))
@@ -50,7 +52,10 @@ async function save() {
   <n-spin :show="loading">
     <n-form label-placement="left" :label-width="150" style="max-width: 560px">
       <n-form-item :label="t('config.job.logRetentionDays')">
-        <n-input-number v-model:value="logRetentionDays" :min="1" style="width: 160px" />
+        <div style="display: flex; align-items: center; gap: 10px">
+          <n-input-number v-model:value="logRetentionDays" :min="0" style="width: 160px" />
+          <span style="font-size: 12px; color: var(--color-text-tertiary)">{{ t('config.job.logRetentionDaysHint') }}</span>
+        </div>
       </n-form-item>
       <n-form-item :label="t('config.job.alertEmails')">
         <n-input

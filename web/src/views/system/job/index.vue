@@ -24,9 +24,13 @@ import { useAuthStore } from '@/stores/auth'
 import { jobApi } from '@/api'
 import { translateError } from '@/utils/error'
 import {
-  JobConcurrencyMode, JobHandlerKind, JobMisfireStrategy, JobStatus, JobTriggerKind,
-  type ApiId, type JobInput, type SysJob,
+  JobConcurrencyMode, JobHandlerKind, JobLogMode, JobMisfireStrategy, JobStatus, JobTriggerKind,
+  type ApiId, type SysJob,
 } from '@/types/api'
+import {
+  blankJobForm, createKvItem, formatTriggerText, hasAdvancedJob, jobFormToInput, jobRowToForm,
+  type JobForm,
+} from './jobForm'
 
 const { t } = useI18n()
 const message = useMessage()
@@ -52,18 +56,6 @@ const statusOptions = [
   { label: () => t('job.status.completed'), value: JobStatus.Completed, tagType: 'default' as const },
   { label: () => t('job.status.panic'), value: JobStatus.Panic, tagType: 'error' as const },
 ]
-
-/** 触发描述:cron 原文 /「每 N 秒」/ 一次性时刻。 */
-function triggerText(r: SysJob): string {
-  switch (r.triggerKind) {
-    case JobTriggerKind.Interval:
-      return t('job.trigger.everySeconds', { n: r.intervalSeconds ?? 0 })
-    case JobTriggerKind.OneShot:
-      return (r.oneShotTime ?? '').slice(0, 19).replace('T', ' ') || '—'
-    default:
-      return r.cronExpression || '—'
-  }
-}
 
 const statusTagType = { [JobStatus.Ready]: 'success', [JobStatus.Paused]: 'default', [JobStatus.Completed]: 'default', [JobStatus.Panic]: 'error' } as const
 const statusText = (s: JobStatus) =>
@@ -107,7 +99,7 @@ const columns: ProTableColumn<SysJob>[] = [
       ]),
   },
   { key: 'handlerKind', title: () => t('job.handler.kind'), width: 100, tag: true, search: true, options: handlerKindOptions },
-  { key: 'trigger', title: () => t('job.trigger.kind'), minWidth: 130, ellipsis: { tooltip: true }, render: (r) => triggerText(r) },
+  { key: 'trigger', title: () => t('job.trigger.kind'), minWidth: 130, ellipsis: { tooltip: true }, render: (r) => formatTriggerText(r, t) },
   { key: 'status', title: () => t('common.status'), width: 130, search: true, options: statusOptions, render: renderStatus },
   { key: 'nextRunTime', title: () => t('job.nextRunTime'), width: 160, format: 'datetime' },
   { key: 'lastRunTime', title: () => t('job.lastRunTime'), width: 160, format: 'datetime' },
@@ -173,55 +165,12 @@ function runOnce(r: SysJob) {
   })
 }
 
-// ── 新增/编辑表单(四分节:基本/触发/载荷/失败处理) ──
-interface KV { key: string; value: string }
-interface JobForm {
-  code: string
-  name: string
-  remark: string
-  triggerKind: JobTriggerKind
-  cronExpression: string
-  intervalSeconds: number | null
-  oneShotTime: string | null
-  startTime: string | null
-  endTime: string | null
-  misfireStrategy: JobMisfireStrategy
-  concurrencyMode: JobConcurrencyMode
-  handlerKind: JobHandlerKind
-  handlerName: string
-  /** 编译类自定义属性包(键值对 UI,提交时装成 properties 对象)。 */
-  props: KV[]
-  httpUrl: string
-  httpMethod: string
-  headers: KV[]
-  httpBody: string
-  successStatuses: string
-  sqlText: string
-  timeoutSeconds: number
-  retryCount: number
-  retryIntervalSeconds: number
-  failAlertThreshold: number
-  alertByNotice: boolean
-  alertEmails: string
-}
-
+// ── 新增/编辑表单(四分节:基本/触发/载荷/失败处理;纯逻辑抽至 jobForm.ts) ──
 const show = shallowRef(false)
 const formRef = useTemplateRef<FormInst | null>('formRef')
 const editingId = shallowRef<ApiId | null>(null)
-const blank = (): JobForm => ({
-  code: '', name: '', remark: '',
-  // 给个能跑的默认值(每天零点),不留空:CronEditor 的各段控件本来就带默认选中,
-  // 留空会让新增表单"看着填好了"却因必填校验存不下,而且预览区在用户动手之前一直不出现。
-  triggerKind: JobTriggerKind.Cron, cronExpression: '0 0 0 * * ?',
-  intervalSeconds: 60, oneShotTime: null, startTime: null, endTime: null,
-  misfireStrategy: JobMisfireStrategy.Skip, concurrencyMode: JobConcurrencyMode.SerialSkip,
-  handlerKind: JobHandlerKind.Compiled, handlerName: '', props: [],
-  httpUrl: '', httpMethod: 'GET', headers: [], httpBody: '', successStatuses: '',
-  sqlText: '',
-  timeoutSeconds: 0, retryCount: 0, retryIntervalSeconds: 30, failAlertThreshold: 0,
-  alertByNotice: true, alertEmails: '',
-})
-const form = reactive<JobForm>(blank())
+const editingSystem = shallowRef(false)
+const form = reactive<JobForm>(blankJobForm())
 
 const rules: FormRules = {
   code: { required: true, whitespace: true, message: () => t('job.codeRequired'), trigger: ['input', 'blur'] },
@@ -256,27 +205,14 @@ async function ensureHandlers() {
 const httpMethodOptions = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD'].map((m) => ({ label: m, value: m }))
 
 // ── 分节折叠 ──
-// 基本/触发/载荷默认展开(必填都在这里),高级默认收起;用户可把已填好的节折掉减视觉噪音。
-// display-directive="show":收起不卸载,校验读 form 态也不依赖 DOM 挂载。
 const SEC = { basic: 'basic', trigger: 'trigger', handler: 'handler', advanced: 'advanced' } as const
 const DEFAULT_SECTIONS = [SEC.basic, SEC.trigger, SEC.handler]
 const sectionOpen = ref<string[]>([...DEFAULT_SECTIONS])
 
-/** 该行动过任一高级项?动过就默认展开,免得用户觉得"我配过的东西不见了"。 */
-function hasAdvanced(r: SysJob): boolean {
-  return !!r.startTime || !!r.endTime
-    || r.misfireStrategy !== JobMisfireStrategy.Skip
-    || r.concurrencyMode !== JobConcurrencyMode.SerialSkip
-    || r.timeoutSeconds > 0 || r.retryCount > 0 || r.retryIntervalSeconds !== 30
-    || r.failAlertThreshold > 0 || !r.alertByNotice || !!r.alertEmails
-}
-
-/** 后端 date-time 可能带小数秒,砍到秒级正好喂 n-date-picker 的 formatted-value。 */
-const toLocal = (s?: string | null) => (s ? s.slice(0, 19) : null)
-
 function openAdd() {
   editingId.value = null
-  Object.assign(form, blank())
+  editingSystem.value = false
+  Object.assign(form, blankJobForm())
   sectionOpen.value = [...DEFAULT_SECTIONS]
   show.value = true
   void ensureHandlers()
@@ -284,101 +220,18 @@ function openAdd() {
 
 function openEdit(r: SysJob) {
   editingId.value = r.id
-  Object.assign(form, blank())
-  sectionOpen.value = hasAdvanced(r) ? [...DEFAULT_SECTIONS, SEC.advanced] : [...DEFAULT_SECTIONS]
-  let props: Record<string, string | null> = {}
-  try {
-    props = JSON.parse(r.propsJson || '{}') as Record<string, string | null>
-  } catch {
-    // 属性包坏 JSON:别让编辑崩,当空包处理
-  }
-  form.code = r.code
-  form.name = r.name
-  form.remark = r.remark ?? ''
-  form.triggerKind = r.triggerKind
-  form.cronExpression = r.cronExpression ?? ''
-  form.intervalSeconds = r.intervalSeconds ?? 60
-  form.oneShotTime = toLocal(r.oneShotTime)
-  form.startTime = toLocal(r.startTime)
-  form.endTime = toLocal(r.endTime)
-  form.misfireStrategy = r.misfireStrategy
-  form.concurrencyMode = r.concurrencyMode
-  form.handlerKind = r.handlerKind
-  form.timeoutSeconds = r.timeoutSeconds
-  form.retryCount = r.retryCount
-  form.retryIntervalSeconds = r.retryIntervalSeconds
-  form.failAlertThreshold = r.failAlertThreshold
-  form.alertByNotice = r.alertByNotice
-  form.alertEmails = r.alertEmails ?? ''
-  if (r.handlerKind === JobHandlerKind.Http) {
-    form.httpUrl = props.url ?? ''
-    form.httpMethod = (props.method ?? 'GET').toUpperCase()
-    form.httpBody = props.body ?? ''
-    form.successStatuses = props.successStatuses ?? ''
-    // headers 值已被后端掩码成 ********;原样回传 = 不改,改了哪条就生效哪条
-    let headers: Record<string, string> = {}
-    try {
-      headers = JSON.parse(props.headers || '{}') as Record<string, string>
-    } catch {
-      // headers 整体被掩码(非 JSON)时无从回填,置空
-    }
-    form.headers = Object.entries(headers).map(([key, value]) => ({ key, value: value ?? '' }))
-  } else if (r.handlerKind === JobHandlerKind.Sql) {
-    form.sqlText = props.sql ?? ''
-  } else {
-    form.handlerName = r.handlerName
-    form.props = Object.entries(props).map(([key, value]) => ({ key, value: value ?? '' }))
-  }
+  editingSystem.value = r.isSystem
+  Object.assign(form, jobRowToForm(r))
+  sectionOpen.value = hasAdvancedJob(r) ? [...DEFAULT_SECTIONS, SEC.advanced] : [...DEFAULT_SECTIONS]
   show.value = true
   void ensureHandlers()
-}
-
-/** 表单态 → JobInput:按载荷类型装 properties;HTTP 的 headers 序列化成 JSON 字符串子键。 */
-function buildInput(): JobInput {
-  const properties: Record<string, string> = {}
-  if (form.handlerKind === JobHandlerKind.Http) {
-    properties.url = form.httpUrl.trim()
-    properties.method = form.httpMethod
-    const headers: Record<string, string> = {}
-    for (const kv of form.headers) if (kv.key.trim()) headers[kv.key.trim()] = kv.value
-    if (Object.keys(headers).length) properties.headers = JSON.stringify(headers)
-    if (form.httpBody.trim()) properties.body = form.httpBody
-    if (form.successStatuses.trim()) properties.successStatuses = form.successStatuses.trim()
-  } else if (form.handlerKind === JobHandlerKind.Sql) {
-    properties.sql = form.sqlText
-  } else {
-    for (const kv of form.props) if (kv.key.trim()) properties[kv.key.trim()] = kv.value
-  }
-  return {
-    code: form.code.trim(),
-    name: form.name.trim(),
-    handlerKind: form.handlerKind,
-    // HTTP/SQL 的处理器名由服务端固定填内置处理器,这里传空即可
-    handlerName: form.handlerKind === JobHandlerKind.Compiled ? form.handlerName : '',
-    properties,
-    triggerKind: form.triggerKind,
-    cronExpression: form.triggerKind === JobTriggerKind.Cron ? form.cronExpression.trim() : null,
-    intervalSeconds: form.triggerKind === JobTriggerKind.Interval ? form.intervalSeconds : null,
-    oneShotTime: form.triggerKind === JobTriggerKind.OneShot ? form.oneShotTime : null,
-    startTime: form.startTime || null,
-    endTime: form.endTime || null,
-    misfireStrategy: form.misfireStrategy,
-    concurrencyMode: form.concurrencyMode,
-    timeoutSeconds: form.timeoutSeconds,
-    retryCount: form.retryCount,
-    retryIntervalSeconds: form.retryIntervalSeconds,
-    failAlertThreshold: form.failAlertThreshold,
-    alertByNotice: form.alertByNotice,
-    alertEmails: form.alertEmails.trim() || null,
-    remark: form.remark.trim() || null,
-  }
 }
 
 async function save() {
   await formRef.value?.validate()
   try {
-    if (editingId.value === null) await jobApi.add(buildInput())
-    else await jobApi.update(editingId.value, buildInput())
+    if (editingId.value === null) await jobApi.add(jobFormToInput(form))
+    else await jobApi.update(editingId.value, jobFormToInput(form))
     // 文案里带「集群下最长 30 秒后生效」——各节点按 ReloadSeconds 周期重载任务表
     message.success(t('job.saved'))
     await tableRef.value?.refresh()
@@ -481,30 +334,31 @@ async function save() {
           <n-grid cols="1 s:2" responsive="screen" :x-gap="16" :y-gap="0">
             <n-form-item-gi :span="2" :label="t('job.handler.kind')" :show-feedback="false">
               <n-space align="center">
-                <n-radio-group v-model:value="form.handlerKind">
+                <n-radio-group v-model:value="form.handlerKind" :disabled="editingSystem">
                   <n-space>
                     <n-radio :value="JobHandlerKind.Compiled">{{ t('job.handler.compiled') }}</n-radio>
                     <n-radio :value="JobHandlerKind.Http">{{ t('job.handler.http') }}</n-radio>
                     <n-radio :value="JobHandlerKind.Sql" :disabled="!sqlEnabled">{{ t('job.handler.sql') }}</n-radio>
                   </n-space>
                 </n-radio-group>
-                <span v-if="!sqlEnabled" class="job-hint">{{ t('job.handler.sqlDisabledHint') }}</span>
+                <span v-if="editingSystem" class="job-hint">{{ t('job.handler.systemPayloadLocked') }}</span>
+                <span v-else-if="!sqlEnabled" class="job-hint">{{ t('job.handler.sqlDisabledHint') }}</span>
               </n-space>
             </n-form-item-gi>
             <template v-if="form.handlerKind === JobHandlerKind.Compiled">
               <n-form-item-gi :span="2" :label="t('job.handler.name')" path="handlerName">
-                <n-select v-model:value="form.handlerName" filterable :options="handlerOptions" :placeholder="t('job.handler.namePlaceholder')" />
+                <n-select v-model:value="form.handlerName" filterable :disabled="editingSystem" :options="handlerOptions" :placeholder="t('job.handler.namePlaceholder')" />
               </n-form-item-gi>
               <n-form-item-gi :span="2" :label="t('job.handler.props')" :show-feedback="false">
                 <div class="kv-editor">
-                  <div v-for="(kv, i) in form.props" :key="i" class="kv-row">
-                    <n-input v-model:value="kv.key" size="small" :placeholder="t('job.handler.propKey')" />
-                    <n-input v-model:value="kv.value" size="small" :placeholder="t('job.handler.propValue')" />
-                    <n-button quaternary circle size="small" @click="form.props.splice(i, 1)">
+                  <div v-for="(kv, i) in form.props" :key="kv.id" class="kv-row">
+                    <n-input v-model:value="kv.key" size="small" :disabled="editingSystem" :placeholder="t('job.handler.propKey')" />
+                    <n-input v-model:value="kv.value" size="small" :disabled="editingSystem" :placeholder="t('job.handler.propValue')" />
+                    <n-button v-if="!editingSystem" quaternary circle size="small" @click="form.props.splice(i, 1)">
                       <template #icon><AppIcon icon="ph:x" :size="14" /></template>
                     </n-button>
                   </div>
-                  <n-button dashed size="small" @click="form.props.push({ key: '', value: '' })">
+                  <n-button v-if="!editingSystem" dashed size="small" @click="form.props.push(createKvItem())">
                     <template #icon><AppIcon icon="ph:plus" :size="14" /></template>{{ t('job.handler.addProp') }}
                   </n-button>
                 </div>
@@ -512,35 +366,35 @@ async function save() {
             </template>
             <template v-if="form.handlerKind === JobHandlerKind.Http">
               <n-form-item-gi :span="2" :label="t('job.handler.httpUrl')" path="httpUrl">
-                <n-input v-model:value="form.httpUrl" placeholder="https://example.com/api/task" />
+                <n-input v-model:value="form.httpUrl" :disabled="editingSystem" placeholder="https://example.com/api/task" />
               </n-form-item-gi>
               <n-form-item-gi :label="t('job.handler.httpMethod')" :show-feedback="false">
-                <n-select v-model:value="form.httpMethod" :options="httpMethodOptions" style="width: 160px" />
+                <n-select v-model:value="form.httpMethod" :disabled="editingSystem" :options="httpMethodOptions" style="width: 160px" />
               </n-form-item-gi>
               <n-form-item-gi :label="t('job.handler.successStatuses')" :show-feedback="false">
-                <n-input v-model:value="form.successStatuses" :placeholder="t('job.handler.successStatusesPlaceholder')" style="width: 240px" />
+                <n-input v-model:value="form.successStatuses" :disabled="editingSystem" :placeholder="t('job.handler.successStatusesPlaceholder')" style="width: 240px" />
               </n-form-item-gi>
               <n-form-item-gi :span="2" :label="t('job.handler.httpHeaders')" :show-feedback="false">
                 <div class="kv-editor">
-                  <div v-for="(kv, i) in form.headers" :key="i" class="kv-row">
-                    <n-input v-model:value="kv.key" size="small" :placeholder="t('job.handler.propKey')" />
-                    <n-input v-model:value="kv.value" size="small" :placeholder="t('job.handler.propValue')" />
-                    <n-button quaternary circle size="small" @click="form.headers.splice(i, 1)">
+                  <div v-for="(kv, i) in form.headers" :key="kv.id" class="kv-row">
+                    <n-input v-model:value="kv.key" size="small" :disabled="editingSystem" :placeholder="t('job.handler.propKey')" />
+                    <n-input v-model:value="kv.value" size="small" :disabled="editingSystem" :placeholder="t('job.handler.propValue')" />
+                    <n-button v-if="!editingSystem" quaternary circle size="small" @click="form.headers.splice(i, 1)">
                       <template #icon><AppIcon icon="ph:x" :size="14" /></template>
                     </n-button>
                   </div>
-                  <n-button dashed size="small" @click="form.headers.push({ key: '', value: '' })">
+                  <n-button v-if="!editingSystem" dashed size="small" @click="form.headers.push(createKvItem())">
                     <template #icon><AppIcon icon="ph:plus" :size="14" /></template>{{ t('job.handler.addProp') }}
                   </n-button>
                   <span v-if="editingId !== null" class="kv-hint">{{ t('job.handler.headersMaskHint') }}</span>
                 </div>
               </n-form-item-gi>
               <n-form-item-gi :span="2" :label="t('job.handler.httpBody')" :show-feedback="false">
-                <n-input v-model:value="form.httpBody" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" />
+                <n-input v-model:value="form.httpBody" :disabled="editingSystem" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" />
               </n-form-item-gi>
             </template>
             <n-form-item-gi v-if="form.handlerKind === JobHandlerKind.Sql" :span="2" :label="t('job.handler.sqlText')" path="sqlText">
-              <n-input v-model:value="form.sqlText" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" placeholder="UPDATE ..." />
+              <n-input v-model:value="form.sqlText" :disabled="editingSystem" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" placeholder="UPDATE ..." />
             </n-form-item-gi>
           </n-grid>
         </n-collapse-item>
@@ -587,6 +441,15 @@ async function save() {
                 <n-space :size="16">
                   <n-radio :value="JobConcurrencyMode.SerialSkip">{{ t('job.form.concurrencySerial') }}</n-radio>
                   <n-radio :value="JobConcurrencyMode.Parallel">{{ t('job.form.concurrencyParallel') }}</n-radio>
+                </n-space>
+              </n-radio-group>
+            </n-form-item-gi>
+            <n-form-item-gi :span="2" :label="t('job.form.logMode')" :show-feedback="false">
+              <n-radio-group v-model:value="form.logMode">
+                <n-space :size="16">
+                  <n-radio :value="JobLogMode.Always">{{ t('job.form.logModeAlways') }}</n-radio>
+                  <n-radio :value="JobLogMode.SkipWhenIdle">{{ t('job.form.logModeSkipIdle') }}</n-radio>
+                  <n-radio :value="JobLogMode.FailureOnly">{{ t('job.form.logModeFailureOnly') }}</n-radio>
                 </n-space>
               </n-radio-group>
             </n-form-item-gi>

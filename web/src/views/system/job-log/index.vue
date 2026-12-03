@@ -6,7 +6,7 @@
 // 不按 jobId 拉一页再前端过滤——翻到老触发时那一页里根本没有它的兄弟行,列表会静默缺项。
 import { computed, h, ref, watch, shallowRef, useTemplateRef } from 'vue'
 import {
-  NButton, NTag, NSelect, NDataTable, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem,
+  NButton, NCheckbox, NTag, NSelect, NDataTable, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem,
   useMessage, type DataTableColumns,
 } from 'naive-ui'
 import { useRoute } from 'vue-router'
@@ -186,18 +186,43 @@ function killRun(r: SysJobLog) {
   })
 }
 
-// ── 清空(弹窗选 beforeDays;0 = 全部) ──
+// ── 清空(弹窗选 beforeDays;默认 30 天前,0 = 全部;有筛选任务时默认仅清该任务) ──
 const clearShow = shallowRef(false)
-const clearBeforeDays = shallowRef(0)
+const clearBeforeDays = shallowRef(30)
+const clearCurrentJobOnly = shallowRef(true)
+const clearJobId = shallowRef<ApiId | null>(null)
+const clearJobName = computed(() => {
+  if (clearJobId.value == null) return ''
+  return jobOptions.value.find((o) => String(o.value) === String(clearJobId.value))?.label ?? String(clearJobId.value)
+})
 // computed:切语言时选项文案即时生效
 const clearOptions = computed(() => [
-  { label: t('job.log.clearAll'), value: 0 },
   ...[7, 30, 90].map((n) => ({ label: t('job.log.beforeDays', { n }), value: n })),
+  { label: t('job.log.clearAll'), value: 0 },
 ])
+
+function openClear() {
+  const activeId = (tableRef.value?.params?.jobId as ApiId | undefined) ?? null
+  clearJobId.value = activeId
+  clearCurrentJobOnly.value = activeId != null
+  clearShow.value = true
+}
+
+function attemptRowProps(row: SysJobLog) {
+  return {
+    style: `cursor:pointer;${detailRow.value?.id === row.id ? 'background:var(--color-fill);' : ''}`,
+    onClick: () => {
+      detailRow.value = row
+    },
+  }
+}
 
 async function doClear() {
   try {
-    const n = await jobApi.logClear({ beforeDays: clearBeforeDays.value === 0 ? null : clearBeforeDays.value })
+    const n = await jobApi.logClear({
+      beforeDays: clearBeforeDays.value === 0 ? null : clearBeforeDays.value,
+      jobId: clearCurrentJobOnly.value && clearJobId.value != null ? clearJobId.value : null,
+    })
     message.success(t('job.log.cleared', { n }))
     await tableRef.value?.refresh()
   } catch (e) {
@@ -216,7 +241,7 @@ async function doClear() {
     @error="(e) => message.error(translateError(e))"
   >
     <template #toolbar>
-      <n-button v-auth="'POST:/api/v1/sys/job/log/clear'" type="error" secondary @click="clearShow = true">
+      <n-button v-auth="'POST:/api/v1/sys/job/log/clear'" type="error" secondary @click="openClear">
         <template #icon><AppIcon icon="ph:trash" :size="16" /></template>{{ t('job.log.clear') }}
       </n-button>
     </template>
@@ -232,6 +257,9 @@ async function doClear() {
   >
     <div class="clear-body">
       <n-select v-model:value="clearBeforeDays" :options="clearOptions" />
+      <n-checkbox v-if="clearJobId !== null" v-model:checked="clearCurrentJobOnly">
+        {{ t('job.log.clearCurrentJobOnly', { name: clearJobName }) }}
+      </n-checkbox>
       <div class="clear-hint">{{ t('job.log.clearHint') }}</div>
     </div>
   </FormContainer>
@@ -272,12 +300,14 @@ async function doClear() {
         </n-descriptions>
 
         <div class="attempts-title">{{ t('job.log.attempts') }}</div>
+        <div v-if="attempts.length > 1" class="clear-hint" style="margin-bottom: 6px">{{ t('job.log.attemptSelectHint') }}</div>
         <n-data-table
           size="small"
           :columns="attemptColumns"
           :data="attempts"
           :loading="attemptsLoading"
           :row-key="(r: SysJobLog) => r.id"
+          :row-props="attemptRowProps"
           :pagination="false"
         />
       </template>
