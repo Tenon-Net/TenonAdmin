@@ -16,8 +16,11 @@ import enUS from './en-US'
  */
 const extMods = import.meta.glob<ExtModule>('./ext/*/*.ts', { eager: true })
 
-type ExtModule = { default: Record<string, unknown> }
+type ExtModule = { default?: unknown }
 type Messages = Record<string, Record<string, unknown>>
+
+export type SupportedLocale = 'zh-CN' | 'en-US'
+export const SUPPORTED_LOCALES: readonly SupportedLocale[] = ['zh-CN', 'en-US']
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -38,21 +41,51 @@ export function withExt(base: Messages, mods: Record<string, ExtModule>, locale:
   const merged: Messages = { ...base }
   for (const [path, mod] of Object.entries(mods)) {
     if (!path.startsWith(prefix)) continue
+    // 消费者把 `export default {...}` 误写成具名导出时 mod.default 为 undefined，
+    // eager glob 在模块顶层求值，未拦截会在首屏直接白屏；点名跳过以保护启动。
+    if (!isPlainObject(mod?.default)) {
+      console.warn(`[i18n] 跳过 ${path}:扩展文案必须写成 \`export default { ... }\`(拿到的是 ${typeof mod?.default})`)
+      continue
+    }
     const ns = path.slice(prefix.length, -'.ts'.length)
     merged[ns] = deepMerge(merged[ns] ?? {}, mod.default)
   }
   return merged
 }
 
+/** 首帧读取 pinia 持久化的语言偏好；Node/无存储或非法值安全回落 zh-CN。 */
+export function readPersistedLocale(storage?: Pick<Storage, 'getItem'> | null): SupportedLocale {
+  try {
+    const s = storage === undefined ? globalThis.localStorage : storage
+    if (!s || typeof s.getItem !== 'function') return 'zh-CN'
+    const raw = s.getItem('app')
+    if (!raw) return 'zh-CN'
+    const parsed = JSON.parse(raw) as { locale?: unknown } | null
+    return parsed?.locale === 'en-US' ? 'en-US' : 'zh-CN'
+  } catch {
+    return 'zh-CN'
+  }
+}
+
+const initialLocale = readPersistedLocale()
+
 export const i18n = createI18n({
   legacy: false,
-  locale: 'zh-CN',
+  locale: initialLocale,
   fallbackLocale: 'en-US',
   messages: {
     'zh-CN': withExt(zhCN, extMods, 'zh-CN'),
     'en-US': withExt(enUS, extMods, 'en-US'),
   },
 })
+
+/** 同步 vue-i18n 语言与文档 <html lang> 属性。 */
+export function syncLocale(locale: SupportedLocale): void {
+  i18n.global.locale.value = locale
+  if (typeof document !== 'undefined') document.documentElement.lang = locale
+}
+
+if (typeof document !== 'undefined') document.documentElement.lang = initialLocale
 
 /** 供非 setup 上下文(工具函数)使用的翻译器。 */
 export const t = i18n.global.t

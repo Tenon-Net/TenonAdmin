@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { usePreferredDark, usePreferredReducedMotion } from '@vueuse/core'
 import { ACCENTS } from '@/theme/accents'
+import { SUPPORTED_LOCALES, syncLocale, type SupportedLocale } from '@/locales'
 
 // 模块级:建一次 matchMedia 监听;isDark getter 内响应式读取 → auto 下随系统实时翻。
 const prefersDark = usePreferredDark()
@@ -8,7 +9,7 @@ const prefersReducedMotion = usePreferredReducedMotion()
 
 export type Density = 'comfortable' | 'compact'
 export type FormStyle = 'modal' | 'drawer'
-export type Locale = 'zh-CN' | 'en-US'
+export type Locale = SupportedLocale
 export type ThemeScheme = 'light' | 'dark' | 'auto'
 export type PageTransition = 'fade' | 'fade-slide' | 'none'
 export type MotionMode = 'standard' | 'light' | 'off'
@@ -81,6 +82,7 @@ export const useAppStore = defineStore('app', {
     },
     setLocale(l: Locale) {
       this.locale = l
+      syncLocale(l)
     },
     toggleCollapsed() {
       this.collapsed = !this.collapsed
@@ -105,6 +107,8 @@ export const useAppStore = defineStore('app', {
       if (!LAYOUT_MODES.includes(store.layoutMode)) store.layoutMode = 'vertical'
       if (!(ACCENTS as readonly string[]).includes(store.accent)) store.accent = ACCENTS[0]
       if (!(['standard', 'light', 'off'] as const).includes(store.motionMode)) store.motionMode = 'standard'
+      if (!SUPPORTED_LOCALES.includes(store.locale)) store.locale = 'zh-CN'
+      syncLocale(store.locale)
     },
   },
 })

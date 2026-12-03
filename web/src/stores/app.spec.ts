@@ -25,11 +25,13 @@ vi.mock('@vueuse/core', async (importOriginal) => {
 
 import { useAppStore } from './app'
 import { ACCENTS } from '@/theme/accents'
+import { i18n, syncLocale } from '@/locales'
 
 beforeEach(() => {
   setActivePinia(createPinia())
   holder.dark.value = false
   holder.reducedMotion.value = 'no-preference'
+  syncLocale('zh-CN')
 })
 
 describe('useAppStore.isDark', () => {
@@ -144,5 +146,28 @@ describe('useAppStore persist.afterHydrate 迁移', () => {
 
     localStorage.setItem('app', JSON.stringify({ motionMode: 'light' }))
     expect(mountAppStore(createPinia()).motionMode).toBe('light')
+  })
+
+  it('setLocale 脱离 App.vue 也同步驱动 i18n 与 <html lang>', () => {
+    const app = useAppStore()
+    app.setLocale('en-US')
+    expect(i18n.global.locale.value).toBe('en-US')
+    expect(document.documentElement.lang).toBe('en-US')
+  })
+
+  it('非法 locale 水合时回落 zh-CN,合法 en-US 保留并同步 i18n 与 <html lang>', () => {
+    vi.stubGlobal('localStorage', makeMemoryStorage())
+
+    localStorage.setItem('app', JSON.stringify({ locale: 'fr-FR' }))
+    const app1 = mountAppStore(createPinia())
+    expect(app1.locale).toBe('zh-CN')
+    expect(i18n.global.locale.value).toBe('zh-CN')
+    expect(document.documentElement.lang).toBe('zh-CN')
+
+    localStorage.setItem('app', JSON.stringify({ locale: 'en-US' }))
+    const app2 = mountAppStore(createPinia())
+    expect(app2.locale).toBe('en-US')
+    expect(i18n.global.locale.value).toBe('en-US')
+    expect(document.documentElement.lang).toBe('en-US')
   })
 })

@@ -97,21 +97,30 @@ const resources = {
  * 3. `nsSeparator: false` —— 只有一个命名空间。留着默认的 `:` 的话,任何含冒号的键会被切成
  *    「命名空间:键」两半而查不到 —— 而**权限码正是 `GET:/api/v1/x` 这个形状**。
  */
+const applyHtmlLang = (locale: string) => {
+  if (typeof document !== 'undefined') document.documentElement.lang = locale
+}
+
 export const i18n = i18next.use(initReactI18next)
+const initialLocale = useAppStore.getState().locale
 // `void`:init 返回 Promise,同步资源下它已经完成,但不加 void 的话 lint 会当成漏 await 的浮动 Promise。
 void i18n.init({
   resources,
   // 首帧就用持久化下来的语言,不要「先中文再跳成英文」。persist 在建 store 时同步水合,这里读得到。
-  lng: useAppStore.getState().locale,
+  lng: initialLocale,
   fallbackLng: 'en-US',
   nsSeparator: false,
   interpolation: { prefix: '{', suffix: '}', escapeValue: false },
 })
+applyHtmlLang(initialLocale)
 
 // 语言跟随 app store。写在模块级而不是组件的 useEffect 里:i18next 实例本就是模块级单例,
 // 且非组件上下文(工具函数里的 `t`)也要跟着切。
 const unsubscribe = useAppStore.subscribe((s, prev) => {
-  if (s.locale !== prev.locale) void i18n.changeLanguage(s.locale)
+  if (s.locale !== prev.locale) {
+    applyHtmlLang(s.locale)
+    void i18n.changeLanguage(s.locale)
+  }
 })
 // dev 下 Vite 每次热更新都重跑本模块、再挂一条订阅,旧的指向旧闭包且无人摘除,随编辑次数线性累积。
 // (`stores/app.ts` 的 matchMedia 监听是同一个模式。)生产构建里这段被摇掉。

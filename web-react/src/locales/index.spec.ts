@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { withExt, type ExtModule, type Messages } from './index'
+import zhCN from './zh-CN'
+import enUS from './en-US'
 
 /**
  * 只测合并规则本身(i18next 接线在 B4 单独测)。
@@ -83,5 +85,44 @@ describe('glob 接线', () => {
   const probe = import.meta.glob('./ext/**/*.md', { eager: true, query: '?raw' })
   it('ext/ 目录路径本身没写错', () => {
     expect(Object.keys(probe)).toContain('./ext/README.md')
+  })
+})
+
+function flattenMessages(obj: Record<string, unknown>, prefix = '', out: Record<string, unknown> = {}): Record<string, unknown> {
+  for (const [k, v] of Object.entries(obj)) {
+    const path = prefix ? `${prefix}.${k}` : k
+    if (typeof v === 'object' && v !== null && !Array.isArray(v)) flattenMessages(v as Record<string, unknown>, path, out)
+    else out[path] = v
+  }
+  return out
+}
+
+function extractPlaceholders(value: unknown): string[] {
+  if (typeof value !== 'string') return []
+  return [...new Set([...value.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]))].sort()
+}
+
+describe('内置中英词典对称性守卫', () => {
+  it('zh-CN 与 en-US 的键集合、插值占位符完全一致且不含双花括号', () => {
+    const zh = flattenMessages(zhCN as unknown as Record<string, unknown>)
+    const en = flattenMessages(enUS as unknown as Record<string, unknown>)
+    const zhKeys = Object.keys(zh).sort()
+    const enKeys = Object.keys(en).sort()
+
+    expect(zhKeys.filter((k) => !(k in en)), '仅在 zh-CN 出现的键').toEqual([])
+    expect(enKeys.filter((k) => !(k in zh)), '仅在 en-US 出现的键').toEqual([])
+
+    const phDiffs: string[] = []
+    const doubleBraces: string[] = []
+    for (const k of zhKeys) {
+      if (typeof zh[k] === 'string' && /\{\{.*?\}\}/.test(zh[k])) doubleBraces.push(`zh-CN:${k}`)
+      if (typeof en[k] === 'string' && /\{\{.*?\}\}/.test(en[k])) doubleBraces.push(`en-US:${k}`)
+      const pZh = extractPlaceholders(zh[k]).join(',')
+      const pEn = extractPlaceholders(en[k]).join(',')
+      if (pZh !== pEn) phDiffs.push(`${k} (zh:[${pZh}] vs en:[${pEn}])`)
+    }
+
+    expect(doubleBraces, '不应保留 i18next 双花括号占位符').toEqual([])
+    expect(phDiffs, '中英插值占位符名称不一致').toEqual([])
   })
 })

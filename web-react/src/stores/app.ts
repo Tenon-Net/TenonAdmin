@@ -5,6 +5,7 @@ import { ACCENTS } from '@/theme/accents'
 export type Density = 'comfortable' | 'compact'
 export type FormStyle = 'modal' | 'drawer'
 export type Locale = 'zh-CN' | 'en-US'
+export const LOCALES: Locale[] = ['zh-CN', 'en-US']
 export type ThemeScheme = 'light' | 'dark' | 'auto'
 export type PageTransition = 'fade' | 'fade-slide' | 'none'
 export type MotionMode = 'standard' | 'light' | 'off'
@@ -144,6 +145,7 @@ export const useAppStore = create<AppState>()(
         s.systemReducedMotion = current.systemReducedMotion
         if (!LAYOUT_MODES.includes(s.layoutMode)) s.layoutMode = 'vertical'
         if (!MOTION_MODES.includes(s.motionMode)) s.motionMode = 'standard'
+        if (!LOCALES.includes(s.locale)) s.locale = 'zh-CN'
         return s
       },
     },

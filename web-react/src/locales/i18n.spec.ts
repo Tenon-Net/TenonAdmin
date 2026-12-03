@@ -105,12 +105,17 @@ describe('te():已知的一格分道 —— message function', () => {
 })
 
 describe('语言跟随 app store', () => {
-  it('改 store 的 locale 就换语言(不用组件参与)', async () => {
+  it('改 store 的 locale 就换语言并同步 <html lang>(不用组件参与)', async () => {
     expect(t('common.confirm')).toBe('确定')
     // 只动 store,**不碰 i18n** —— 要验的就是那条模块级订阅。订阅里是 fire-and-forget,所以轮询等。
     useAppStore.setState({ locale: 'en-US' })
     await expect.poll(() => i18n.language).toBe('en-US')
+    expect(document.documentElement.lang).toBe('en-US')
     expect(t('common.confirm')).toBe('Confirm')
+
+    useAppStore.setState({ locale: 'zh-CN' })
+    await expect.poll(() => i18n.language).toBe('zh-CN')
+    expect(document.documentElement.lang).toBe('zh-CN')
   })
 
   it('写入同一个 locale 不触发换语言(订阅里有 prev 比对)', async () => {

@@ -5,7 +5,7 @@ import { NConfigProvider, NMessageProvider, NDialogProvider, NLoadingBarProvider
 import { LoadingBarBridge } from '@/lib/loadingBar'
 import { useTheme } from '@/composables/useTheme'
 import { useAppStore } from '@/stores/app'
-import { i18n } from '@/locales'
+import { syncLocale } from '@/locales'
 import { useSite } from '@/composables/useSite'
 import ReauthModal from '@/components/ReauthModal.vue'
 
@@ -26,7 +26,7 @@ onMounted(async () => {
 watch(
   () => app.locale,
   (l) => {
-    i18n.global.locale.value = l
+    syncLocale(l)
   },
   { immediate: true },
 )

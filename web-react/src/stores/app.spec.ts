@@ -95,6 +95,12 @@ describe('persist merge 迁移', () => {
     await useAppStore.persist.rehydrate()
     expect(useAppStore.getState().motionMode).toBe('standard')
   })
+
+  it('非法 locale 水合时回落 zh-CN', async () => {
+    localStorage.setItem('app', JSON.stringify({ state: { locale: 'fr-FR' }, version: 0 }))
+    await useAppStore.persist.rehydrate()
+    expect(useAppStore.getState().locale).toBe('zh-CN')
+  })
 })
 
 // Vue 侧没有对应用例。`systemDark` 落盘不会有任何即时症状:只有"用户改了系统主题 + 下次打开"
