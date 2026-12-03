@@ -2,6 +2,8 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Validation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TenonAdmin.Core;
@@ -65,7 +67,7 @@ public class ExcelCodecTests
     // ── 模板 dataValidation ────────────────────────────────────────────
 
     /// <summary>
-    /// 真生成带字典下拉的模板:落盘到仓库外目录,并沿完整引用链断言——
+    /// 真生成带字典下拉的模板:直接在内存中校验 OOXML schema 合法性、下拉行数与完整引用链——
     /// <c>formula1</c> 引用的那张 sheet(经 workbook.xml + rels 解析,不假设 sheetN 编号)
     /// 才含字典 label,且该 sheet 在 workbook 里 <c>state="hidden"</c>。
     /// 变异:builder 把 label 写进别的 sheet 而让 formula 指向的 sheet 留空 → 本条必须红。
@@ -75,9 +77,6 @@ public class ExcelCodecTests
     {
         const string maleLabel = "男";
         const string femaleLabel = "女";
-        var artifactDir = Path.GetFullPath(@"C:\Project\HuHuHu\excel-artifacts");
-        Directory.CreateDirectory(artifactDir);
-        var outPath = Path.Combine(artifactDir, "user-template.xlsx");
 
         var builder = new OpenXmlTemplateBuilder();
         await using var stream = await builder.BuildAsync(new TemplateSpec
@@ -102,15 +101,21 @@ public class ExcelCodecTests
             },
         });
 
-        await using (var fs = File.Create(outPath))
+        using var mem = new MemoryStream();
+        await stream.CopyToAsync(mem);
+        Assert.True(mem.Length > 0);
+
+        // 0) OpenXmlValidator 零错误(校验 Stylesheet / Columns / DataValidations 符合 OOXML Schema)
+        mem.Position = 0;
+        using (var doc = SpreadsheetDocument.Open(mem, isEditable: false))
         {
-            await stream.CopyToAsync(fs);
+            var validator = new OpenXmlValidator();
+            var errors = validator.Validate(doc).ToList();
+            Assert.Empty(errors);
         }
 
-        Assert.True(File.Exists(outPath), $"模板未落盘: {outPath}");
-        Assert.True(new FileInfo(outPath).Length > 0);
-
-        using var zip = ZipFile.OpenRead(outPath);
+        mem.Position = 0;
+        using var zip = new ZipArchive(mem, ZipArchiveMode.Read, leaveOpen: true);
         XNamespace main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
         XNamespace rNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         XNamespace relsNs = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -259,5 +264,119 @@ public class ExcelCodecTests
         Assert.Equal("alice", rows[0]["Account"]);
         Assert.Equal("男", rows[0]["Gender"]);
         Assert.Equal("bob", rows[1]["Account"]);
+    }
+
+    [Fact]
+    public async Task MiniExcelReader_TrimmedHeaders_AndNumericDateCells_RoundTripCleanly()
+    {
+        var writer = new MiniExcelWriter();
+        await using var written = await writer.WriteAsync(new ExportSheet
+        {
+            SheetName = "测试",
+            Columns =
+            [
+                new ExportColumn { Key = "Account", Title = " 登录账号 " },
+                new ExportColumn { Key = "Phone", Title = "手机号" },
+                new ExportColumn { Key = "JoinDate", Title = "入职日期" },
+            ],
+            Rows =
+            [
+                new Dictionary<string, object?>
+                {
+                    ["Account"] = "alice",
+                    ["Phone"] = 13800138000d,
+                    ["JoinDate"] = new DateTime(2026, 7, 25),
+                },
+            ],
+        });
+
+        var reader = new MiniExcelReader();
+        var headers = await reader.ReadHeadersAsync(written);
+        Assert.Equal(["登录账号", "手机号", "入职日期"], headers);
+
+        // 使用 ReadHeadersAsync 返回的 Trim 后表头构造映射,ReadRowsAsync 必须命中而非全 null
+        var mapping = new Dictionary<string, string>
+        {
+            ["登录账号"] = "Account",
+            ["手机号"] = "Phone",
+            ["入职日期"] = "JoinDate",
+        };
+        var rows = new List<IReadOnlyDictionary<string, string?>>();
+        await foreach (var row in reader.ReadRowsAsync(written, mapping))
+            rows.Add(row);
+
+        Assert.Single(rows);
+        Assert.Equal("alice", rows[0]["Account"]);
+        Assert.Equal("13800138000", rows[0]["Phone"]);
+        Assert.Equal("2026-07-25", rows[0]["JoinDate"]);
+    }
+
+    [Fact]
+    public async Task MiniExcelWriter_DuplicateTitles_AndIllegalSheetName_DoNotThrow()
+    {
+        var writer = new MiniExcelWriter();
+        await using var stream = await writer.WriteAsync(new ExportSheet
+        {
+            SheetName = "非法:表名/超长测试[1]*?\\12345678901234567890",
+            Columns =
+            [
+                new ExportColumn { Key = "A", Title = "备注" },
+                new ExportColumn { Key = "B", Title = "备注" },
+            ],
+            Rows =
+            [
+                new Dictionary<string, object?> { ["A"] = "一", ["B"] = "二" },
+            ],
+        });
+
+        Assert.True(stream.Length > 0);
+        var reader = new MiniExcelReader();
+        var headers = await reader.ReadHeadersAsync(stream);
+        Assert.Equal(["备注", "备注 (2)"], headers);
+
+        var ex = await Assert.ThrowsAsync<AdminException>(() =>
+            writer.WriteAsync(new ExportSheet { SheetName = "空", Columns = [], Rows = [] }));
+        Assert.Equal(ErrorCode.ExportColumnInvalid, ex.Code);
+    }
+
+    [Fact]
+    public async Task OpenXmlTemplateBuilder_HonorsMaxRows_AndSanitizesReservedSheetName()
+    {
+        var builder = new OpenXmlTemplateBuilder();
+        await using var stream = await builder.BuildAsync(new TemplateSpec
+        {
+            SheetName = "_dict",
+            MaxRows = 2500,
+            Columns = [new ImportColumn { Key = "Status", Title = "状态", DictTypeCode = "common_status" }],
+            DictOptions = new Dictionary<string, IReadOnlyList<string>> { ["Status"] = ["启用", "停用"] },
+        });
+
+        using var mem = new MemoryStream();
+        await stream.CopyToAsync(mem);
+        mem.Position = 0;
+        using (var doc = SpreadsheetDocument.Open(mem, isEditable: false))
+        {
+            Assert.Empty(new OpenXmlValidator().Validate(doc));
+        }
+
+        mem.Position = 0;
+        using var zip = new ZipArchive(mem, ZipArchiveMode.Read);
+        var allWorksheetXml = string.Join("\n", zip.Entries
+            .Where(e => e.FullName.StartsWith("xl/worksheets/", StringComparison.OrdinalIgnoreCase)
+                        && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+            .Select(e =>
+            {
+                using var sr = new StreamReader(e.Open(), Encoding.UTF8);
+                return sr.ReadToEnd();
+            }));
+        Assert.Contains("A2:A2501", allWorksheetXml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ExcelSanitizer_EscapesNewlineAndFormulaPrefixes()
+    {
+        Assert.Equal("'=1+1", ExcelSanitizer.Escape("=1+1"));
+        Assert.Equal("'\n=CMD()", ExcelSanitizer.Escape("\n=CMD()"));
+        Assert.Equal("normal", ExcelSanitizer.Escape("normal"));
     }
 }

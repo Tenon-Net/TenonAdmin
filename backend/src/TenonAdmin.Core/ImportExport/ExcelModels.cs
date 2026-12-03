@@ -44,8 +44,15 @@ public sealed class ImportRow
     public List<CellError> Errors { get; set; } = [];
 }
 
-/// <summary>单元格级错误。<b>只带码不带文案</b>(设计 §13.2):前端按 code 查 i18n 渲染。</summary>
-public sealed record CellError(string ColumnKey, ErrorCode Code, IReadOnlyDictionary<string, object?>? Args = null);
+/// <summary>
+/// 单元格级错误。<b>只带码与语义 msgKey,不带自然语言文案</b>(设计 §13.2):
+/// 前端优先用 <see cref="MsgKey"/> + <see cref="Args"/> 查本地语言包渲染,无需在前端手工镜像全量错误码表。
+/// </summary>
+public sealed record CellError(string ColumnKey, ErrorCode Code, IReadOnlyDictionary<string, object?>? Args = null)
+{
+    /// <summary>错误码对应的语义 i18n 键(由 <see cref="ErrorCodeExtensions.GetMsgKey"/> 派生,零反射)。</summary>
+    public string MsgKey => Code.GetMsgKey();
+}
 
 /// <summary>预览/重验结果。</summary>
 public sealed class ImportPreview
@@ -103,6 +110,8 @@ public sealed class TemplateSpec
     /// <summary>字典列的候选值(列 Key → label 列表),由调用方经 IDictTextResolver 备好;codec 只管写下拉。</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> DictOptions { get; set; }
         = new Dictionary<string, IReadOnlyList<string>>();
+    /// <summary>字典下拉校验覆盖的数据行数(表头之下);默认 5000,与 <see cref="AdminExcelOptions.MaxImportRows"/> 对齐。</summary>
+    public int MaxRows { get; init; } = 5000;
 }
 
 /// <summary>导入重验 / 错误报告入参(excel-ledger §5.1):前端改过的行原样带回。</summary>

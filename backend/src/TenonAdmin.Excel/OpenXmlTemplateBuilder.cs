@@ -16,7 +16,8 @@ public sealed class OpenXmlTemplateBuilder : IExcelTemplateBuilder
 {
     private const string InstructionSheetName = "填写说明";
     private const string DictOptionsSheetName = "_dict";
-    private const uint DataRowCount = 1000; // 下拉覆盖的数据行数(表头之下)
+    private const uint MaxExcelDataRows = 1_048_575; // xlsx 总行数 1,048,576 减 1 行表头
+    private const uint TextStyleIndex = 1; // 内置 @ 文本格式(numFmtId=49),防前导零/长数字被 Excel 改写
 
     /// <inheritdoc />
     public Task<Stream> BuildAsync(TemplateSpec spec, CancellationToken cancellationToken = default)
@@ -26,17 +27,27 @@ public sealed class OpenXmlTemplateBuilder : IExcelTemplateBuilder
 
         var columns = spec.Columns ?? [];
         var dictOptions = spec.DictOptions ?? new Dictionary<string, IReadOnlyList<string>>();
-        var dataSheetName = string.IsNullOrWhiteSpace(spec.SheetName) ? "数据" : spec.SheetName;
+        var dataSheetName = MiniExcelWriter.SanitizeSheetName(spec.SheetName, "数据");
+        if (string.Equals(dataSheetName, InstructionSheetName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(dataSheetName, DictOptionsSheetName, StringComparison.OrdinalIgnoreCase))
+        {
+            dataSheetName = "数据";
+        }
+        var dataRowCount = (uint)Math.Clamp(spec.MaxRows > 0 ? spec.MaxRows : 5000, 1, (int)MaxExcelDataRows);
 
         var ms = new MemoryStream();
         using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook, autoSave: true))
         {
             var wbPart = doc.AddWorkbookPart();
             wbPart.Workbook = new Workbook();
+            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
+            stylesPart.Stylesheet = BuildStylesheet();
+            stylesPart.Stylesheet.Save();
+
             var sheets = wbPart.Workbook.AppendChild(new Sheets());
             uint sheetId = 1;
 
-            // ── 数据 sheet:表头 + 列宽 + 字典下拉 ──────────────────────────
+            // ── 数据 sheet:表头 + 列宽 + 文本列格式 + 字典下拉 ────────────────
             var dataPart = wbPart.AddNewPart<WorksheetPart>();
             var dataSheetData = new SheetData();
             var headerRow = new Row { RowIndex = 1 };
@@ -56,6 +67,7 @@ public sealed class OpenXmlTemplateBuilder : IExcelTemplateBuilder
                     Max = colIndex,
                     Width = col.Width > 0 ? col.Width : 16,
                     CustomWidth = true,
+                    Style = TextStyleIndex,
                 });
             }
 
@@ -90,7 +102,7 @@ public sealed class OpenXmlTemplateBuilder : IExcelTemplateBuilder
                     var optCol = ColumnLetter((uint)(d + 1));
                     var lastRow = Math.Max(1, labels.Count);
                     var formula = $"'{DictOptionsSheetName}'!${optCol}$1:${optCol}${lastRow}";
-                    var sqref = $"{letter}2:{letter}{DataRowCount + 1}";
+                    var sqref = $"{letter}2:{letter}{dataRowCount + 1}";
 
                     dvs.AppendChild(new DataValidation
                     {
@@ -189,6 +201,28 @@ public sealed class OpenXmlTemplateBuilder : IExcelTemplateBuilder
         ms.Position = 0;
         return Task.FromResult<Stream>(ms);
     }
+
+    private static Stylesheet BuildStylesheet() =>
+        new(
+            new Fonts(new Font()) { Count = 1 },
+            new Fills(
+                new Fill(new PatternFill { PatternType = PatternValues.None }),
+                new Fill(new PatternFill { PatternType = PatternValues.Gray125 }))
+            { Count = 2 },
+            new Borders(new Border()) { Count = 1 },
+            new CellStyleFormats(new CellFormat()) { Count = 1 },
+            new CellFormats(
+                new CellFormat { NumberFormatId = 0, FontId = 0, FillId = 0, BorderId = 0, FormatId = 0 },
+                new CellFormat
+                {
+                    NumberFormatId = 49, // OOXML 内置 @ 文本格式
+                    FontId = 0,
+                    FillId = 0,
+                    BorderId = 0,
+                    FormatId = 0,
+                    ApplyNumberFormat = true,
+                })
+            { Count = 2 });
 
     private static Cell TextCell(string cellRef, string text) =>
         new()
