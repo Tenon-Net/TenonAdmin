@@ -15,6 +15,26 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 
 ## Unreleased
 
+## 0.8.1 - 2026-12-03
+
+完善定时任务日志保留策略、运行时安全校验、索引性能与监控交互，并补全双端多语言缺失键与一致性校验。
+
+### Added
+
+- 定时任务新增 `JobLogMode` 日志模式（`Always` / `SkipWhenIdle` / `FailureOnly`）与 `JobExecutionContext.MarkIdle()`：集成投递、工作流节点执行及 Outbox 等高频轮询任务默认启用 `SkipWhenIdle`，空轮询或仅失败记录模式在完成后自动清理临时运行记录，同时保留执行中 `SerialSkip` 与 `KillRequested` 语义；手动触发时仍保留日志。
+- `sys_job_log` 新增 `(StartTime, RunStatus)`、`FireInstanceId` 与 `CreateTime` 索引，并提供 MySQL 在线 DDL 脚本 `scripts/sql/mysql/job-log-indexes.sql` 及升级文档 `docs/upgrades/job-log-indexes.md`。
+- 定时任务节点模型新增 `IsOnline` 状态；Vue 与 React 两套前端的任务表单支持 `logMode` 选择并锁定内置任务负载字段，运行日志清理默认 30 天且支持按当前任务筛选，执行详情支持点击切换重试尝试记录，任务监控展示节点在线/离线状态。
+
+### Changed
+
+- 定时任务 14 天趋势统计改用单条 SQL `SUM(CASE WHEN ...)` 聚合查询，不再全量加载日志到内存；任务启停用改用按列更新，避免覆盖运行计数与配置。
+- 定时任务多实例节点标识改由已分配的 Snowflake `WorkerId` 解析，避免同机多进程自动认领时节点名冲突；`ListHandlers()` 排除内置 `HttpAdminJob` 与 `SqlAdminJob`（同时保留编译型处理器校验）。
+
+### Fixed
+
+- 定时任务新增 `KillPollSeconds <= 0` 配置校验与 `BlockedCidrs` 空值保护，超时取消令牌接入 `TimeProvider` 并在重试等待前检查节点下线状态，回收站恢复任务纳入数据库事务。
+- 修复 React 端 `Panic` 状态任务开关恢复、立即执行刷新与表单状态同步问题，允许配置页保留天数/超时等参数输入 `0`；补全 Vue 与 React 前端缺失的多语言键，同步 `<html lang>`，加固 `withExt` 与错误码/多语言一致性校验。
+
 ## 0.8.0 - 2026-12-02
 
 补齐邮件发送能力（多收件人、附件、内网匿名中继与可选 MailKit 隐式 TLS），加固开放接口与投递调度，并完善两套前端的工作流和集成管理体验。

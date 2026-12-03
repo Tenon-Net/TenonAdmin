@@ -155,7 +155,7 @@ const enThemeConfig = {
     },
     { text: 'Standards & Community', link: '/standard/backend' },
     { text: 'Live Demo', link: 'https://tenonadmin.52moyu.net/login' },
-    { text: '0.8.0', link: '/changelog' },
+    { text: '0.8.1', link: '/changelog' },
   ],
   sidebar: {
     '/guide/': enGuideSidebar,
@@ -362,7 +362,7 @@ const zhThemeConfig = {
     },
     { text: '规范与参与', link: '/zh/standard/backend' },
     { text: '在线预览', link: 'https://tenonadmin.52moyu.net/login' },
-    { text: '0.8.0', link: '/zh/changelog' },
+    { text: '0.8.1', link: '/zh/changelog' },
   ],
   sidebar: {
     '/zh/guide/': zhGuideSidebar,
