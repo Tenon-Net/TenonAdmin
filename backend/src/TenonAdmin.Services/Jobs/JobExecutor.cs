@@ -54,7 +54,7 @@ public class JobExecutor(
     public virtual bool IsBusyLocally(long jobId) => _busyJobs.ContainsKey(jobId);
 
     /// <summary>本节点名(写进执行记录 NodeName 列)</summary>
-    public string NodeName { get; } = JobTime.ResolveNodeName(options, idOptions);
+    public string NodeName { get; } = JobTime.ResolveNodeName(options, idOptions, idGenerator);
 
     /// <summary>
     /// 本进程实例 Id(启动时生成,不可复用)。写进节点行与执行记录,孤儿回收按「节点名 + 实例」判活,
@@ -232,14 +232,14 @@ public class JobExecutor(
                 bool retryable;
                 (outcome, lastError, retryable) = await RunAttemptAsync(job, scheduledTime, fireMode, fireInstanceId, retryIndex);
                 if (outcome != JobRunStatus.Failed || !retryable) break;   // 成功收工;超时/取消/处理器缺失不重试(§5.4)
-                if (retryIndex >= retryCount) break;
+                if (retryIndex >= retryCount || _draining || _drainCts.IsCancellationRequested) break;
                 if (job.RetryIntervalSeconds > 0)
                 {
                     // 挂 drain 令牌:硬停时重试等待必须能被打断,否则停机后还会开跑全新一次尝试、把 StopAsync 卡死
                     try { await Task.Delay(TimeSpan.FromSeconds(job.RetryIntervalSeconds), time, _drainCts.Token); }
                     catch (OperationCanceledException) { break; }
                 }
-                if (_drainCts.IsCancellationRequested) break;   // 硬停后不再开新尝试
+                if (_draining || _drainCts.IsCancellationRequested) break;   // 排水/硬停后不再开新尝试
             }
             await OnFireCompletedAsync(job, fireMode, outcome, lastError);
         }
@@ -285,7 +285,7 @@ public class JobExecutor(
                 return (JobRunStatus.Failed, missing, false);   // 重试也不会凭空长出处理器
             }
 
-            using var timeoutCts = job.TimeoutSeconds > 0 ? new CancellationTokenSource(TimeSpan.FromSeconds(job.TimeoutSeconds)) : null;
+            using var timeoutCts = job.TimeoutSeconds > 0 ? new CancellationTokenSource(TimeSpan.FromSeconds(job.TimeoutSeconds), time) : null;
             using var linked = timeoutCts is null
                 ? CancellationTokenSource.CreateLinkedTokenSource(killCts.Token)
                 : CancellationTokenSource.CreateLinkedTokenSource(killCts.Token, timeoutCts.Token);
@@ -321,6 +321,16 @@ public class JobExecutor(
                     var (lateStatus, lateNote) = Interpret(job, timeoutCts, ignoredToken: true);
                     await CloseLogAsync(log.Id, lateStatus, stopwatch.ElapsedMilliseconds, Render(messages), lateNote);
                     return (lateStatus, lateNote, false);
+                }
+                if (ShouldSuppressSuccessLog(job, fireMode, context.IsIdle))
+                {
+                    // 空拍/仅异常模式:执行期仍靠未闭合行维持跨节点 SerialSkip 与接收 KillRequested;
+                    // 正常结束且未收到终止请求时直接移除临时行,避免高频轮询每天写入数万条无业务价值的成功记录。
+                    var removed = await db.Deleteable<SysJobLog>()
+                        .Where(l => l.Id == log.Id && !l.KillRequested)
+                        .ExecuteCommandAsync();
+                    if (removed == 1)
+                        return (JobRunStatus.Success, null, false);
                 }
                 await CloseLogAsync(log.Id, JobRunStatus.Success, stopwatch.ElapsedMilliseconds, Render(messages), null);
                 return (JobRunStatus.Success, null, false);
@@ -386,6 +396,15 @@ public class JobExecutor(
             }
         }
     }
+
+    /// <summary>判定正常成功的触发是否应移除临时执行记录(手动触发一律保留供界面排障)。</summary>
+    protected virtual bool ShouldSuppressSuccessLog(SysJob job, JobFireMode fireMode, bool isIdle) =>
+        fireMode != JobFireMode.Manual && job.LogMode switch
+        {
+            JobLogMode.SkipWhenIdle => isIdle,
+            JobLogMode.FailureOnly => true,
+            _ => false,
+        };
 
     /// <summary>闭合执行记录行。</summary>
     protected virtual Task CloseLogAsync(long logId, JobRunStatus status, long elapsedMs, string? message, string? error)

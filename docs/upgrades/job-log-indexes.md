@@ -2,12 +2,15 @@
 
 适用于使用旧版 `sys_job_log` 表结构的数据库，修复 [issue #85](https://github.com/Tenon-Net/TenonAdmin/issues/85) 中的任务调度扫描问题。
 
-实体新增两个索引，原有的 `idx_sys_job_log(JobId, CreateTime DESC)` 继续用于任务历史日志查询：
+实体新增以下索引，原有的 `idx_sys_job_log(JobId, CreateTime DESC)` 继续用于单任务历史日志查询：
 
 | 索引 | 列顺序 | 对应查询 |
 | --- | --- | --- |
 | `idx_sys_job_log_job_end` | `JobId, EndTime` | 串行任务检查 `JobId = ? AND EndTime IS NULL` |
-| `idx_sys_job_log_end_start` | `EndTime, StartTime` | 失联执行回收 `EndTime IS NULL AND StartTime < ?` |
+| `idx_sys_job_log_end_start` | `EndTime, StartTime` | 失联执行回收 `EndTime IS NULL AND StartTime < ?` 及运行中计数 |
+| `idx_sys_job_log_start_status` | `StartTime, RunStatus` | 监控仪表盘近 14 日成败趋势覆盖聚合与时间段筛选 |
+| `idx_sys_job_log_fire` | `FireInstanceId` | 执行记录详情抽屉按同一次触发查询全部重试记录 |
+| `idx_sys_job_log_create_time` | `CreateTime` | 日志保留期自动分批清理与手动按天数清空 |
 
 ## 使用 CodeFirst 的数据库
 

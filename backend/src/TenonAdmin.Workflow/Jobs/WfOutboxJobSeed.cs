@@ -31,6 +31,7 @@ internal sealed class WfOutboxJobSeed : ISeedData<SysJob>
             IntervalSeconds = 5,
             MisfireStrategy = JobMisfireStrategy.Skip,
             ConcurrencyMode = JobConcurrencyMode.SerialSkip,
+            LogMode = JobLogMode.SkipWhenIdle,
             Status = JobStatus.Ready,
             NextRunTime = null,
             TimeoutSeconds = 0,

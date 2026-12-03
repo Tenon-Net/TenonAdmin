@@ -106,3 +106,20 @@ public enum JobFireResult
     /// <summary>宿主正在 drain,拒绝新触发</summary>
     Draining = 3,
 }
+
+/// <summary>
+/// 执行记录留存策略(<c>sys_job.LogMode</c>):兼顾低频运维审计与高频队列轮询降噪。
+/// <para>运行期仍先插未闭合 <c>Running</c> 行以维持跨节点 <c>SerialSkip</c> 与 <c>KillRequested</c> 语义;
+/// 收尾时按本策略决定保留闭合行或直接移除空拍/成功临时行。手动触发(<c>Manual</c>)一律保留以便界面排障。</para>
+/// </summary>
+public enum JobLogMode
+{
+    /// <summary>每次触发都保留记录(默认;存量旧行升级回填值)</summary>
+    Always = 0,
+
+    /// <summary>空拍不留记录:处理器调用 <see cref="TenonAdmin.Core.JobExecutionContext.MarkIdle"/> 且正常成功时移除本次临时记录</summary>
+    SkipWhenIdle = 1,
+
+    /// <summary>仅保留异常记录:调度触发正常成功时移除本次临时记录,仅失败/超时/取消或手动触发留痕</summary>
+    FailureOnly = 2,
+}

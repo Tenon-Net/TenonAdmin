@@ -97,12 +97,17 @@ public class RecycleBinController(
     /// </summary>
     private async Task<int> RestoreJobAsync(long id)
     {
-        var rows = await Repo<SysJob>().RestoreAsync(id);
-        if (rows > 0)
-            await db.Updateable<SysJob>()
-                .SetColumns(j => new SysJob { Status = JobStatus.Paused, NextRunTime = null })
-                .Where(j => j.Id == id)
-                .ExecuteCommandAsync();
+        var rows = 0;
+        var tran = await db.Ado.UseTranAsync(async () =>
+        {
+            rows = await Repo<SysJob>().RestoreAsync(id);
+            if (rows > 0)
+                await db.Updateable<SysJob>()
+                    .SetColumns(j => new SysJob { Status = JobStatus.Paused, NextRunTime = null })
+                    .Where(j => j.Id == id)
+                    .ExecuteCommandAsync();
+        });
+        if (!tran.IsSuccess) throw tran.ErrorException;
         return rows;
     }
 

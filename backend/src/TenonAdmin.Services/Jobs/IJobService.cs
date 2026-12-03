@@ -39,7 +39,7 @@ public interface IJobService
     /// <summary>cron 预览(归一化 + 未来若干次;非法抛 <see cref="ErrorCode.JobCronInvalid"/>)。</summary>
     CronPreviewOutput PreviewCron(CronPreviewInput input);
 
-    /// <summary>已注册的编译处理器清单(前端下拉数据源;内置三个也在内)。</summary>
+    /// <summary>已注册的可选编译处理器清单(前端下拉数据源;不含 HTTP/SQL 专用内置引擎)。</summary>
     IReadOnlyList<string> ListHandlers();
 
     /// <summary>监控仪表盘聚合。</summary>

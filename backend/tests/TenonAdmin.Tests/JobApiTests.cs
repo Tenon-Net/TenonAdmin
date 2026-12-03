@@ -378,8 +378,9 @@ public class JobApiTests
         var data = body.GetProperty("data");
         var names = data.GetProperty("handlers").EnumerateArray().Select(e => e.GetString()).ToList();
         Assert.Contains("TenonAdmin.Services.JobLogCleanupJob", names);
-        Assert.Contains("TenonAdmin.Services.HttpAdminJob", names);
-        Assert.Contains("TenonAdmin.Services.SqlAdminJob", names);
+        // HTTP/SQL 内置引擎仅能通过各自载荷类型选用(选 Compiled 会撞 47011),不出现在编译类下拉数据源中
+        Assert.DoesNotContain("TenonAdmin.Services.HttpAdminJob", names);
+        Assert.DoesNotContain("TenonAdmin.Services.SqlAdminJob", names);
 
         // SQL 总闸默认关:前端据此禁选 SQL 载荷,不下发就只能让用户填完表单再撞 47008
         Assert.False(data.GetProperty("sqlEnabled").GetBoolean());
@@ -617,6 +618,73 @@ public class JobApiTests
 
         var updated = await ReadJobAsync(admin, "sys-job-log-cleanup");
         Assert.Equal("0 0 5 * * ?", updated.GetProperty("cronExpression").GetString());
+    }
+
+    [Fact]
+    public async Task Set_enabled_updates_state_columns_without_clobbering_run_counters_and_dashboard_marks_stale_nodes_offline()
+    {
+        using var f = new AdminAppFactory();
+        var admin = await SuperAdminClient(f);
+        var id = await AddJobAsync(admin, new
+        {
+            code = "t-logmode-toggle",
+            name = "按列启停与大盘测试",
+            handlerKind = 1,
+            handlerName = "TenonAdmin.Services.JobLogCleanupJob",
+            triggerKind = 1,
+            cronExpression = "0 30 3 * * ?",
+            logMode = 1,   // SkipWhenIdle
+        });
+
+        using (var scope = f.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<global::SqlSugar.ISqlSugarClient>();
+            await db.Updateable<TenonAdmin.Services.SysJob>()
+                .SetColumns(j => new TenonAdmin.Services.SysJob { NumberOfRuns = 42, NumberOfErrors = 3, ConsecutiveErrors = 3 })
+                .Where(j => j.Id == id)
+                .ExecuteCommandAsync();
+
+            // 插入一个失联 2 小时的陈旧节点行:监控大盘应返回 isOnline = false 且 isLeader = false
+            await db.Insertable(new TenonAdmin.Services.SysJobNode
+            {
+                Id = 999001,
+                NodeName = "stale-container#9",
+                InstanceId = "stale-inst",
+                HostName = "stale-container",
+                Pid = 1234,
+                WorkerId = 9,
+                StartTime = DateTime.Now.AddHours(-3),
+                LastHeartbeat = DateTime.Now.AddHours(-2),
+            }).ExecuteCommandAsync();
+        }
+
+        var pause = await (await admin.PutJson($"/api/v1/sys/job/{id}/enabled?enabled=false", new { })).ReadEnvelope();
+        Assert.Equal(0, pause.GetProperty("code").GetInt32());
+        var resume = await (await admin.PutJson($"/api/v1/sys/job/{id}/enabled?enabled=true", new { })).ReadEnvelope();
+        Assert.Equal(0, resume.GetProperty("code").GetInt32());
+
+        var row = await ReadJobAsync(admin, "t-logmode-toggle");
+        Assert.Equal(1, row.GetProperty("logMode").GetInt32());
+        Assert.Equal(42, row.GetProperty("numberOfRuns").GetInt64());
+        Assert.Equal(3, row.GetProperty("numberOfErrors").GetInt64());
+        Assert.Equal(0, row.GetProperty("consecutiveErrors").GetInt32());
+
+        // 手动触发一次写下今日成功记录,验证 SQL 聚合大盘的 TodaySuccess/Trend 与节点在线态
+        await admin.PostJson($"/api/v1/sys/job/{id}/run", new { });
+        for (var i = 0; i < 50; i++)
+        {
+            var logs = await (await admin.GetAsync($"/api/v1/sys/job/log/page?jobId={id}")).ReadEnvelope();
+            var items = logs.GetProperty("data").GetProperty("items");
+            if (items.GetArrayLength() > 0 && items[0].GetProperty("endTime").ValueKind != JsonValueKind.Null) break;
+            await Task.Delay(100);
+        }
+
+        var dash = (await (await admin.GetAsync("/api/v1/sys/job/dashboard")).ReadEnvelope()).GetProperty("data");
+        Assert.True(dash.GetProperty("todaySuccess").GetInt32() >= 1);
+        var staleNode = dash.GetProperty("nodes").EnumerateArray()
+            .Single(n => n.GetProperty("nodeName").GetString() == "stale-container#9");
+        Assert.False(staleNode.GetProperty("isOnline").GetBoolean());
+        Assert.False(staleNode.GetProperty("isLeader").GetBoolean());
     }
 
     private static async Task<JsonElement> ReadJobAsync(HttpClient admin, string code)

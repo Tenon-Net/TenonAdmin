@@ -17,6 +17,7 @@ public class IntegrationDeliveryJob(IDeliveryDispatcher dispatcher) : IAdminJob
         ArgumentNullException.ThrowIfNull(context);
         var summary = await dispatcher.RunOnceAsync(cancellationToken);
         if (summary.Scanned > 0) context.Log?.Invoke("可靠投递:" + summary);
+        else context.MarkIdle();
     }
 }
 
@@ -44,6 +45,7 @@ internal sealed class IntegrationDeliveryJobSeed : ISeedData<SysJob>
             IntervalSeconds = 5,
             MisfireStrategy = JobMisfireStrategy.Skip,
             ConcurrencyMode = JobConcurrencyMode.SerialSkip,
+            LogMode = JobLogMode.SkipWhenIdle,
             Status = JobStatus.Ready,
             NextRunTime = null,
             TimeoutSeconds = 0,

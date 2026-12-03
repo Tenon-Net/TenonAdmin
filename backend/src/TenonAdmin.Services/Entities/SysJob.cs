@@ -64,6 +64,10 @@ public class SysJob : BaseEntity
     [SugarColumn(ColumnDescription = "并发模式:1=串行跳过/2=并行")]
     public JobConcurrencyMode ConcurrencyMode { get; set; } = JobConcurrencyMode.SerialSkip;
 
+    /// <summary>执行记录留存策略:0=全部记录(默认)/1=空拍不记/2=仅记异常。<c>DefaultValue="0"</c> 保证存量表升级三步补列四库兼容。</summary>
+    [SugarColumn(ColumnDescription = "日志策略:0=全部记录/1=空拍不记/2=仅记异常", DefaultValue = "0")]
+    public JobLogMode LogMode { get; set; } = JobLogMode.Always;
+
     [SugarColumn(ColumnDescription = "状态:1=Ready/2=Paused/3=Completed/4=Panic")]
     public JobStatus Status { get; set; } = JobStatus.Ready;
 

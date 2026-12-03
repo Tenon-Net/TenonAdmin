@@ -41,6 +41,11 @@ public class WfNodeExecutionJob(
             nowUtc,
             Math.Max(1, options.NodeExecutionScanBatchSize),
             cancellationToken);
+        if (candidates.Count == 0)
+        {
+            context.MarkIdle();
+            return;
+        }
         var leaseDuration = TimeSpan.FromSeconds(Math.Max(1, options.NodeExecutionLeaseSeconds));
 
         foreach (var execution in candidates)

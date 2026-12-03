@@ -30,6 +30,11 @@ public class WfOutboxJob(
             nowUtc,
             Math.Max(1, options.OutboxScanBatchSize),
             cancellationToken);
+        if (candidates.Count == 0)
+        {
+            context.MarkIdle();
+            return;
+        }
 
         foreach (var row in candidates)
         {

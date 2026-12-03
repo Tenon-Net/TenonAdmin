@@ -44,6 +44,9 @@ public record JobInput
     /// <summary>并发模式</summary>
     public JobConcurrencyMode ConcurrencyMode { get; init; } = JobConcurrencyMode.SerialSkip;
 
+    /// <summary>执行记录留存策略(默认全部记录;轮询类任务可选空拍不记或仅记异常)</summary>
+    public JobLogMode LogMode { get; init; } = JobLogMode.Always;
+
     /// <summary>执行超时(秒,0=不限)</summary>
     public int TimeoutSeconds { get; init; }
 
@@ -178,5 +181,5 @@ public record JobTrendPoint(string Date, int Success, int Failed);
 /// <summary>即将执行的一项</summary>
 public record JobUpcomingItem(long JobId, string Name, DateTime NextRunTime);
 
-/// <summary>集群节点一行</summary>
-public record JobNodeItem(string NodeName, string HostName, bool IsLeader, DateTime LastHeartbeat, int WorkerId, int Pid);
+/// <summary>集群节点一行(<paramref name="IsOnline"/> 由心跳是否在 <c>2×LeaseSeconds</c> 窗口内判定)</summary>
+public record JobNodeItem(string NodeName, string HostName, bool IsLeader, DateTime LastHeartbeat, int WorkerId, int Pid, bool IsOnline = true);

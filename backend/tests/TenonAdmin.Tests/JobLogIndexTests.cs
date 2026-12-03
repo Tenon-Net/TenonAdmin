@@ -13,6 +13,9 @@ public sealed class JobLogIndexTests : IDisposable
 {
     private const string JobEndIndex = "idx_sys_job_log_job_end";
     private const string EndStartIndex = "idx_sys_job_log_end_start";
+    private const string StartStatusIndex = "idx_sys_job_log_start_status";
+    private const string FireIndex = "idx_sys_job_log_fire";
+    private const string CreateTimeIndex = "idx_sys_job_log_create_time";
     private readonly string _identity = $"job-log-index-{Guid.NewGuid():N}";
     private readonly string _dbFile;
 
@@ -31,6 +34,9 @@ public sealed class JobLogIndexTests : IDisposable
         AssertIndex(db, "idx_sys_job_log", "JobId", "CreateTime");
         AssertIndex(db, JobEndIndex, "JobId", "EndTime");
         AssertIndex(db, EndStartIndex, "EndTime", "StartTime");
+        AssertIndex(db, StartStatusIndex, "StartTime", "RunStatus");
+        AssertIndex(db, FireIndex, "FireInstanceId");
+        AssertIndex(db, CreateTimeIndex, "CreateTime");
     }
 
     [Fact]
@@ -41,8 +47,14 @@ public sealed class JobLogIndexTests : IDisposable
         db.Insertable(NewLog(1, 17, DateTime.UtcNow, DateTime.UtcNow)).ExecuteCommand();
         DropIndex(db, JobEndIndex);
         DropIndex(db, EndStartIndex);
+        DropIndex(db, StartStatusIndex);
+        DropIndex(db, FireIndex);
+        DropIndex(db, CreateTimeIndex);
         Assert.Empty(ReadIndexColumns(db, JobEndIndex));
         Assert.Empty(ReadIndexColumns(db, EndStartIndex));
+        Assert.Empty(ReadIndexColumns(db, StartStatusIndex));
+        Assert.Empty(ReadIndexColumns(db, FireIndex));
+        Assert.Empty(ReadIndexColumns(db, CreateTimeIndex));
 
         db.CodeFirst.InitTables(typeof(SysJobLog));
         db.CodeFirst.InitTables(typeof(SysJobLog));
@@ -50,6 +62,9 @@ public sealed class JobLogIndexTests : IDisposable
         Assert.Equal(1, db.Queryable<SysJobLog>().Count());
         AssertIndex(db, JobEndIndex, "JobId", "EndTime");
         AssertIndex(db, EndStartIndex, "EndTime", "StartTime");
+        AssertIndex(db, StartStatusIndex, "StartTime", "RunStatus");
+        AssertIndex(db, FireIndex, "FireInstanceId");
+        AssertIndex(db, CreateTimeIndex, "CreateTime");
     }
 
     [Fact]
@@ -62,6 +77,9 @@ public sealed class JobLogIndexTests : IDisposable
         db.Insertable(NewLog(1, 23, DateTime.UtcNow, DateTime.UtcNow)).ExecuteCommand();
         DropIndex(db, JobEndIndex);
         DropIndex(db, EndStartIndex);
+        DropIndex(db, StartStatusIndex);
+        DropIndex(db, FireIndex);
+        DropIndex(db, CreateTimeIndex);
 
         ExecuteMySqlUpgradeScript(db.CurrentConnectionConfig.ConnectionString);
         ExecuteMySqlUpgradeScript(db.CurrentConnectionConfig.ConnectionString);
@@ -69,6 +87,9 @@ public sealed class JobLogIndexTests : IDisposable
         Assert.Equal(1, db.Queryable<SysJobLog>().Count());
         AssertIndex(db, JobEndIndex, "JobId", "EndTime");
         AssertIndex(db, EndStartIndex, "EndTime", "StartTime");
+        AssertIndex(db, StartStatusIndex, "StartTime", "RunStatus");
+        AssertIndex(db, FireIndex, "FireInstanceId");
+        AssertIndex(db, CreateTimeIndex, "CreateTime");
     }
 
     [Fact]

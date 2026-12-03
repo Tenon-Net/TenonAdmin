@@ -37,4 +37,10 @@ public sealed class JobExecutionContext
 
     /// <summary>追加消息到本次执行记录的 MessageText(截断由执行器负责);未接线时为 null,处理器需判空</summary>
     public Action<string>? Log { get; init; }
+
+    /// <summary>本次触发是否为空拍(如轮询队列扫描到 0 条待处理项)。由处理器调用 <see cref="MarkIdle"/> 显式标记。</summary>
+    public bool IsIdle { get; private set; }
+
+    /// <summary>标记本次触发为空拍;配合任务 <c>SkipWhenIdle</c> 日志策略可在正常收尾时不保留空转记录。</summary>
+    public void MarkIdle() => IsIdle = true;
 }

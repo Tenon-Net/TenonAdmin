@@ -12,7 +12,20 @@ internal static class JobTime
     /// </summary>
     internal static DateTime Truncate(DateTime t) => new(t.Year, t.Month, t.Day, t.Hour, t.Minute, t.Second, t.Kind);
 
+    /// <summary>
+    /// 解析当前进程的真实机器号:优先取默认雪花发号器已领取的槽位(<see cref="WorkerIdAssignment.WorkerId"/>),
+    /// 回退显式配置 <see cref="AdminIdOptions.WorkerId"/>,再回退 0。
+    /// <para>未显式配置 <c>TenonAdmin:Id:WorkerId</c> 时,同机多进程靠文件锁/库表租约自动错开槽位,
+    /// 但 <c>AdminIdOptions.WorkerId</c> 仍为 null——必须从发号器读取实际槽号,否则同机双进程会算出相同 NodeName。</para>
+    /// </summary>
+    internal static int ResolveWorkerId(AdminIdOptions id, IIdGenerator? idGenerator = null) =>
+        (idGenerator as SnowflakeIdGenerator)?.Assignment is { } assignment
+            ? checked((int)assignment.WorkerId)
+            : id.WorkerId ?? 0;
+
     /// <summary>节点名:显式配置优先,空则 <c>{MachineName}#{WorkerId}</c>(§3.4)。</summary>
-    internal static string ResolveNodeName(AdminJobsOptions jobs, AdminIdOptions id) =>
-        string.IsNullOrWhiteSpace(jobs.NodeName) ? $"{Environment.MachineName}#{id.WorkerId ?? 0}" : jobs.NodeName!;
+    internal static string ResolveNodeName(AdminJobsOptions jobs, AdminIdOptions id, IIdGenerator? idGenerator = null) =>
+        string.IsNullOrWhiteSpace(jobs.NodeName)
+            ? $"{Environment.MachineName}#{ResolveWorkerId(id, idGenerator)}"
+            : jobs.NodeName!;
 }

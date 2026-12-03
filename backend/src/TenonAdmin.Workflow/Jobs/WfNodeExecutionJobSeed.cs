@@ -32,6 +32,7 @@ internal sealed class WfNodeExecutionJobSeed : ISeedData<SysJob>
             IntervalSeconds = 5,
             MisfireStrategy = JobMisfireStrategy.Skip,
             ConcurrencyMode = JobConcurrencyMode.SerialSkip,
+            LogMode = JobLogMode.SkipWhenIdle,
             Status = JobStatus.Ready,
             NextRunTime = null,
             // 节点 execution 自己有 handler deadline/lease；任务层不抢先取消整批。

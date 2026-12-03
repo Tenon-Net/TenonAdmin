@@ -27,9 +27,11 @@ public class JobExecutorTests : IAsyncLifetime
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IAdminJob, SlowJob>());
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IAdminJob, AlwaysFailJob>());
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IAdminJob, OkJob>());
+            services.TryAddEnumerable(ServiceDescriptor.Scoped<IAdminJob, IdleToggleJob>());
         });
         _host.InitTables();
         FlakyJob.RemainingFailures = 2;
+        IdleToggleJob.NextIsIdle = true;
     }
 
     private sealed class CapturingEmailSender : IEmailSender
@@ -68,6 +70,17 @@ public class JobExecutorTests : IAsyncLifetime
     {
         public Task ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
             => throw new InvalidOperationException("永远失败");
+    }
+
+    private sealed class IdleToggleJob : IAdminJob
+    {
+        public static bool NextIsIdle = true;
+        public Task ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (NextIsIdle) context.MarkIdle();
+            else context.Log?.Invoke("dispatched 1 item");
+            return Task.CompletedTask;
+        }
     }
 
     [Fact]
@@ -303,6 +316,48 @@ public class JobExecutorTests : IAsyncLifetime
         await drain;
         reservation!.Dispose();
         Assert.Equal(0, _host.Executor.InFlightCount);
+    }
+
+    [Fact]
+    public async Task Skip_when_idle_drops_empty_schedule_log_but_keeps_busy_and_manual_runs()
+    {
+        var job = await _host.InsertJobAsync(typeof(IdleToggleJob).FullName!, j => j.LogMode = JobLogMode.SkipWhenIdle);
+
+        // 1) 调度触发且空拍 → 临时 Running 行在收尾时移除,不刷执行记录表
+        IdleToggleJob.NextIsIdle = true;
+        await _host.Executor.FireAndTrack(job, _host.Now, JobFireMode.Schedule);
+        Assert.Empty(await _host.ReadLogsAsync(job.Id));
+
+        // 2) 调度触发且实际有产出 → 保留 Success 记录
+        IdleToggleJob.NextIsIdle = false;
+        await _host.Executor.FireAndTrack(job, _host.Now, JobFireMode.Schedule);
+        var busyLogs = await _host.ReadLogsAsync(job.Id);
+        var busyLog = Assert.Single(busyLogs);
+        Assert.Equal(JobRunStatus.Success, busyLog.RunStatus);
+        Assert.Contains("dispatched 1 item", busyLog.MessageText);
+
+        // 3) 手动「执行一次」即使空拍也一律留痕,保证管理员点按钮能看到反馈
+        IdleToggleJob.NextIsIdle = true;
+        await _host.Executor.FireAndTrack(job, _host.Now, JobFireMode.Manual);
+        var afterManual = await _host.ReadLogsAsync(job.Id);
+        Assert.Equal(2, afterManual.Count);
+        Assert.Contains(afterManual, l => l.FireMode == JobFireMode.Manual && l.RunStatus == JobRunStatus.Success);
+    }
+
+    [Fact]
+    public async Task Failure_only_mode_drops_schedule_success_but_keeps_failures_and_manual_runs()
+    {
+        var okJob = await _host.InsertJobAsync(typeof(OkJob).FullName!, j => j.LogMode = JobLogMode.FailureOnly);
+        await _host.Executor.FireAndTrack(okJob, _host.Now, JobFireMode.Schedule);
+        Assert.Empty(await _host.ReadLogsAsync(okJob.Id));
+
+        await _host.Executor.FireAndTrack(okJob, _host.Now, JobFireMode.Manual);
+        Assert.Single(await _host.ReadLogsAsync(okJob.Id));
+
+        var failJob = await _host.InsertJobAsync(typeof(AlwaysFailJob).FullName!, j => j.LogMode = JobLogMode.FailureOnly);
+        await _host.Executor.FireAndTrack(failJob, _host.Now, JobFireMode.Schedule);
+        var failLog = Assert.Single(await _host.ReadLogsAsync(failJob.Id));
+        Assert.Equal(JobRunStatus.Failed, failLog.RunStatus);
     }
 
     public Task InitializeAsync() => Task.CompletedTask;

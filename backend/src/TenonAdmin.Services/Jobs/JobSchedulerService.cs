@@ -36,7 +36,7 @@ public class JobSchedulerService(
     private List<SysJob> _cache = [];
 
     /// <summary>本节点名(集群内唯一;默认 <c>{MachineName}#{WorkerId}</c>)</summary>
-    public string NodeName { get; } = JobTime.ResolveNodeName(options, idOptions);
+    public string NodeName { get; } = JobTime.ResolveNodeName(options, idOptions, idGenerator);
 
     /// <summary>当前是否主节点(监控/测试用;正确性不依赖它)</summary>
     public bool IsLeader => _isLeader;
@@ -213,7 +213,7 @@ public class JobSchedulerService(
         // SqlSugar SetColumns 表达式会求值闭包成员;idOptions.WorkerId 为 null 时 ?? 会炸(issue #24)。
         // 先提局部变量,表达式里只出现常量/局部,不碰可空成员链。
         var instanceId = executor.InstanceId;
-        var workerId = idOptions.WorkerId ?? 0;
+        var workerId = JobTime.ResolveWorkerId(idOptions, idGenerator);
         var pid = Environment.ProcessId;
         var hostName = Environment.MachineName;
         var startTime = _nodeStartTime.Value;

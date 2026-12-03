@@ -25,6 +25,9 @@ public static class AdminJobsOptionsValidation
         if (jobs.MaxConcurrentRuns <= 0)
             throw new InvalidOperationException(
                 $"TenonAdmin:Jobs 配置无效:MaxConcurrentRuns({jobs.MaxConcurrentRuns})必须为正数。");
+        if (jobs.KillPollSeconds <= 0)
+            throw new InvalidOperationException(
+                $"TenonAdmin:Jobs 配置无效:KillPollSeconds({jobs.KillPollSeconds})必须为正数。");
         // 租约必须容得下两次心跳丢失,否则一次 GC 停顿/DB 抖动就丢主,主备来回震荡。
         if (jobs.LeaseSeconds <= jobs.HeartbeatSeconds * 2)
             throw new InvalidOperationException(
@@ -34,7 +37,7 @@ public static class AdminJobsOptionsValidation
                 $"TenonAdmin:Jobs:Http 配置无效:MaxResponseLogBytes({jobs.Http.MaxResponseLogBytes})不能为负数。");
 
         // 围栏条目写错会静默变空集(整条黑名单失效、启动日志一个字不提)——这是失效开,代价不对称,故绑定期就抛
-        foreach (var cidr in jobs.Http.BlockedCidrs)
+        foreach (var cidr in jobs.Http.BlockedCidrs ?? [])
         {
             if (!JobHttpFence.TryParseCidr(cidr, out _, out _))
                 throw new InvalidOperationException(

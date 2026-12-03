@@ -16,7 +16,8 @@ public class JobService(
     IEnumerable<IAdminJob> handlers,
     AdminJobsOptions options,
     IEventBus events,
-    TimeProvider time) : IJobService
+    TimeProvider time,
+    ICurrentUser? currentUser = null) : IJobService
 {
     /// <summary>
     /// 属性包里的密钥占位符。HTTP 任务的 headers 常含 <c>Authorization</c>,而任务<b>读</b>权限严格弱于任务编辑权——
@@ -160,20 +161,35 @@ public class JobService(
     public virtual async Task SetEnabledAsync(long id, bool enabled)
     {
         var entity = await GetAsync(id);
+        var now = Now;
+        var uid = currentUser?.UserId;
+        // 定向按列更新:不走 jobs.UpdateAsync(entity) 整行盲写,避免覆盖读取瞬间之后由调度器推进的
+        // NumberOfRuns / NumberOfErrors / LastRunTime 或并发修改的载荷配置。
         if (enabled)
         {
-            entity.NextRunTime = JobTrigger.ComputeNext(entity, Now);
+            var next = JobTrigger.ComputeNext(entity, now);
             // 一次性任务跑完/过了生效窗口 → 没有未来时刻可恢复,响亮拒绝而不是留个假 Ready
-            AdminException.ThrowIf(entity.NextRunTime is null, ErrorCode.JobStatusConflict);
-            entity.Status = JobStatus.Ready;
-            entity.ConsecutiveErrors = 0;
+            AdminException.ThrowIf(next is null, ErrorCode.JobStatusConflict);
+            var ready = JobStatus.Ready;
+            var update = db.Updateable<SysJob>()
+                .SetColumns(j => j.Status == ready)
+                .SetColumns(j => j.NextRunTime == next)
+                .SetColumns(j => j.ConsecutiveErrors == 0)
+                .SetColumns(j => j.UpdateTime == now);
+            if (uid is { } userId) update = update.SetColumns(j => j.UpdateUserId == userId);
+            await update.Where(j => j.Id == id).ExecuteCommandAsync();
         }
         else
         {
-            entity.Status = JobStatus.Paused;
-            entity.NextRunTime = null;   // 异常态不留下次时刻(§2.2)
+            var paused = JobStatus.Paused;
+            DateTime? clearNext = null;   // 异常态不留下次时刻(§2.2)
+            var update = db.Updateable<SysJob>()
+                .SetColumns(j => j.Status == paused)
+                .SetColumns(j => j.NextRunTime == clearNext)
+                .SetColumns(j => j.UpdateTime == now);
+            if (uid is { } userId) update = update.SetColumns(j => j.UpdateUserId == userId);
+            await update.Where(j => j.Id == id).ExecuteCommandAsync();
         }
-        await jobs.UpdateAsync(entity);
         await events.PublishAsync(new JobChangedEvent(id));
     }
 
@@ -217,7 +233,11 @@ public class JobService(
 
     /// <inheritdoc />
     public virtual IReadOnlyList<string> ListHandlers() =>
-        handlers.Select(h => h.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        handlers.Select(h => h.Name)
+            .Where(name => name != typeof(HttpAdminJob).FullName && name != typeof(SqlAdminJob).FullName)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
 
     /// <inheritdoc />
     public virtual async Task<JobDashboardOutput> GetDashboardAsync()
@@ -225,28 +245,18 @@ public class JobService(
         var now = Now;
         var today = now.Date;
         var since = today.AddDays(-13);
+        var aliveSince = now.AddSeconds(-options.LeaseSeconds * 2);
 
-        var recent = await db.Queryable<SysJobLog>()
-            .Where(l => l.StartTime >= since)
-            .Select(l => new { l.StartTime, l.RunStatus, l.EndTime })
-            .ToListAsync();
+        var trend = await QueryTrendAsync(since, today);
         var allJobs = await jobs.AsQueryable().Select(j => new { j.Id, j.Name, j.Status, j.NextRunTime }).ToListAsync();
         var nodes = await db.Queryable<SysJobNode>().OrderBy(n => n.NodeName).ToListAsync();
         var leader = await db.Queryable<SysJobLock>().Where(l => l.Id == SysJobLock.SingletonId).FirstAsync();
-
-        static bool IsFailure(JobRunStatus status) => status is JobRunStatus.Failed or JobRunStatus.Timeout;
-        var trend = Enumerable.Range(0, 14)
-            .Select(offset => since.AddDays(offset))
-            .Select(day => new JobTrendPoint(
-                day.ToString("yyyy-MM-dd"),
-                recent.Count(l => l.StartTime.Date == day && l.RunStatus == JobRunStatus.Success),
-                recent.Count(l => l.StartTime.Date == day && IsFailure(l.RunStatus))))
-            .ToList();
+        var todayPoint = trend.Count > 0 ? trend[^1] : new JobTrendPoint(today.ToString("yyyy-MM-dd"), 0, 0);
 
         return new JobDashboardOutput
         {
-            TodaySuccess = recent.Count(l => l.StartTime.Date == today && l.RunStatus == JobRunStatus.Success),
-            TodayFailed = recent.Count(l => l.StartTime.Date == today && IsFailure(l.RunStatus)),
+            TodaySuccess = todayPoint.Success,
+            TodayFailed = todayPoint.Failed,
             Running = await db.Queryable<SysJobLog>().Where(l => l.EndTime == null).CountAsync(),
             TotalJobs = allJobs.Count,
             StatusCounts = Enum.GetValues<JobStatus>().ToDictionary(s => s.ToString(), s => allJobs.Count(j => j.Status == s)),
@@ -256,12 +266,59 @@ public class JobService(
                 .Take(10)
                 .Select(j => new JobUpcomingItem(j.Id, j.Name, j.NextRunTime!.Value))
                 .ToList(),
-            Nodes = nodes.Select(n => new JobNodeItem(
-                    n.NodeName, n.HostName,
-                    leader is not null && leader.OwnerNodeName == n.NodeName && leader.LeaseUntil >= now,
-                    n.LastHeartbeat, n.WorkerId, n.Pid))
+            Nodes = nodes.Select(n =>
+                {
+                    var isOnline = n.LastHeartbeat > aliveSince;
+                    var isLeader = isOnline && leader is not null && leader.OwnerNodeName == n.NodeName && leader.LeaseUntil >= now;
+                    return new JobNodeItem(n.NodeName, n.HostName, isLeader, n.LastHeartbeat, n.WorkerId, n.Pid, isOnline);
+                })
                 .ToList(),
         };
+    }
+
+    /// <summary>
+    /// 近 14 日成败趋势聚合:走标准 ANSI SQL <c>SUM(CASE WHEN ...)</c> 单行条件计数,
+    /// 四库(SQLite/MySQL/SqlServer/PostgreSQL)零日期函数方言差,且全程命中覆盖索引 <c>idx_sys_job_log_start_status</c>,
+    /// 避免在高频任务场景下把数十万行日志拉回进程内存做多遍枚举。
+    /// </summary>
+    protected virtual async Task<IReadOnlyList<JobTrendPoint>> QueryTrendAsync(DateTime since, DateTime today)
+    {
+        var sqlBuilder = db.Queryable<SysJobLog>().SqlBuilder;
+        var table = sqlBuilder.GetTranslationTableName(db.EntityMaintenance.GetEntityInfo<SysJobLog>().DbTableName);
+        var startCol = sqlBuilder.GetTranslationColumnName(nameof(SysJobLog.StartTime));
+        var statusCol = sqlBuilder.GetTranslationColumnName(nameof(SysJobLog.RunStatus));
+
+        var parameters = new List<SugarParameter>(30)
+        {
+            new("@since", since),
+            new("@until", today.AddDays(1)),
+        };
+        var projections = new List<string>(28);
+        for (var i = 0; i < 14; i++)
+        {
+            var startParam = $"@s{i:D2}";
+            var endParam = $"@e{i:D2}";
+            var dayStart = since.AddDays(i);
+            parameters.Add(new SugarParameter(startParam, dayStart));
+            parameters.Add(new SugarParameter(endParam, dayStart.AddDays(1)));
+            projections.Add($"SUM(CASE WHEN {startCol} >= {startParam} AND {startCol} < {endParam} AND {statusCol} = {(int)JobRunStatus.Success} THEN 1 ELSE 0 END) AS S{i:D2}");
+            projections.Add($"SUM(CASE WHEN {startCol} >= {startParam} AND {startCol} < {endParam} AND {statusCol} IN ({(int)JobRunStatus.Failed}, {(int)JobRunStatus.Timeout}) THEN 1 ELSE 0 END) AS F{i:D2}");
+        }
+
+        var sql = $"SELECT {string.Join(", ", projections)} FROM {table} WHERE {startCol} >= @since AND {startCol} < @until AND {statusCol} IN ({(int)JobRunStatus.Success}, {(int)JobRunStatus.Failed}, {(int)JobRunStatus.Timeout})";
+        var dt = await db.Ado.GetDataTableAsync(sql, parameters);
+        var row = dt.Rows.Count > 0 ? dt.Rows[0] : null;
+        static int ReadInt(System.Data.DataRow? r, int col) => r is null || r[col] is DBNull or null ? 0 : Convert.ToInt32(r[col]);
+
+        var trend = new List<JobTrendPoint>(14);
+        for (var i = 0; i < 14; i++)
+        {
+            trend.Add(new JobTrendPoint(
+                since.AddDays(i).ToString("yyyy-MM-dd"),
+                ReadInt(row, i * 2),
+                ReadInt(row, i * 2 + 1)));
+        }
+        return trend;
     }
 
     /// <summary>取任务,不存在抛 <see cref="ErrorCode.JobNotFound"/>。</summary>
@@ -300,6 +357,7 @@ public class JobService(
         entity.TriggerKind = input.TriggerKind;
         entity.MisfireStrategy = input.MisfireStrategy;
         entity.ConcurrencyMode = input.ConcurrencyMode;
+        entity.LogMode = Enum.IsDefined(input.LogMode) ? input.LogMode : JobLogMode.Always;
         entity.TimeoutSeconds = Math.Max(0, input.TimeoutSeconds);
         entity.RetryCount = Math.Max(0, input.RetryCount);
         entity.RetryIntervalSeconds = Math.Max(0, input.RetryIntervalSeconds);
@@ -357,17 +415,15 @@ public class JobService(
     private string ValidateCompiledHandler(string handlerName)
     {
         AdminException.ThrowIf(string.IsNullOrWhiteSpace(handlerName), ErrorCode.JobHandlerNotFound);
-        AdminException.ThrowIf(
-            !ListHandlers().Contains(handlerName, StringComparer.Ordinal),
-            ErrorCode.JobHandlerNotFound,
-            new Dictionary<string, object?> { ["handlerName"] = handlerName });
-        // 内置的 HTTP/SQL 处理器也在 IAdminJob 清单里,选 Compiled + 填它们的类型全名就能整体跳过
-        // 入库侧的围栏与 SQL 总闸(执行侧还拦得住,但纵深从两层掉到一层,且 47009/47008 保存时不报)。
-        // 内置载荷只能经对应的 HandlerKind 选。
+        // 内置的 HTTP/SQL 处理器只能经对应的 HandlerKind 选;先拦冒充再查清单,保持 47011 错误码契约不变。
         AdminException.ThrowIf(
             handlerName == typeof(HttpAdminJob).FullName || handlerName == typeof(SqlAdminJob).FullName,
             ErrorCode.JobPropsInvalid,
             new Dictionary<string, object?> { ["key"] = "handlerName" });
+        AdminException.ThrowIf(
+            !ListHandlers().Contains(handlerName, StringComparer.Ordinal),
+            ErrorCode.JobHandlerNotFound,
+            new Dictionary<string, object?> { ["handlerName"] = handlerName });
         return handlerName;
     }
 

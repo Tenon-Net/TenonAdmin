@@ -67,6 +67,22 @@ public class WorkerSetupTests
             Assert.Equal(0, assignment.WorkerId);
             Assert.NotNull(assignment.Lease);
             Assert.True(host.Services.GetRequiredService<IIdGenerator>().NextId() > 0);
+
+            // 同机第二个未配 WorkerId 的进程领到 1 号槽时,调度器与执行器 NodeName 必须跟着变成 #1,
+            // 不能因 AdminIdOptions.WorkerId 仍为 null 而退回 #0 与首进程撞名(会导致双主 + 误杀在跑长任务)。
+            var builder2 = Host.CreateApplicationBuilder();
+            builder2.Configuration.AddInMemoryCollection(settings);
+            builder2.Services.AddTenonAdminWorker(builder2.Configuration);
+            using var host2 = builder2.Build();
+            var assignment2 = host2.Services.GetRequiredService<WorkerIdAssignment>();
+            var scheduler1 = host.Services.GetRequiredService<JobSchedulerService>();
+            var scheduler2 = host2.Services.GetRequiredService<JobSchedulerService>();
+            var executor2 = host2.Services.GetRequiredService<JobExecutor>();
+
+            Assert.Equal(1, assignment2.WorkerId);
+            Assert.Equal($"{Environment.MachineName}#0", scheduler1.NodeName);
+            Assert.Equal($"{Environment.MachineName}#1", scheduler2.NodeName);
+            Assert.Equal($"{Environment.MachineName}#1", executor2.NodeName);
         }
 
         TestDb.Cleanup(dbFile, dbFile);
@@ -105,6 +121,7 @@ public class WorkerSetupTests
     [InlineData("ReloadSeconds", "0")]
     [InlineData("MisfireThresholdSeconds", "0")]
     [InlineData("MaxConcurrentRuns", "0")]
+    [InlineData("KillPollSeconds", "0")]
     public void Worker_with_non_positive_job_option_throws(string key, string value)
     {
         var settings = Baseline("ignored.db");
