@@ -128,6 +128,7 @@ function normalizePreview(raw: ImportPreview): ImportPreview {
     columnErrors: (raw.columnErrors ?? []).map((e) => ({
       columnKey: e.columnKey,
       code: Number(e.code),
+      msgKey: e.msgKey ?? undefined,
       args: e.args,
     })),
   }
@@ -140,6 +141,7 @@ function normalizeRow(r: ImportRow): ImportRow {
     errors: (r.errors ?? []).map((e) => ({
       columnKey: e.columnKey,
       code: Number(e.code),
+      msgKey: e.msgKey ?? undefined,
       args: e.args,
     })),
   }

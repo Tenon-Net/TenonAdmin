@@ -59,6 +59,25 @@ export function translateError(err: unknown): string {
     if (key && te(key)) return t(key)
     return t('error._fallback')
   }
+  if (
+    err != null &&
+    typeof err === 'object' &&
+    !(err instanceof Error) &&
+    !(err instanceof ApiError) &&
+    'code' in err &&
+    typeof (err as { code?: unknown }).code === 'number'
+  ) {
+    const ce = err as { code: number; msgKey?: string | null; args?: Record<string, unknown> | null }
+    const params = toI18nArgs(ce.args ?? undefined)
+    if (ce.msgKey && te(ce.msgKey)) {
+      return params ? t(ce.msgKey, params) : t(ce.msgKey)
+    }
+    const key = CODE_MSG_KEY[ce.code]
+    if (key && te(key)) {
+      return params ? t(key, params) : t(key)
+    }
+    return t('error._fallback')
+  }
   if (err instanceof ApiError) {
     const reason = typeof err.args?.reason === 'string' ? err.args.reason : ''
     const issueKey = reason ? `workflow.designer.issue.${reason}` : ''

@@ -19,6 +19,13 @@ describe('translateError', () => {
     expect(translateError(46001)).toContain('Excel')
   })
 
+  it('CellError 对象优先按 msgKey 查 i18n(覆盖提交期非 46xxx 码),缺省回落 code', () => {
+    expect(
+      translateError({ columnKey: 'Account', code: 42029, msgKey: 'error.user.cannotOperateSelf' }),
+    ).toBe('不能对自己执行此操作')
+    expect(translateError({ columnKey: 'Account', code: 46005 })).toBe('该单元格为必填项')
+  })
+
   it('msgKey 未命中但有 message → message,普通 Error → message', () => {
     const withUnknownKey = new ApiError(99999, 'error.does.not.exist', undefined, 'fallback message text')
     expect(translateError(withUnknownKey)).toBe('fallback message text')

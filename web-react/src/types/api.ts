@@ -532,10 +532,11 @@ export interface ExportColumnDef {
   defaultSelected?: boolean
 }
 
-/** 单元格级错误:只带码,文案由前端 translateError(code) 渲染(设计 §13.2)。 */
+/** 单元格级错误:只带码与语义 msgKey,文案由前端 translateError(err) 渲染(设计 §13.2)。 */
 export interface CellError {
   columnKey: string
   code: number
+  msgKey?: string | null
   args?: Record<string, unknown> | null
 }
 

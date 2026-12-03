@@ -38,10 +38,10 @@ function makeApi(over: Partial<ImportWizardApi> = {}): ImportWizardApi {
   }
 }
 
-function mount(api: ImportWizardApi = makeApi()) {
+function mount(api: ImportWizardApi = makeApi(), extra: Partial<Parameters<typeof ImportWizard>[0]> = {}) {
   render(
     <AntdApp>
-      <ImportWizard open onOpenChange={vi.fn()} api={api} />
+      <ImportWizard open onOpenChange={vi.fn()} api={api} {...extra} />
     </AntdApp>,
   )
   return api
@@ -96,6 +96,51 @@ describe('ImportWizard', () => {
       const errCell = document.querySelector('.import-cell--error') as HTMLElement | null
       expect(errCell).toBeTruthy()
       expect(errCell!.style.background).toContain('var(--color-danger-bg)')
+    })
+  })
+
+  it('重验期间锁定表格输入框，支持自定义标题，且跳过策略下不把已存在行导出到错误报告', async () => {
+    let resolveValidate!: (v: ImportPreview) => void
+    const dupOnly = emptyPreview({
+      rows: [
+        {
+          index: 1,
+          cells: { Account: 'a1', Name: 'Alice' },
+          errors: [{ columnKey: 'Account', code: 46010, msgKey: 'error.import.duplicateInDb' }],
+        },
+      ],
+    })
+    const api = makeApi({
+      preview: vi.fn().mockResolvedValue(dupOnly),
+      validate: vi.fn(() => new Promise<ImportPreview>((r) => { resolveValidate = r })),
+    })
+    mount(api, { title: '导入客户' })
+    expect(screen.getByText('导入客户')).toBeTruthy()
+
+    const file = new File(['xlsx'], 't.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }))
+    await waitFor(() => expect(api.preview).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '重新校验' })).toBeTruthy())
+
+    // 仅已存在行在默认 Skip 策略下不触发错误报告下载
+    fireEvent.click(screen.getByRole('button', { name: '下载错误报告' }))
+    expect(api.errorReport).not.toHaveBeenCalled()
+
+    // 重验期间禁用表格内输入框,防止飞行中修改被覆盖
+    fireEvent.click(screen.getByRole('button', { name: '重新校验' }))
+    await waitFor(() => {
+      const textInput = document.querySelector('.import-cell input') as HTMLInputElement
+      expect(textInput.disabled).toBe(true)
+    })
+    resolveValidate(dupOnly)
+    await waitFor(() => {
+      const textInput = document.querySelector('.import-cell input') as HTMLInputElement
+      expect(textInput.disabled).toBe(false)
     })
   })
 })

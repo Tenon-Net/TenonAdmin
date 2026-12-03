@@ -35,6 +35,8 @@ export interface ImportWizardProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   api: ImportWizardApi
+  /** 弹窗标题;缺省回落 import.wizardTitle(方便业务实体复用向导) */
+  title?: string
   /** 模板下载默认文件名 */
   templateFileName?: string
   /** 错误报告默认文件名 */
@@ -59,6 +61,7 @@ export function ImportWizard({
   open,
   onOpenChange,
   api,
+  title,
   templateFileName = 'import-template.xlsx',
   errorReportFileName = 'import-errors.xlsx',
   onDone,
@@ -129,6 +132,7 @@ export function ImportWizard({
   }
 
   const onDownloadTemplate = async () => {
+    if (loading) return
     setLoading(true)
     try {
       const blob = await api.downloadTemplate()
@@ -142,6 +146,7 @@ export function ImportWizard({
 
   /** ①→②:带文件预览(mapping 空 = 服务端自动匹配) */
   const goMapping = async () => {
+    if (loading) return
     if (!file) {
       message.warning(t('import.needFile'))
       return
@@ -166,7 +171,7 @@ export function ImportWizard({
 
   /** ②→③:按用户调整后的映射重新预览 */
   const goPreview = async () => {
-    if (!file) return
+    if (loading || !file) return
     const map: Record<string, string> = {}
     for (const [h, k] of Object.entries(mapping)) {
       if (k) map[h] = k
@@ -183,30 +188,42 @@ export function ImportWizard({
     }
   }
 
-  const targetColumnOptions = useMemo(
-    () => [
-      { label: t('import.unmap'), value: '' },
-      ...columns.map((c) => ({
-        label: c.required ? `${c.title} *` : c.title,
-        value: c.key,
-      })),
-    ],
-    [columns, t],
+  /** 返回某文件表头可选的目标列:已被其他表头占用的列置灰,防止双列映射同一字段。 */
+  const targetOptionsFor = useCallback(
+    (currentHeader: string) => {
+      const usedByOthers = new Set<string>()
+      for (const [h, k] of Object.entries(mapping)) {
+        if (h !== currentHeader && k) usedByOthers.add(k)
+      }
+      return [
+        { label: t('import.unmap'), value: '', disabled: false },
+        ...columns.map((c) => ({
+          label: c.required ? `${c.title} *` : c.title,
+          value: c.key,
+          disabled: usedByOthers.has(c.key),
+        })),
+      ]
+    },
+    [columns, mapping, t],
   )
 
-  const setCell = (rowIndex: number, key: string, value: string | null) => {
-    setRows((prev) =>
-      prev.map((r) => {
-        if (r.index !== rowIndex) return r
-        return {
-          ...r,
-          cells: { ...r.cells, [key]: value },
-          // 就地改后清该列旧错误,等重验;否则红底会误导
-          errors: r.errors.filter((e) => e.columnKey !== key),
-        }
-      }),
-    )
-  }
+  const setCell = useCallback(
+    (rowIndex: number, key: string, value: string | null) => {
+      if (loading) return
+      setRows((prev) =>
+        prev.map((r) => {
+          if (r.index !== rowIndex) return r
+          return {
+            ...r,
+            cells: { ...r.cells, [key]: value },
+            // 就地改后清该列旧错误,等重验;否则红底会误导
+            errors: r.errors.filter((e) => e.columnKey !== key),
+          }
+        }),
+      )
+    },
+    [loading],
+  )
 
   const displayRows = useMemo(
     () => (onlyErrors ? rows.filter((r) => hardErrorsOf(r).length > 0) : rows),
@@ -229,13 +246,16 @@ export function ImportWizard({
         key: col.key,
         minWidth: 120,
         render: (_, row) => {
-          const err = row.errors.find((e) => e.columnKey === col.key)
-          // 「已存在」在跳过/覆盖策略下不算错:走警示底色,输入框也不置 error 态
-          const soft = err !== undefined && !isHard(err)
+          const errs = row.errors.filter((e) => e.columnKey === col.key)
+          const hardErrs = errs.filter(isHard)
+          const hasErr = errs.length > 0
+          // 同格存在硬错误时优先标红;仅剩「已存在」且在跳过/覆盖策略下才走警示底色
+          const soft = hasErr && hardErrs.length === 0
           const val = row.cells[col.key] ?? null
           const editor = col.dictTypeCode ? (
             <DictSelect
               typeCode={col.dictTypeCode}
+              disabled={loading}
               value={val ?? undefined}
               allowClear={!col.required}
               size="small"
@@ -244,30 +264,34 @@ export function ImportWizard({
               // 只在向导关掉,不动共用的 DictSelect —— 普通表单里下拉够宽,跟随反而更整齐。
               popupMatchSelectWidth={false}
               style={{ width: '100%' }}
-              status={err && !soft ? 'error' : undefined}
+              status={hasErr && !soft ? 'error' : undefined}
               onChange={(v) => setCell(row.index, col.key, (v as string | null) ?? null)}
             />
           ) : (
             <Input
               value={val ?? ''}
               size="small"
-              status={err && !soft ? 'error' : undefined}
+              disabled={loading}
+              status={hasErr && !soft ? 'error' : undefined}
               onChange={(e) => setCell(row.index, col.key, e.target.value)}
             />
           )
           const cell = (
             <div
               className={
-                !err ? 'import-cell' : soft ? 'import-cell import-cell--dup' : 'import-cell import-cell--error'
+                !hasErr ? 'import-cell' : soft ? 'import-cell import-cell--dup' : 'import-cell import-cell--error'
               }
-              style={!err ? cellWrap : soft ? cellDupWrap : cellErrorWrap}
+              style={!hasErr ? cellWrap : soft ? cellDupWrap : cellErrorWrap}
             >
               {editor}
             </div>
           )
-          if (!err) return cell
+          if (!hasErr) return cell
+          const tip = soft
+            ? t(`import.dupHint.${strategy}`)
+            : hardErrs.map((e) => translateError(e)).join('\n')
           return (
-            <Tooltip title={soft ? t(`import.dupHint.${strategy}`) : translateError(err.code)}>{cell}</Tooltip>
+            <Tooltip title={<span style={{ whiteSpace: 'pre-line' }}>{tip}</span>}>{cell}</Tooltip>
           )
         },
       })
@@ -290,7 +314,7 @@ export function ImportWizard({
             </Tooltip>
           )
         }
-        const tip = hard.map((e) => `${e.columnKey}: ${translateError(e.code)}`).join('\n')
+        const tip = hard.map((e) => `${e.columnKey}: ${translateError(e)}`).join('\n')
         return (
           <Tooltip title={<span style={{ whiteSpace: 'pre-line' }}>{tip}</span>}>
             <Tag color="error">{t('import.errorCount', { n: hard.length })}</Tag>
@@ -299,9 +323,10 @@ export function ImportWizard({
       },
     })
     return cols
-  }, [columns, t, strategy, isHard, hardErrorsOf])
+  }, [columns, t, strategy, isHard, hardErrorsOf, loading, setCell])
 
   const revalidate = async () => {
+    if (loading) return
     // 变异判据:请求必须带 rows;空数组也是明确失败路径(服务端会返回 0 行)
     setLoading(true)
     try {
@@ -326,6 +351,7 @@ export function ImportWizard({
   }
 
   const doCommit = async () => {
+    if (loading) return
     setLoading(true)
     try {
       const result = await api.commit(rows, strategy)
@@ -341,7 +367,7 @@ export function ImportWizard({
 
   /** ④ 失败行接回 ③ 继续改 */
   const backToEditFailures = () => {
-    if (!commitResult) return
+    if (loading || !commitResult) return
     setRows(
       commitResult.failures.map((r) => ({
         index: r.index,
@@ -355,10 +381,11 @@ export function ImportWizard({
   }
 
   const downloadErrorReport = async () => {
+    if (loading) return
     const source =
       step === 3 && commitResult
         ? commitResult.failures
-        : rows.filter((r) => r.errors.length > 0)
+        : rows.filter((r) => hardErrorsOf(r).length > 0)
     if (source.length === 0) {
       message.warning(t('import.noErrorRows'))
       return
@@ -398,6 +425,7 @@ export function ImportWizard({
         <Upload.Dragger
           fileList={fileList}
           maxCount={1}
+          disabled={loading}
           accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           beforeUpload={(f) => {
             setFile(f)
@@ -432,7 +460,7 @@ export function ImportWizard({
             type="warning"
             showIcon
             style={{ marginBottom: 12 }}
-            title={columnErrors.map((e) => `${e.columnKey}: ${translateError(e.code)}`).join('; ')}
+            title={columnErrors.map((e) => `${e.columnKey}: ${translateError(e)}`).join('; ')}
           />
         )}
         <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
@@ -442,15 +470,16 @@ export function ImportWizard({
           <span>{t('import.fileHeader')}</span>
           <span>{t('import.targetColumn')}</span>
         </div>
-        {headers.map((hdr) => (
-          <div key={hdr} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'center', marginBottom: 8 }}>
+        {headers.map((hdr, idx) => (
+          <div key={`${idx}-${hdr}`} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'center', marginBottom: 8 }}>
             <span title={hdr} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 13 }}>
               {hdr}
             </span>
             <Select
               size="small"
+              disabled={loading}
               value={mapping[hdr] ?? ''}
-              options={targetColumnOptions}
+              options={targetOptionsFor(hdr)}
               onChange={(v) => setMapping((m) => ({ ...m, [hdr]: v }))}
               popupMatchSelectWidth={false}
             />
@@ -468,7 +497,7 @@ export function ImportWizard({
               {duplicateRows > 0 ? ` ${t('import.summaryDup', { n: duplicateRows })}` : ''}
             </Typography.Text>
             <Space size={4}>
-              <Switch size="small" checked={onlyErrors} onChange={setOnlyErrors} />
+              <Switch size="small" checked={onlyErrors} disabled={loading} onChange={setOnlyErrors} />
               <Typography.Text type="secondary">{t('import.onlyErrors')}</Typography.Text>
             </Space>
           </Space>
@@ -479,7 +508,7 @@ export function ImportWizard({
         <Table<ImportRow>
           size="small"
           bordered
-          pagination={false}
+          pagination={{ defaultPageSize: 50, showSizeChanger: true, pageSizeOptions: ['20', '50', '100'] }}
           rowKey={(r) => r.index}
           columns={previewColumns}
           dataSource={displayRows}
@@ -487,7 +516,7 @@ export function ImportWizard({
         />
         <div style={{ marginTop: 16, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           <Typography.Text strong style={{ marginRight: 12 }}>{t('import.strategy')}</Typography.Text>
-          <Radio.Group value={strategy} onChange={(e) => setStrategy(e.target.value)} name="dup-strategy">
+          <Radio.Group value={strategy} disabled={loading} onChange={(e) => setStrategy(e.target.value)} name="dup-strategy">
             <Space>
               <Radio value={DuplicateStrategy.Skip}>{t('import.strategySkip')}</Radio>
               <Radio value={DuplicateStrategy.Overwrite}>{t('import.strategyOverwrite')}</Radio>
@@ -518,7 +547,7 @@ export function ImportWizard({
         )}
         {commitResult && commitResult.failed > 0 && (
           <Space style={{ marginTop: 16 }}>
-            <Button type="primary" danger onClick={backToEditFailures}>
+            <Button type="primary" danger disabled={loading} onClick={backToEditFailures}>
               {t('import.editFailures')}
             </Button>
             <Button loading={loading} onClick={downloadErrorReport} icon={<AppIcon icon="ph:download-simple" size={16} />}>
@@ -566,7 +595,7 @@ export function ImportWizard({
   return (
     <Modal
       open={open}
-      title={t('import.wizardTitle')}
+      title={title ?? t('import.wizardTitle')}
       width="min(1100px, 96vw)"
       onCancel={close}
       mask={{ closable: !loading }}
