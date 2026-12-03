@@ -150,14 +150,19 @@ public class SampleDocController(
             return profile.Columns.Where(c => c.DefaultSelected).ToList();
 
         var keys = columnsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        AdminException.ThrowIf(keys.Length == 0, ErrorCode.ExportColumnInvalid,
+            new Dictionary<string, object?> { ["column"] = columnsCsv });
+
         var byKey = profile.Columns.ToDictionary(c => c.Key, StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new List<ExportColumn>(keys.Length);
         foreach (var key in keys)
         {
             AdminException.ThrowIf(!byKey.TryGetValue(key, out var col),
                 ErrorCode.ExportColumnInvalid,
                 new Dictionary<string, object?> { ["column"] = key });
-            result.Add(col!);
+            if (seen.Add(col!.Key))
+                result.Add(col);
         }
         return result;
     }
@@ -240,7 +245,7 @@ public class SampleDocImportProfile(
         if (overwrite)
         {
             var existing = await repo.GetFirstAsync(d => d.Code == code)
-                ?? throw new AdminException(ErrorCode.NotFound);
+                ?? throw new AdminException(ErrorCode.ImportCellRefNotFound);
             await docs.UpdateAsync(existing.Id, new UpdateSampleDocInput
             {
                 Title = title,
@@ -312,6 +317,7 @@ public class SampleDocImportController(
             SheetName = "Data",
             Columns = importProfile.Columns,
             DictOptions = dictOptions,
+            MaxRows = excel.MaxImportRows,
         }, cancellationToken);
 
         return File(stream, XlsxContentType, "sample-doc-import-template.xlsx");
@@ -331,8 +337,22 @@ public class SampleDocImportController(
         IReadOnlyDictionary<string, string>? map = null;
         if (!string.IsNullOrWhiteSpace(mapping))
         {
-            map = JsonSerializer.Deserialize<Dictionary<string, string>>(mapping)
-                  ?? new Dictionary<string, string>();
+            Dictionary<string, string?>? parsed;
+            try
+            {
+                parsed = JsonSerializer.Deserialize<Dictionary<string, string?>>(mapping);
+            }
+            catch (JsonException)
+            {
+                throw new AdminException(ErrorCode.ImportCellFormatInvalid);
+            }
+            var clean = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (parsed is not null)
+            {
+                foreach (var (hdr, key) in parsed)
+                    if (!string.IsNullOrWhiteSpace(key)) clean[hdr] = key.Trim();
+            }
+            map = clean;
         }
 
         // Copy to a seekable memory stream so the runner can read headers before data rows
