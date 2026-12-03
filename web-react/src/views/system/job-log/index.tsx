@@ -2,7 +2,7 @@
 // 从任务页「记录」带 jobId 进来:读 URL 查询串做任务筛选的初始值(任务页跳转前先 refreshTab 重挂本页,
 // 所以缓存页签复用时初始值也拿得到新 jobId)。行 endTime 为空 = 运行中(任务无 Running 态,全靠此行推导)。
 import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { App, Button, Descriptions, Drawer, InputNumber, Space, Table, Tag, Typography } from 'antd'
+import { App, Button, Checkbox, Descriptions, Drawer, InputNumber, Space, Table, Tag, Typography } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import type { ProColumns } from '@ant-design/pro-components'
@@ -15,7 +15,7 @@ import { useConfirm } from '@/hooks/useConfirm'
 import { useHasPerm } from '@/stores/auth'
 import { jobApi } from '@/api'
 import { translateError } from '@/utils/error'
-import type { SysJobLog } from '@/types/api'
+import type { ApiId, SysJobLog } from '@/types/api'
 
 const preStyle: CSSProperties = {
   margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all',
@@ -70,16 +70,20 @@ export default function JobLogPage() {
   }, [t])
 
   // fetcher 有意不 memo(ProTable 经 ref 读 request);startTime 是 dateRange 列的 [start,end] 串。
-  const fetchLogs: PageFetcher<SysJobLog> = (q) =>
-    jobApi.logPage({
+  const [activeJobId, setActiveJobId] = useState<ApiId | undefined>(initialJobId)
+  const fetchLogs: PageFetcher<SysJobLog> = (q) => {
+    const resolvedJobId = typeof q.jobId === 'number' || typeof q.jobId === 'string' ? q.jobId : undefined
+    setActiveJobId(resolvedJobId)
+    return jobApi.logPage({
       page: q.page,
       pageSize: q.pageSize,
-      jobId: typeof q.jobId === 'number' || typeof q.jobId === 'string' ? q.jobId : undefined,
+      jobId: resolvedJobId,
       runStatus: typeof q.runStatus === 'number' ? q.runStatus : undefined,
       startTime: (q.startTime as [string, string] | undefined) ?? null,
       sortField: q.sortField,
       sortOrder: q.sortOrder,
     })
+  }
 
   // ── 详情抽屉:行数据直接展示 + 拉同 fireInstanceId 的各次尝试(无专用端点,按 jobId+StartFrom 收窄后本地过滤)──
   const [detailRow, setDetailRow] = useState<SysJobLog | null>(null)
@@ -110,12 +114,20 @@ export default function JobLogPage() {
     [confirm, t, reload],
   )
 
-  // ── 清空弹窗(选 beforeDays;运行中的记录后端一律保留)──
+  // ── 清空弹窗(选 beforeDays + 可选仅清当前筛选任务;运行中的记录后端一律保留)──
   const [clearOpen, setClearOpen] = useState(false)
   const [beforeDays, setBeforeDays] = useState<number | null>(30)
+  const [clearOnlyCurrent, setClearOnlyCurrent] = useState(true)
+  const openClearModal = () => {
+    setClearOnlyCurrent(activeJobId !== undefined)
+    setClearOpen(true)
+  }
   const doClear = async () => {
     try {
-      const n = await jobApi.clearLogs({ beforeDays })
+      const n = await jobApi.clearLogs({
+        beforeDays,
+        jobId: clearOnlyCurrent && activeJobId !== undefined ? activeJobId : null,
+      })
       message.success(t('job.log.cleared', { count: n }))
       reload()
     } catch (e) {
@@ -183,7 +195,7 @@ export default function JobLogPage() {
         persistKey="sys-job-log"
         toolbar={
           <Can code="POST:/api/v1/sys/job/log/clear">
-            <Button danger onClick={() => setClearOpen(true)}>{t('job.log.clear')}</Button>
+            <Button danger onClick={openClearModal}>{t('job.log.clear')}</Button>
           </Can>
         }
       />
@@ -203,6 +215,11 @@ export default function JobLogPage() {
             <InputNumber min={1} precision={0} value={beforeDays} onChange={(v) => setBeforeDays(v == null ? null : Number(v))} style={{ width: 140 }} />
             <span>{t('job.log.daysUnit')}</span>
           </Space>
+          {activeJobId !== undefined && (
+            <Checkbox checked={clearOnlyCurrent} onChange={(e) => setClearOnlyCurrent(e.target.checked)}>
+              {t('job.log.clearCurrentJobOnly', { id: String(activeJobId) })}
+            </Checkbox>
+          )}
           <Typography.Text type="secondary">{t('job.log.beforeDaysHint')}</Typography.Text>
         </Space>
       </FormContainer>
@@ -238,12 +255,24 @@ export default function JobLogPage() {
             )}
             <div>
               <Typography.Text type="secondary">{t('job.log.attempts')}</Typography.Text>
+              {attempts.length > 1 && (
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #999)', marginTop: 2 }}>
+                  {t('job.log.attemptSelectHint')}
+                </div>
+              )}
               <Table<SysJobLog>
                 size="small"
                 rowKey="id"
                 pagination={false}
                 style={{ marginTop: 8 }}
                 dataSource={attempts}
+                onRow={(record) => ({
+                  onClick: () => setDetailRow(record),
+                  style: {
+                    cursor: 'pointer',
+                    background: record.id === detailRow.id ? 'var(--ant-color-fill-quaternary, rgba(0, 0, 0, 0.03))' : undefined,
+                  },
+                })}
                 columns={[
                   { title: t('job.log.retryIndex'), dataIndex: 'retryIndex', width: 80 },
                   { title: t('job.log.startTime'), dataIndex: 'startTime', render: (v: string) => fmtTime(v) },

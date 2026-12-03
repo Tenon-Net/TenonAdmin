@@ -9950,6 +9950,8 @@ export interface components {
             misfireStrategy?: components["schemas"]["JobMisfireStrategy"];
             /** @description 并发模式 */
             concurrencyMode?: components["schemas"]["JobConcurrencyMode"];
+            /** @description 执行记录留存策略(默认全部记录;轮询类任务可选空拍不记或仅记异常) */
+            logMode?: components["schemas"]["JobLogMode"];
             /**
              * Format: int32
              * @description 执行超时(秒,0=不限)
@@ -9990,9 +9992,15 @@ export interface components {
              */
             jobId?: null | number | string;
         };
+        /**
+         * @description 执行记录留存策略(`sys_job.LogMode`):兼顾低频运维审计与高频队列轮询降噪。
+         *     运行期仍先插未闭合 Running 行以维持跨节点 SerialSkip 与 KillRequested 语义;
+         *     收尾时按本策略决定保留闭合行或直接移除空拍/成功临时行。手动触发(Manual)一律保留以便界面排障。
+         */
+        JobLogMode: number;
         /** @description 错过(misfire)处理策略:到期时刻迟到超过 MisfireThresholdSeconds 才触发本策略 */
         JobMisfireStrategy: number;
-        /** @description 集群节点一行 */
+        /** @description 集群节点一行(IsOnline 由心跳是否在 `2×LeaseSeconds` 窗口内判定) */
         JobNodeItem: {
             nodeName: string;
             hostName: string;
@@ -10003,6 +10011,8 @@ export interface components {
             workerId: number | string;
             /** Format: int32 */
             pid: number | string;
+            /** @default true */
+            isOnline: boolean;
         };
         /** @description 单次执行结果(`sys_job_log.RunStatus`) */
         JobRunStatus: number;
@@ -13680,6 +13690,8 @@ export interface components {
             endTime?: null | string;
             misfireStrategy?: components["schemas"]["JobMisfireStrategy"];
             concurrencyMode?: components["schemas"]["JobConcurrencyMode"];
+            /** @description 执行记录留存策略:0=全部记录(默认)/1=空拍不记/2=仅记异常。`DefaultValue="0"` 保证存量表升级三步补列四库兼容。 */
+            logMode?: components["schemas"]["JobLogMode"];
             status?: components["schemas"]["JobStatus"];
             /**
              * Format: date-time

@@ -24,10 +24,11 @@ export default function JobMonitorPage() {
   const [now, setNow] = useState(() => Date.now())
   const active = useCachedPageActive()
 
-  // 15s 轮询;组件卸载清定时器 + alive 旗标掐掉迟到的 setState。
+  // 15s 串行轮询(前一次完成后再排下一次,慢查询不堆积重叠请求);失活/卸载清定时器并忽略迟到响应。
   useEffect(() => {
     if (!active) return
     let alive = true
+    let timer: ReturnType<typeof setTimeout> | null = null
     const load = async () => {
       try {
         const d = await jobApi.dashboard()
@@ -36,13 +37,14 @@ export default function JobMonitorPage() {
         setNow(Date.now()) // 心跳相对时长以本次刷新时刻为基准
       } catch (e) {
         if (alive) message.error({ content: translateError(e), key: 'job-monitor' })
+      } finally {
+        if (alive) timer = setTimeout(() => void load(), 15_000)
       }
     }
     void load()
-    const timer = setInterval(() => void load(), 15_000)
     return () => {
       alive = false
-      clearInterval(timer)
+      if (timer !== null) clearTimeout(timer)
     }
   }, [active, message])
 
@@ -96,7 +98,10 @@ export default function JobMonitorPage() {
             <div style={metric}>{data ? data.totalJobs : '—'}</div>
             <div style={sub}>
               {t('job.status.ready')} {sc.Ready ?? 0} · {t('job.status.paused')} {sc.Paused ?? 0} · {t('job.status.completed')}{' '}
-              {sc.Completed ?? 0} · {t('job.status.panic')} {sc.Panic ?? 0}
+              {sc.Completed ?? 0} ·{' '}
+              <span style={(sc.Panic ?? 0) > 0 ? { color: 'var(--color-danger, #d03050)', fontWeight: 600 } : undefined}>
+                {t('job.status.panic')} {sc.Panic ?? 0}
+              </span>
             </div>
           </Card>
         </Col>
@@ -135,7 +140,11 @@ export default function JobMonitorPage() {
             { title: t('job.monitor.host'), dataIndex: 'hostName', ellipsis: true },
             {
               title: t('job.monitor.role'), dataIndex: 'isLeader', width: 110,
-              render: (v: boolean) => (v ? <Tag color="processing">leader</Tag> : <Tag>standby</Tag>),
+              render: (_: boolean, r: JobNodeItem) => {
+                if (r.isLeader) return <Tag color="processing">{t('job.monitor.leader')}</Tag>
+                if (r.isOnline === false) return <Tag color="warning">{t('job.monitor.offline')}</Tag>
+                return <Tag color="success">{t('job.monitor.standby')}</Tag>
+              },
             },
             { title: t('job.monitor.lastHeartbeat'), dataIndex: 'lastHeartbeat', width: 150, render: (v: string) => relTime(v) },
             { title: 'WorkerId', dataIndex: 'workerId', width: 90 },

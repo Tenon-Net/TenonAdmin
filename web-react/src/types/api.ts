@@ -603,6 +603,8 @@ export interface SysJob {
   misfireStrategy: number
   /** 并发模式:1=串行跳过 2=并行 */
   concurrencyMode: number
+  /** 日志策略:0=全部记录 1=空拍不记 2=仅记异常 */
+  logMode?: number
   /** 状态:1=Ready 2=Paused 3=Completed 4=Panic */
   status: number
   nextRunTime?: string | null
@@ -639,6 +641,7 @@ export interface JobInput {
   endTime?: string | null
   misfireStrategy: number
   concurrencyMode: number
+  logMode?: number
   timeoutSeconds: number
   retryCount: number
   retryIntervalSeconds: number
@@ -713,6 +716,7 @@ export interface JobNodeItem {
   lastHeartbeat: string
   workerId: number
   pid: number
+  isOnline?: boolean
 }
 
 /** 任务监控仪表盘(后端 JobDashboardOutput;前端 15s 轮询)。 */

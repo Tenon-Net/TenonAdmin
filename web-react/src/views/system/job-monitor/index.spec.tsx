@@ -64,4 +64,29 @@ describe('JobMonitorPage 缓存生命周期', () => {
     await act(async () => resolve({ ...DASHBOARD, todaySuccess: 99 }))
     expect(screen.queryByText('99')).toBeNull()
   })
+
+  it('慢请求未返回前不重叠发起下一轮轮询,且离线节点显示 offline 标签', async () => {
+    let resolveFirst!: (value: JobDashboard) => void
+    const request = vi.spyOn(jobApi, 'dashboard')
+      .mockImplementationOnce(() => new Promise((done) => { resolveFirst = done }))
+      .mockResolvedValue(DASHBOARD)
+
+    render(view(true))
+    expect(request).toHaveBeenCalledTimes(1)
+
+    // 即使过了 30 秒,因首轮请求仍在途,串行轮询绝不叠发第二次请求
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(request).toHaveBeenCalledTimes(1)
+
+    await act(async () => resolveFirst({
+      ...DASHBOARD,
+      nodes: [
+        { nodeName: 'stale#9', hostName: 'stale', isLeader: false, isOnline: false, lastHeartbeat: '2026-07-26T00:00:00', workerId: 9, pid: 100 },
+      ],
+    }))
+    expect(screen.getByText('offline')).toBeTruthy()
+
+    await act(() => vi.advanceTimersByTimeAsync(15_000))
+    expect(request).toHaveBeenCalledTimes(2)
+  })
 })

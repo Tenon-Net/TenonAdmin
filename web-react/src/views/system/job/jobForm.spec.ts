@@ -135,6 +135,7 @@ describe('hasAdvanced(决定编辑时高级区是否默认展开)', () => {
     expect(hasAdvanced(makeRow({ endTime: '2026-08-01T00:00:00' }))).toBe(true)
     expect(hasAdvanced(makeRow({ misfireStrategy: 2 }))).toBe(true)
     expect(hasAdvanced(makeRow({ concurrencyMode: 2 }))).toBe(true)
+    expect(hasAdvanced(makeRow({ logMode: 1 }))).toBe(true)
     expect(hasAdvanced(makeRow({ timeoutSeconds: 30 }))).toBe(true)
     expect(hasAdvanced(makeRow({ retryCount: 1 }))).toBe(true)
     expect(hasAdvanced(makeRow({ retryIntervalSeconds: 60 }))).toBe(true)
@@ -144,5 +145,10 @@ describe('hasAdvanced(决定编辑时高级区是否默认展开)', () => {
   })
   it('只动非高级字段(名称/cron/载荷)不算', () => {
     expect(hasAdvanced(makeRow({ name: '改了名', cronExpression: '0 30 * * * ?', handlerName: 'X' }))).toBe(false)
+  })
+  it('logMode 往返保留', () => {
+    const f = rowToForm(makeRow({ logMode: 2 }))
+    expect(f.logMode).toBe(2)
+    expect(formToInput(f).logMode).toBe(2)
   })
 })

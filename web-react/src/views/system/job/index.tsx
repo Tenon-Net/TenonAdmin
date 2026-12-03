@@ -62,6 +62,7 @@ export default function JobPage() {
   const [form] = Form.useForm<JobFormValues>()
   const [open, setOpen] = useState(false)
   const [editingId, setEditingId] = useState<ApiId | null>(null)
+  const [editingSystem, setEditingSystem] = useState(false)
   const triggerKind = Form.useWatch('triggerKind', form)
   const handlerKind = Form.useWatch('handlerKind', form)
 
@@ -87,6 +88,7 @@ export default function JobPage() {
 
   const openAdd = () => {
     setEditingId(null)
+    setEditingSystem(false)
     form.resetFields()
     form.setFieldsValue(blankJob())
     setSectionOpen([...DEFAULT_SECTIONS])
@@ -95,6 +97,7 @@ export default function JobPage() {
   const openEdit = useCallback(
     (r: SysJob) => {
       setEditingId(r.id)
+      setEditingSystem(r.isSystem)
       form.resetFields()
       form.setFieldsValue(rowToForm(r))
       setSectionOpen(hasAdvanced(r) ? [...DEFAULT_SECTIONS, SEC.advanced] : [...DEFAULT_SECTIONS])
@@ -129,9 +132,11 @@ export default function JobPage() {
   // 执行一次(二次确认;本机执行,不影响调度节奏)。
   const handleRun = useCallback(
     (r: SysJob) => {
-      void confirm({ content: t('job.runConfirm', { name: r.name }), action: () => jobApi.runOnce(r.id), successMsg: t('job.runStarted') })
+      confirm({ content: t('job.runConfirm', { name: r.name }), action: () => jobApi.runOnce(r.id), successMsg: t('job.runStarted') }).then(
+        (ok) => { if (ok) reload() },
+      )
     },
-    [confirm, t],
+    [confirm, t, reload],
   )
 
   // 记录:携 jobId 跳执行记录页。已开的记录页签是 KeepAlive 缓存的,先 refreshTab 换 key 重挂,
@@ -175,7 +180,7 @@ export default function JobPage() {
         render: (_, r) => <span style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 12 }}>{describeTrigger(r, t)}</span>,
       },
       {
-        title: t('common.status'), dataIndex: 'status', width: 110, valueType: 'select',
+        title: t('common.status'), dataIndex: 'status', width: 130, valueType: 'select',
         fieldProps: {
           allowClear: true,
           options: [
@@ -186,21 +191,25 @@ export default function JobPage() {
           ],
         },
         render: (_, r) => {
-          if (r.status === 4) {
-            return (
-              <Tooltip title={t('job.panicTip', { count: r.consecutiveErrors })}>
-                <Tag color="error">{t('job.status.panic')}</Tag>
-              </Tooltip>
-            )
-          }
           if (r.status === 3) return <Tag>{t('job.status.completed')}</Tag>
-          return (
+          const canToggle = has('PUT:/api/v1/sys/job/{id}/enabled')
+          const sw = (
             <StatusSwitch
               value={r.status === 1}
-              disabled={!has('PUT:/api/v1/sys/job/{id}/enabled')}
+              disabled={!canToggle}
+              confirm={(next) => (next ? null : t('job.pauseConfirm', { name: r.name }))}
               request={(next) => jobApi.setEnabled(r.id, next)}
               onChange={reload}
             />
+          )
+          if (r.status !== 4) return sw
+          return (
+            <Space size={6}>
+              {canToggle && sw}
+              <Tooltip title={t('job.panicTip', { count: r.consecutiveErrors })}>
+                <Tag color="error">{t('job.status.panic')}</Tag>
+              </Tooltip>
+            </Space>
           )
         },
       },
@@ -373,9 +382,10 @@ export default function JobPage() {
                       <Form.Item
                         name="handlerKind"
                         label={t('job.handlerKind')}
-                        extra={sqlEnabled ? undefined : t('job.form.sqlDisabledHint')}
+                        extra={editingSystem ? t('job.form.systemPayloadLocked') : sqlEnabled ? undefined : t('job.form.sqlDisabledHint')}
                       >
                         <Radio.Group
+                          disabled={editingSystem}
                           options={[
                             { label: t('job.handler.compiled'), value: 1 },
                             { label: t('job.handler.http'), value: 2 },
@@ -389,6 +399,7 @@ export default function JobPage() {
                         <Col span={24}>
                           <Form.Item name="handlerName" label={t('job.form.handlerName')} rules={[{ required: true, message: t('job.form.handlerRequired') }]}>
                             <Select
+                              disabled={editingSystem}
                               showSearch={{ optionFilterProp: 'label' }}
                               placeholder={t('job.form.handlerPlaceholder')}
                               loading={open && handlerOptions === null}
@@ -404,15 +415,19 @@ export default function JobPage() {
                                   {fields.map((field) => (
                                     <Space key={field.key} align="baseline" style={{ display: 'flex', marginBottom: 8 }}>
                                       <Form.Item name={[field.name, 'key']} noStyle>
-                                        <Input placeholder={t('job.form.propKey')} style={{ width: 160 }} />
+                                        <Input disabled={editingSystem} placeholder={t('job.form.propKey')} style={{ width: 160 }} />
                                       </Form.Item>
                                       <Form.Item name={[field.name, 'value']} noStyle>
-                                        <Input placeholder={t('job.form.propValue')} style={{ width: 240 }} />
+                                        <Input disabled={editingSystem} placeholder={t('job.form.propValue')} style={{ width: 240 }} />
                                       </Form.Item>
-                                      <Button type="link" danger size="small" onClick={() => remove(field.name)}>{t('common.delete')}</Button>
+                                      {!editingSystem && (
+                                        <Button type="link" danger size="small" onClick={() => remove(field.name)}>{t('common.delete')}</Button>
+                                      )}
                                     </Space>
                                   ))}
-                                  <Button type="dashed" block onClick={() => add({ key: '', value: '' })}>{t('job.form.addProp')}</Button>
+                                  {!editingSystem && (
+                                    <Button type="dashed" block onClick={() => add({ key: '', value: '' })}>{t('job.form.addProp')}</Button>
+                                  )}
                                 </>
                               )}
                             </Form.List>
@@ -424,12 +439,13 @@ export default function JobPage() {
                       <>
                         <Col span={24}>
                           <Form.Item name="httpUrl" label="URL" rules={[{ required: true, whitespace: true, message: t('job.form.urlRequired') }]}>
-                            <Input placeholder="https://" />
+                            <Input disabled={editingSystem} placeholder="https://" />
                           </Form.Item>
                         </Col>
                         <Col xs={24} sm={12}>
                           <Form.Item name="httpMethod" label={t('job.form.method')}>
                             <Select
+                              disabled={editingSystem}
                               style={{ width: 140 }}
                               options={['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD'].map((m) => ({ label: m, value: m }))}
                             />
@@ -437,7 +453,7 @@ export default function JobPage() {
                         </Col>
                         <Col xs={24} sm={12}>
                           <Form.Item name="httpSuccessStatuses" label={t('job.form.successStatuses')}>
-                            <Input placeholder={t('job.form.successStatusesPlaceholder')} style={{ width: 220 }} />
+                            <Input disabled={editingSystem} placeholder={t('job.form.successStatusesPlaceholder')} style={{ width: 220 }} />
                           </Form.Item>
                         </Col>
                         <Col span={24}>
@@ -448,15 +464,19 @@ export default function JobPage() {
                                   {fields.map((field) => (
                                     <Space key={field.key} align="baseline" style={{ display: 'flex', marginBottom: 8 }}>
                                       <Form.Item name={[field.name, 'key']} noStyle>
-                                        <Input placeholder={t('job.form.propKey')} style={{ width: 160 }} />
+                                        <Input disabled={editingSystem} placeholder={t('job.form.propKey')} style={{ width: 160 }} />
                                       </Form.Item>
                                       <Form.Item name={[field.name, 'value']} noStyle>
-                                        <Input placeholder={t('job.form.propValue')} style={{ width: 240 }} />
+                                        <Input disabled={editingSystem} placeholder={t('job.form.propValue')} style={{ width: 240 }} />
                                       </Form.Item>
-                                      <Button type="link" danger size="small" onClick={() => remove(field.name)}>{t('common.delete')}</Button>
+                                      {!editingSystem && (
+                                        <Button type="link" danger size="small" onClick={() => remove(field.name)}>{t('common.delete')}</Button>
+                                      )}
                                     </Space>
                                   ))}
-                                  <Button type="dashed" block onClick={() => add({ key: '', value: '' })}>{t('job.form.addHeader')}</Button>
+                                  {!editingSystem && (
+                                    <Button type="dashed" block onClick={() => add({ key: '', value: '' })}>{t('job.form.addHeader')}</Button>
+                                  )}
                                 </>
                               )}
                             </Form.List>
@@ -464,7 +484,7 @@ export default function JobPage() {
                         </Col>
                         <Col span={24}>
                           <Form.Item name="httpBody" label={t('job.form.body')} style={{ marginBottom: 8 }}>
-                            <Input.TextArea rows={2} placeholder={t('job.form.bodyPlaceholder')} />
+                            <Input.TextArea disabled={editingSystem} rows={2} placeholder={t('job.form.bodyPlaceholder')} />
                           </Form.Item>
                         </Col>
                       </>
@@ -472,7 +492,7 @@ export default function JobPage() {
                     {handlerKind === 3 && (
                       <Col span={24}>
                         <Form.Item name="sql" label="SQL" rules={[{ required: true, whitespace: true, message: t('job.form.sqlRequired') }]} style={{ marginBottom: 8 }}>
-                          <Input.TextArea rows={3} placeholder={t('job.form.sqlPlaceholder')} />
+                          <Input.TextArea disabled={editingSystem} rows={3} placeholder={t('job.form.sqlPlaceholder')} />
                         </Form.Item>
                       </Col>
                     )}
@@ -518,6 +538,17 @@ export default function JobPage() {
                           options={[
                             { label: t('job.form.concurrencySerial'), value: 1 },
                             { label: t('job.form.concurrencyParallel'), value: 2 },
+                          ]}
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col span={24}>
+                      <Form.Item name="logMode" label={t('job.form.logMode')} style={{ marginBottom: 16 }}>
+                        <Radio.Group
+                          options={[
+                            { label: t('job.form.logModeAlways'), value: 0 },
+                            { label: t('job.form.logModeSkipIdle'), value: 1 },
+                            { label: t('job.form.logModeFailureOnly'), value: 2 },
                           ]}
                         />
                       </Form.Item>

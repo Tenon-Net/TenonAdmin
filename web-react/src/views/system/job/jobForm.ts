@@ -23,6 +23,7 @@ export interface JobFormValues {
   endTime: Dayjs | null
   misfireStrategy: number
   concurrencyMode: number
+  logMode: number
   handlerKind: number
   handlerName: string
   /** 编译类自定义属性包(键值对) */
@@ -98,6 +99,7 @@ export function blankJob(): JobFormValues {
     endTime: null,
     misfireStrategy: 1,
     concurrencyMode: 1,
+    logMode: 0,
     handlerKind: 1,
     handlerName: '',
     props: [],
@@ -127,6 +129,7 @@ export function hasAdvanced(r: SysJob): boolean {
   return !!r.startTime || !!r.endTime
     || r.misfireStrategy !== d.misfireStrategy
     || r.concurrencyMode !== d.concurrencyMode
+    || (r.logMode ?? 0) !== d.logMode
     || r.timeoutSeconds !== d.timeoutSeconds
     || r.retryCount !== d.retryCount
     || r.retryIntervalSeconds !== d.retryIntervalSeconds
@@ -153,6 +156,7 @@ export function rowToForm(r: SysJob): JobFormValues {
     endTime: r.endTime ? dayjs(r.endTime) : null,
     misfireStrategy: r.misfireStrategy,
     concurrencyMode: r.concurrencyMode,
+    logMode: r.logMode ?? 0,
     handlerKind: r.handlerKind,
     handlerName: r.handlerKind === 1 ? r.handlerName : '',
     props: r.handlerKind === 1 ? propsToPairs(props) : [],
@@ -201,6 +205,7 @@ export function formToInput(v: JobFormValues): JobInput {
     endTime: fmt(v.endTime),
     misfireStrategy: v.misfireStrategy,
     concurrencyMode: v.concurrencyMode,
+    logMode: v.logMode,
     timeoutSeconds: v.timeoutSeconds,
     retryCount: v.retryCount,
     retryIntervalSeconds: v.retryIntervalSeconds,

@@ -23,7 +23,9 @@ export default function JobConfig() {
       .listByGroup('job')
       .then((rows) => {
         const map = rowsToMap(rows)
-        setLogRetentionDays(Number(map.get(KEY_LOG_RETENTION)) || 30)
+        const rawDays = map.get(KEY_LOG_RETENTION)?.trim() ?? ''
+        const parsedDays = Number(rawDays)
+        setLogRetentionDays(rawDays !== '' && Number.isFinite(parsedDays) && parsedDays >= 0 ? parsedDays : 30)
         setAlertEmails(map.get(KEY_ALERT_EMAILS) ?? '')
       })
       .catch((e) => message.error(translateError(e)))
@@ -48,8 +50,8 @@ export default function JobConfig() {
   return (
     <Spin spinning={loading}>
       <Form labelCol={{ flex: '0 0 150px' }} labelAlign="left" style={{ maxWidth: 560 }}>
-        <Form.Item label={t('config.job.logRetentionDays')}>
-          <InputNumber min={1} value={logRetentionDays} onChange={(v) => setLogRetentionDays(v ?? 1)} style={{ width: 160 }} />
+        <Form.Item label={t('config.job.logRetentionDays')} extra={t('config.job.logRetentionDaysHint')}>
+          <InputNumber min={0} value={logRetentionDays} onChange={(v) => setLogRetentionDays(v ?? 0)} style={{ width: 160 }} />
         </Form.Item>
         <Form.Item label={t('config.job.alertEmails')} extra={t('config.job.alertEmailsHint')}>
           <Input.TextArea
