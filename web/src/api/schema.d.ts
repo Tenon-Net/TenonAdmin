@@ -9303,11 +9303,16 @@ export interface components {
             /** @description 验证码类型(char/path/math…);前端据此调整输入提示(如 math 提示“输入计算结果”)。 */
             type?: string;
         };
-        /** @description 单元格级错误。<b>只带码不带文案</b>(设计 §13.2):前端按 code 查 i18n 渲染。 */
+        /**
+         * @description 单元格级错误。<b>只带码与语义 msgKey,不带自然语言文案</b>(设计 §13.2):
+         *     前端优先用 string CellError.MsgKey + IReadOnlyDictionary&lt;string, object?&gt;? CellError.Args 查本地语言包渲染,无需在前端手工镜像全量错误码表。
+         */
         CellError: {
             columnKey: string;
             code: components["schemas"]["ErrorCode"];
             args?: null | Record<string, never>;
+            /** @description 错误码对应的语义 i18n 键(由 string ErrorCodeExtensions.GetMsgKey(ErrorCode code) 派生,零反射)。 */
+            msgKey?: null | string;
         };
         /** @description 改密码入参:须验旧密码(即便令牌未过期,也要证明你知道当前密码)。 */
         ChangePasswordInput: {

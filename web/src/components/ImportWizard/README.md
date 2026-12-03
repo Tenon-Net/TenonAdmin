@@ -17,6 +17,7 @@
 |---|---|---|
 | `show` | `boolean` (`v-model:show`) | 显隐;打开时重置状态 |
 | `api` | `ImportWizardApi` | `downloadTemplate` / `preview` / `validate` / `commit` / `errorReport` |
+| `title` | `string?` | 弹窗标题;缺省回落 `import.wizardTitle` |
 | `templateFileName` | `string?` | 模板下载文件名,默认 `import-template.xlsx` |
 | `errorReportFileName` | `string?` | 错误报告文件名,默认 `import-errors.xlsx` |
 

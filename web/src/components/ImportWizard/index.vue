@@ -34,6 +34,8 @@ const show = defineModel<boolean>('show', { default: false })
 
 const props = defineProps<{
   api: ImportWizardApi
+  /** 弹窗标题;缺省回落 import.wizardTitle(方便业务实体复用向导) */
+  title?: string
   /** 模板下载默认文件名 */
   templateFileName?: string
   /** 错误报告默认文件名 */
@@ -174,13 +176,21 @@ async function goPreview() {
   }
 }
 
-const targetColumnOptions = computed(() => [
-  { label: t('import.unmap'), value: '' },
-  ...columns.value.map((c) => ({
-    label: c.required ? `${c.title} *` : c.title,
-    value: c.key,
-  })),
-])
+/** 返回某文件表头可选的目标列:已被其他表头占用的列置灰,防止双列映射同一字段。 */
+function targetOptionsFor(currentHeader: string) {
+  const usedByOthers = new Set<string>()
+  for (const [h, k] of Object.entries(mapping.value)) {
+    if (h !== currentHeader && k) usedByOthers.add(k)
+  }
+  return [
+    { label: t('import.unmap'), value: '', disabled: false },
+    ...columns.value.map((c) => ({
+      label: c.required ? `${c.title} *` : c.title,
+      value: c.key,
+      disabled: usedByOthers.has(c.key),
+    })),
+  ]
+}
 
 function setCell(index: number, key: string, value: string | null) {
   if (loading.value) return
@@ -246,7 +256,7 @@ async function downloadErrorReport() {
   const source =
     step.value === 4 && commitResult.value
       ? commitResult.value.failures
-      : rows.value.filter((r) => r.errors.length > 0)
+      : rows.value.filter((r) => hardErrorsOf(r).length > 0)
   if (source.length === 0) {
     message.warning(t('import.noErrorRows'))
     return
@@ -271,7 +281,7 @@ function close() {
   <n-modal
     v-model:show="show"
     preset="card"
-    :title="t('import.wizardTitle')"
+    :title="props.title ?? t('import.wizardTitle')"
     :style="{ width: 'min(1100px, 96vw)' }"
     :mask-closable="false"
     :closable="!loading"
@@ -316,7 +326,7 @@ function close() {
       <n-alert v-if="columnErrors.length" type="warning" style="margin-bottom: 12px">
         {{
           columnErrors
-            .map((e) => `${e.columnKey}: ${translateError(e.code)}`)
+            .map((e) => `${e.columnKey}: ${translateError(e)}`)
             .join('; ')
         }}
       </n-alert>
@@ -326,12 +336,12 @@ function close() {
           <span>{{ t('import.fileHeader') }}</span>
           <span>{{ t('import.targetColumn') }}</span>
         </div>
-        <div v-for="hdr in headers" :key="hdr" class="import-mapping-row">
+        <div v-for="(hdr, idx) in headers" :key="`${idx}-${hdr}`" class="import-mapping-row">
           <span class="import-mapping-header" :title="hdr">{{ hdr }}</span>
           <n-select
             v-model:value="mapping[hdr]"
             :disabled="loading"
-            :options="targetColumnOptions"
+            :options="targetOptionsFor(hdr)"
             :consistent-menu-width="false"
             size="small"
           />

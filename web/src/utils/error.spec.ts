@@ -30,4 +30,11 @@ describe('translateError', () => {
     expect(translateError(46010)).toBe('业务键在库中已存在')
     expect(translateError(99999)).toBe('操作失败,请稍后重试')
   })
+
+  it('CellError 对象优先按 msgKey 查 i18n(覆盖提交期非 46xxx 码),缺省回落 code', () => {
+    expect(
+      translateError({ columnKey: 'Account', code: 42029, msgKey: 'error.user.cannotOperateSelf' }),
+    ).toBe('不能对自己执行此操作')
+    expect(translateError({ columnKey: 'Account', code: 46005 })).toBe('该单元格为必填项')
+  })
 })

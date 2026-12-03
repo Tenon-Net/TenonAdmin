@@ -56,3 +56,28 @@ it('重验期间锁定编辑，返回后恢复编辑并提交新输入', async (
   await click('import.commit')
   expect(api.commit).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ cells: { name: 'Bob' } })]), 0)
 })
+
+it('支持自定义弹窗标题，且跳过策略下下载错误报告不导出仅已存在行', async () => {
+  const dupOnlyPreview: ImportPreview = {
+    headers: ['Name'],
+    mapping: { Name: 'name' },
+    columns: [{ key: 'name', title: 'Name' }],
+    rows: [{ index: 1, cells: { name: 'Alice' }, errors: [{ columnKey: 'name', code: 46010, msgKey: 'error.import.duplicateInDb' }] }],
+    total: 1,
+    errorRows: 1,
+    columnErrors: [],
+  }
+  const api: ImportWizardApi = {
+    downloadTemplate: vi.fn(),
+    preview: vi.fn(async () => structuredClone(dupOnlyPreview)),
+    validate: vi.fn(async () => structuredClone(dupOnlyPreview)),
+    commit: vi.fn(async () => ({ total: 1, inserted: 0, updated: 0, skipped: 1, failed: 0, failures: [] })),
+    errorReport: vi.fn(),
+  }
+  const host = document.createElement('div'); document.body.append(host)
+  app = createApp(ImportWizard, { api, show: true, title: '导入客户' }); app.mount(host)
+  const click = async (label: string) => { Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === label)!.click(); await flush() }
+  await click('upload'); await click('import.next'); await click('import.next')
+  await click('import.downloadErrorReport')
+  expect(api.errorReport).not.toHaveBeenCalled()
+})

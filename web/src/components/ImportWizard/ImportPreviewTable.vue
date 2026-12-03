@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, h } from 'vue'
-import { NDataTable, NInput, NTag, NTooltip, type DataTableColumns } from 'naive-ui'
+import { NDataTable, NInput, NTag, NTooltip, type DataTableColumns, type PaginationProps } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import DictSelect from '@/components/DictSelect/index.vue'
 import { translateError } from '@/utils/error'
@@ -19,8 +19,8 @@ const { t } = useI18n()
 const isHard = (error: CellError) => isHardError(error, props.strategy)
 const hardErrorsOf = (row: ImportRow) => hardErrors(row, props.strategy)
 
-function cellError(row: ImportRow, key: string) {
-  return row.errors.find((e) => e.columnKey === key)
+function cellErrors(row: ImportRow, key: string): CellError[] {
+  return row.errors.filter((e) => e.columnKey === key)
 }
 
 function setCell(row: ImportRow, key: string, value: string | null) {
@@ -30,6 +30,13 @@ function setCell(row: ImportRow, key: string, value: string | null) {
 const displayRows = computed(() =>
   props.onlyErrors ? props.rows.filter((r) => hardErrorsOf(r).length > 0) : props.rows,
 )
+
+/** 客户端分页:默认导入上限 5000 行,直接全量挂载数万个可编辑控件会卡死浏览器。 */
+const pagination: PaginationProps = {
+  pageSize: 50,
+  showSizePicker: true,
+  pageSizes: [20, 50, 100],
+}
 
 const previewColumns = computed<DataTableColumns<ImportRow>>(() => {
   const cols: DataTableColumns<ImportRow> = [
@@ -48,9 +55,11 @@ const previewColumns = computed<DataTableColumns<ImportRow>>(() => {
       minWidth: 120,
       ellipsis: { tooltip: false },
       render: (row) => {
-        const err = cellError(row, col.key)
-        // 「已存在」在跳过/覆盖策略下不算错:走警示底色,输入框也不置 error 态
-        const soft = err !== undefined && !isHard(err)
+        const errs = cellErrors(row, col.key)
+        const hardErrs = errs.filter(isHard)
+        const hasErr = errs.length > 0
+        // 同格存在硬错误时优先标红;仅剩「已存在」且在跳过/覆盖策略下才走警示底色
+        const soft = hasErr && hardErrs.length === 0
         const val = row.cells[col.key] ?? null
         const editor = col.dictTypeCode
           ? h(DictSelect, {
@@ -64,20 +73,20 @@ const previewColumns = computed<DataTableColumns<ImportRow>>(() => {
               // 跟随反而更整齐 —— 所以只在向导关掉,不动共用的 DictSelect。
               consistentMenuWidth: false,
               style: { width: '100%' },
-              status: err && !soft ? 'error' : undefined,
+              status: hasErr && !soft ? 'error' : undefined,
               'onUpdate:value': (v: string | null) => setCell(row, col.key, v),
             })
           : h(NInput, {
               value: val ?? '',
               size: 'small',
               disabled: props.busy,
-              status: err && !soft ? 'error' : undefined,
+              status: hasErr && !soft ? 'error' : undefined,
               onUpdateValue: (v: string) => setCell(row, col.key, v),
             })
         const cell = h(
           'div',
           {
-            class: !err
+            class: !hasErr
               ? 'import-cell'
               : soft
                 ? 'import-cell import-cell--dup'
@@ -85,13 +94,16 @@ const previewColumns = computed<DataTableColumns<ImportRow>>(() => {
           },
           [editor],
         )
-        if (!err) return cell
+        if (!hasErr) return cell
         return h(
           NTooltip,
           { trigger: 'hover' },
           {
             trigger: () => cell,
-            default: () => (soft ? t(`import.dupHint.${props.strategy}`) : translateError(err.code)),
+            default: () =>
+              soft
+                ? t(`import.dupHint.${props.strategy}`)
+                : hardErrs.map((e) => translateError(e)).join('\n'),
           },
         )
       },
@@ -125,7 +137,7 @@ const previewColumns = computed<DataTableColumns<ImportRow>>(() => {
             h(NTag, { size: 'small', type: 'error', bordered: false }, () =>
               t('import.errorCount', { n: hard.length }),
             ),
-          default: () => hard.map((e) => `${e.columnKey}: ${translateError(e.code)}`).join('\n'),
+          default: () => hard.map((e) => `${e.columnKey}: ${translateError(e)}`).join('\n'),
         },
       )
     },
@@ -140,6 +152,7 @@ const previewColumns = computed<DataTableColumns<ImportRow>>(() => {
     size="small"
     :columns="previewColumns"
     :data="displayRows"
+    :pagination="pagination"
     :row-key="(row: ImportRow) => row.index"
     :max-height="420"
     :scroll-x="Math.max(800, columns.length * 140 + 220)"

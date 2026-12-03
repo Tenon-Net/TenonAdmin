@@ -43,7 +43,8 @@ function toI18nArgs(args?: Record<string, unknown>): Record<string, string | num
 
 /**
  * 把任意错误翻成用户可读文案:
- *   - 数字 ErrorCode(CellError.code) → 按码查 i18n
+ *   - CellError 对象 → 优先按后端派生的 msgKey + args 查 i18n,缺省时回落 CODE_MSG_KEY
+ *   - 数字 ErrorCode → 按码查 CODE_MSG_KEY + i18n
  *   - ApiError.msgKey 命中 i18n → 本地化文案;否则退回 message;再退回通用兜底。
  * 纯函数,不依赖 Naive —— 视图拿到字符串后自行 useMessage 弹出。
  */
@@ -51,6 +52,25 @@ export function translateError(err: unknown): string {
   if (typeof err === 'number') {
     const key = CODE_MSG_KEY[err]
     if (key && i18n.global.te(key)) return t(key)
+    return t('error._fallback')
+  }
+  if (
+    err != null &&
+    typeof err === 'object' &&
+    !(err instanceof Error) &&
+    !(err instanceof ApiError) &&
+    'code' in err &&
+    typeof (err as { code?: unknown }).code === 'number'
+  ) {
+    const ce = err as { code: number; msgKey?: string | null; args?: Record<string, unknown> | null }
+    const params = toI18nArgs(ce.args ?? undefined)
+    if (ce.msgKey && i18n.global.te(ce.msgKey)) {
+      return params ? t(ce.msgKey, params) : t(ce.msgKey)
+    }
+    const key = CODE_MSG_KEY[ce.code]
+    if (key && i18n.global.te(key)) {
+      return params ? t(key, params) : t(key)
+    }
     return t('error._fallback')
   }
   if (err instanceof ApiError) {
