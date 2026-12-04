@@ -3561,6 +3561,215 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sys/rbac/insight/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取权限洞察总览与矩阵底座（模块、菜单树、机构树、角色摘要及健康度指标）。 */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfPermissionInsightOverview"];
+                        "application/json": components["schemas"]["ResultOfPermissionInsightOverview"];
+                        "text/json": components["schemas"]["ResultOfPermissionInsightOverview"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sys/rbac/insight/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页检索当前数据范围内可见的用户及角色挂载摘要。 */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description 账号/姓名/昵称模糊关键词 */
+                    Keyword?: string;
+                    /** @description 按主属机构 Id 筛选 */
+                    OrgId?: null | number | string;
+                    /** @description 按关联角色 Id 筛选 */
+                    RoleId?: null | number | string;
+                    /** @description 体检预设过滤：`all`（默认） / `noRole`（启用非超管无活跃角色） / `overlap`（&gt;=3 活跃角色） */
+                    Filter?: string;
+                    Current?: number | string;
+                    Size?: number | string;
+                    SortField?: string;
+                    SortOrder?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfPagedListOfInsightUserItem"];
+                        "application/json": components["schemas"]["ResultOfPagedListOfInsightUserItem"];
+                        "text/json": components["schemas"]["ResultOfPagedListOfInsightUserItem"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sys/rbac/insight/user/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 正向透视单个用户的角色权限贡献、机构数据范围命中溯源与诊断结论。 */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number | string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfUserPermissionTrace"];
+                        "application/json": components["schemas"]["ResultOfUserPermissionTrace"];
+                        "text/json": components["schemas"]["ResultOfUserPermissionTrace"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sys/rbac/insight/role/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 透视单个角色的授权菜单、独占授权项、数据范围与持有者辐射面。 */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number | string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfRolePermissionTrace"];
+                        "application/json": components["schemas"]["ResultOfRolePermissionTrace"];
+                        "text/json": components["schemas"]["ResultOfRolePermissionTrace"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sys/rbac/insight/menu/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 反向溯源单个菜单/按钮权限：返回授予角色、经启用角色间接持有的生效用户与超管人数。 */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number | string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfMenuPermissionTrace"];
+                        "application/json": components["schemas"]["ResultOfMenuPermissionTrace"];
+                        "text/json": components["schemas"]["ResultOfMenuPermissionTrace"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/personal/profile": {
         parameters: {
             query?: never;
@@ -5469,6 +5678,50 @@ export interface paths {
                     "application/json": components["schemas"]["SetRoleMenusInput"];
                     "text/json": components["schemas"]["SetRoleMenusInput"];
                     "application/*+json": components["schemas"]["SetRoleMenusInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfboolean"];
+                        "application/json": components["schemas"]["ResultOfboolean"];
+                        "text/json": components["schemas"]["ResultOfboolean"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sys/role/menus/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 批量设置多个角色授予的菜单(矩阵对比视图跨角色单事务提交);成功后失效相关用户权限缓存。 */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["SetRoleMenusBatchInput"];
+                    "text/json": null | components["schemas"]["SetRoleMenusBatchInput"];
+                    "application/*+json": null | components["schemas"]["SetRoleMenusBatchInput"];
                 };
             };
             responses: {
@@ -9447,10 +9700,6 @@ export interface components {
             /** @description 近 7 日每天登录成功的去重用户数 */
             trendActiveUsers: (number | string)[];
         };
-        /**
-         * @description 数据范围类型(设计 §4 数据权限,招牌能力)——角色可见数据的机构维度。存库为 int。
-         *     多角色取最宽:任一角色为 DataScopeType.All 即看全部;否则并集各角色的机构集合。
-         */
         DataScopeType: number;
         DeliveryActionInput: {
             note?: null | string;
@@ -9795,6 +10044,259 @@ export interface components {
             /** Format: date-time */
             createTime?: string;
         };
+        /**
+         * @description 权限诊断卡片（纯结构化数据）。
+         *     <b>不返回硬编码中文文案</b>：前端按 string InsightDiagnosticCard.Code 与 int InsightDiagnosticCard.Count / IReadOnlyList&lt;InsightEntityRef&gt; InsightDiagnosticCard.RelatedEntities 本地化渲染。
+         */
+        InsightDiagnosticCard: {
+            /** @description 诊断规则编码（如 `user.multiRoleOverlap` / `role.exclusiveGrants` / `menu.orphan`） */
+            code?: string;
+            /** @description 严重等级：`info` / `warning` / `danger` / `success` */
+            severity?: string;
+            /**
+             * Format: int32
+             * @description 命中数量（由各编码语义解释）
+             */
+            count?: number | string;
+            /** @description 关联的可交互跳转实体列表 */
+            relatedEntities?: components["schemas"]["InsightEntityRef"][];
+        };
+        /** @description 诊断或链路视图中可点击跳转的实体摘要。 */
+        InsightEntityRef: {
+            /** @description 实体类别：`user` / `role` / `menu` */
+            kind?: string;
+            /**
+             * Format: int64
+             * @description 实体主键 Id
+             */
+            id?: number | string;
+            /** @description 主展示标题（姓名、角色名、菜单标题） */
+            label?: string;
+            /** @description 副展示信息（账号、角色编码、权限码或路径） */
+            subLabel?: null | string;
+            /** @description 目标当前是否停用 */
+            disabled?: boolean;
+        };
+        /** @description 全局权限健康度摘要 */
+        InsightHealthSummary: {
+            /** @description 已启用但未绑定任何有效用户的闲置角色 Id 列表 */
+            unusedRoleIds?: (number | string)[];
+            /** @description 已启用且非纯目录，但无任何启用角色授予的孤立菜单/按钮 Id 列表 */
+            orphanMenuIds?: (number | string)[];
+            /** @description 已启用但未填写权限码的按钮 Id 列表 */
+            buttonsWithoutPermissionIds?: (number | string)[];
+            /**
+             * Format: int32
+             * @description 调用者可见范围内，已启用且非超管但无任何启用角色的用户数
+             */
+            usersWithoutRoleCount?: number | string;
+            /**
+             * Format: int32
+             * @description 调用者可见范围内，持有至少 3 个启用角色的用户数
+             */
+            overlapUsersCount?: number | string;
+            /** @description 命中高敏权限码且至少被 1 个普通角色持有的菜单按钮 Id 列表 */
+            highSensitivityMenuIds?: (number | string)[];
+            /**
+             * Format: int32
+             * @description 全库已启用超级管理员用户数
+             */
+            superAdminCount?: number | string;
+        };
+        /** @description 洞察视图中的菜单/按钮节点（已解析有效所属模块 Id 与高敏/授权计数） */
+        InsightMenuNode: {
+            /**
+             * Format: int64
+             * @description 菜单 Id
+             */
+            id?: number | string;
+            /**
+             * Format: int64
+             * @description 父菜单 Id（0 表示顶级节点）
+             */
+            parentId?: number | string;
+            /**
+             * Format: int64
+             * @description 沿父链上溯解析后的有效模块 Id
+             */
+            moduleId?: null | number | string;
+            /** @description 节点类型（目录 / 页面 / 按钮） */
+            type?: components["schemas"]["MenuType"];
+            /** @description 标题 */
+            title?: string;
+            /** @description 规范化路由权限码 */
+            permission?: string;
+            /** @description 前端路由路径 */
+            path?: null | string;
+            /** @description 图标 */
+            icon?: null | string;
+            /**
+             * Format: int32
+             * @description 排序
+             */
+            sort?: number | string;
+            /** @description 是否启用 */
+            enabled?: boolean;
+            /** @description 侧边栏是否可见 */
+            visible?: boolean;
+            /** @description 是否命中有效高敏权限码集合 */
+            isHighSensitivity?: boolean;
+            /**
+             * Format: int32
+             * @description 授予该节点的已启用角色数量
+             */
+            grantingRoleCount?: number | string;
+        };
+        /** @description 洞察视图中的模块摘要 */
+        InsightModuleNode: {
+            /**
+             * Format: int64
+             * @description 模块 Id
+             */
+            id?: number | string;
+            /** @description 模块编码 */
+            code?: string;
+            /** @description 模块标题 */
+            title?: string;
+            /** @description 图标 */
+            icon?: null | string;
+            /**
+             * Format: int32
+             * @description 排序
+             */
+            sort?: number | string;
+            /** @description 是否启用 */
+            enabled?: boolean;
+        };
+        /** @description 洞察视图中的机构节点 */
+        InsightOrgNode: {
+            /**
+             * Format: int64
+             * @description 机构 Id
+             */
+            id?: number | string;
+            /**
+             * Format: int64
+             * @description 父机构 Id（0 表示根）
+             */
+            parentId?: number | string;
+            /** @description 机构名称 */
+            name?: string;
+            /** @description 机构编码 */
+            code?: string;
+            /**
+             * Format: int32
+             * @description 排序
+             */
+            sort?: number | string;
+            /** @description 是否启用 */
+            enabled?: boolean;
+        };
+        /** @description 某机构在用户生效数据范围中的点亮溯源 */
+        InsightOrgScopeHit: {
+            /**
+             * Format: int64
+             * @description 命中的机构 Id
+             */
+            orgId?: number | string;
+            /** @description 点亮该机构的启用角色 Id 列表 */
+            sourceRoleIds?: (number | string)[];
+            /** @description 点亮该机构的规则类型集合：`All` / `Org` / `OrgAndChildren` / `Custom` */
+            ruleKinds?: string[];
+        };
+        /** @description 洞察视图中的角色摘要（附带数据范围、授予菜单 Id、独占菜单数与持有者统计） */
+        InsightRoleSummary: {
+            /**
+             * Format: int64
+             * @description 角色 Id
+             */
+            id?: number | string;
+            /** @description 角色名称 */
+            name?: string;
+            /** @description 角色编码 */
+            code?: string;
+            /**
+             * Format: int32
+             * @description 排序
+             */
+            sort?: number | string;
+            /** @description 是否启用 */
+            enabled?: boolean;
+            /** @description 是否允许非超管转授 */
+            isDelegatable?: null | boolean;
+            /** @description 备注 */
+            remark?: null | string;
+            scopeType?: null | components["schemas"]["DataScopeType"];
+            /** @description 自定义机构 Id 列表（仅 Custom 有值） */
+            customOrgIds?: (number | string)[];
+            /** @description 当前授予的菜单/按钮 Id 列表 */
+            menuIds?: (number | string)[];
+            /**
+             * Format: int32
+             * @description 仅由该启用角色独家授予的启用菜单/按钮数量
+             */
+            exclusiveMenuCount?: number | string;
+            /**
+             * Format: int32
+             * @description 关联的有效用户总数（不含软删用户）
+             */
+            holderCount?: number | string;
+            /**
+             * Format: int32
+             * @description 关联且启用中的用户数
+             */
+            activeHolderCount?: number | string;
+        };
+        /** @description 洞察视图中的用户摘要 */
+        InsightUserItem: {
+            /**
+             * Format: int64
+             * @description 用户 Id
+             */
+            id?: number | string;
+            /** @description 登录账号 */
+            account?: string;
+            /** @description 姓名 */
+            name?: string;
+            /**
+             * Format: int64
+             * @description 主属机构 Id
+             */
+            orgId?: null | number | string;
+            /** @description 主属机构名称 */
+            orgName?: null | string;
+            /** @description 是否启用 */
+            enabled?: boolean;
+            /** @description 是否超级管理员 */
+            isSuperAdmin?: boolean;
+            /** @description 当前持有且启用中的角色 Id 列表 */
+            activeRoleIds?: (number | string)[];
+            /** @description 当前持有但已停用的角色 Id 列表 */
+            disabledRoleIds?: (number | string)[];
+        };
+        /** @description 某用户在单个挂载角色上的权限贡献明细 */
+        InsightUserRoleDetail: {
+            /**
+             * Format: int64
+             * @description 角色 Id
+             */
+            roleId?: number | string;
+            /** @description 角色名称 */
+            name?: string;
+            /** @description 角色编码 */
+            code?: string;
+            /** @description 该角色是否启用 */
+            enabled?: boolean;
+            /** @description 是否可转授 */
+            isDelegatable?: null | boolean;
+            scopeType?: null | components["schemas"]["DataScopeType"];
+            /** @description 该角色配置的自定义机构 Id */
+            customOrgIds?: (number | string)[];
+            /** @description 该角色授予的菜单/按钮 Id */
+            grantedMenuIds?: (number | string)[];
+            /** @description 仅由该启用角色独家贡献给当前用户的菜单/按钮 Id（卸载此角色即失效） */
+            exclusiveMenuIds?: (number | string)[];
+        };
         IntegrationAppCreateInput: {
             code?: string;
             name?: string;
@@ -10121,6 +10623,34 @@ export interface components {
             visible?: boolean;
             /** @description 子节点(按 Sort、Id 排序)。 */
             children?: components["schemas"]["MenuNode"][];
+        };
+        /** @description 单个菜单/按钮的反向权限溯源结果 */
+        MenuPermissionTrace: {
+            /** @description 目标菜单/按钮节点 */
+            menu?: components["schemas"]["InsightMenuNode"];
+            /** @description 所属模块 + 祖先目录/页面标题链路 */
+            breadcrumb?: string[];
+            /** @description 直接授予该节点的全部角色（含停用角色） */
+            grantingRoles?: components["schemas"]["InsightRoleSummary"][];
+            /** @description 经由已启用角色间接拥有该节点、且在调用者数据范围内的有效用户 */
+            holders?: components["schemas"]["InsightUserItem"][];
+            /**
+             * Format: int32
+             * @description 经由已启用角色间接拥有该节点的启用用户总数（全库）
+             */
+            totalActiveHolderCount?: number | string;
+            /**
+             * Format: int32
+             * @description 因超出调用者数据范围而被隐藏未展示的持有者数
+             */
+            hiddenHolderCount?: number | string;
+            /**
+             * Format: int32
+             * @description 绕过角色表自动拥有该权限的已启用超级管理员总数
+             */
+            superAdminCount?: number | string;
+            /** @description 结构化诊断建议列表 */
+            diagnostics?: components["schemas"]["InsightDiagnosticCard"][];
         };
         /**
          * @description 菜单管理端树节点(<b>全字段</b>:含权限码 / 启用 / 所属模块 / 按钮节点)。
@@ -10459,6 +10989,34 @@ export interface components {
             pages?: number | string;
             /** @description 当前页数据 */
             items?: components["schemas"]["InboundLogView"][];
+        };
+        /**
+         * @description 分页结果模型(设计 §5.7)——所有分页查询的统一返回。ORM 中立(放 Core),
+         *     SqlSugar 侧的 `ToPagedListAsync` 扩展负责把查询物化成它。
+         */
+        PagedListOfInsightUserItem: {
+            /**
+             * Format: int32
+             * @description 当前页码(从 1 起)
+             */
+            current?: number | string;
+            /**
+             * Format: int32
+             * @description 每页条数
+             */
+            size?: number | string;
+            /**
+             * Format: int32
+             * @description 总记录数
+             */
+            total?: number | string;
+            /**
+             * Format: int32
+             * @description 总页数(向上取整;Size 为 0 时为 0)
+             */
+            pages?: number | string;
+            /** @description 当前页数据 */
+            items?: components["schemas"]["InsightUserItem"][];
         };
         /**
          * @description 分页结果模型(设计 §5.7)——所有分页查询的统一返回。ORM 中立(放 Core),
@@ -11203,6 +11761,19 @@ export interface components {
             requireDigit: boolean;
             /** @description 须含特殊字符(非字母数字) */
             requireSpecial: boolean;
+        };
+        /** @description 权限洞察总览与对比矩阵共用底座数据 */
+        PermissionInsightOverview: {
+            /** @description 全部模块 */
+            modules?: components["schemas"]["InsightModuleNode"][];
+            /** @description 全部菜单/按钮节点（已解析模块归属与高敏标记） */
+            menus?: components["schemas"]["InsightMenuNode"][];
+            /** @description 全部机构节点 */
+            orgs?: components["schemas"]["InsightOrgNode"][];
+            /** @description 全部角色及授权摘要 */
+            roles?: components["schemas"]["InsightRoleSummary"][];
+            /** @description 全局健康体检指标 */
+            health?: components["schemas"]["InsightHealthSummary"];
         };
         /**
          * @description 一条可授权路由(`MenuController.Routes` 的出参)——喂菜单表单里"权限码"字段的下拉。
@@ -12178,6 +12749,27 @@ export interface components {
          *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
          *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
          */
+        ResultOfMenuPermissionTrace: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["MenuPermissionTrace"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
         ResultOfMyModulesOutput: {
             /**
              * Format: int32
@@ -12297,6 +12889,27 @@ export interface components {
             /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
             message?: null | string;
             data?: null | components["schemas"]["PagedListOfInboundLogView"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
+        ResultOfPagedListOfInsightUserItem: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["PagedListOfInsightUserItem"];
         };
         /**
          * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
@@ -12872,6 +13485,48 @@ export interface components {
          *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
          *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
          */
+        ResultOfPermissionInsightOverview: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["PermissionInsightOverview"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
+        ResultOfRolePermissionTrace: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["RolePermissionTrace"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
         ResultOfSecurityBaselinePrecheckResult: {
             /**
              * Format: int32
@@ -13146,6 +13801,27 @@ export interface components {
          *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
          *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
          */
+        ResultOfUserPermissionTrace: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["UserPermissionTrace"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
         ResultOfUserProfile: {
             /**
              * Format: int32
@@ -13307,6 +13983,27 @@ export interface components {
              */
             isDelegatable?: null | boolean;
         };
+        /** @description 单个角色的授权辐射范围透视结果 */
+        RolePermissionTrace: {
+            /** @description 目标角色摘要 */
+            role?: components["schemas"]["InsightRoleSummary"];
+            /** @description 仅由该启用角色单独授予的启用菜单/按钮 Id */
+            exclusiveMenuIds?: (number | string)[];
+            /** @description 调用者数据范围内可见的持有用户 */
+            holders?: components["schemas"]["InsightUserItem"][];
+            /**
+             * Format: int32
+             * @description 全库关联该角色的有效用户总数
+             */
+            totalHolderCount?: number | string;
+            /**
+             * Format: int32
+             * @description 因超出调用者数据范围而被隐藏未展示的持有者数
+             */
+            hiddenHolderCount?: number | string;
+            /** @description 结构化诊断建议列表 */
+            diagnostics?: components["schemas"]["InsightDiagnosticCard"][];
+        };
         /** @description 单条预检项(机器可读;不含密钥/连接串明文)。 */
         SecurityBaselinePrecheckItem: {
             /** @description 稳定检查项 Id(如 `redis_tls`),CI/日志可定位 */
@@ -13440,6 +14137,11 @@ export interface components {
             scopeType?: components["schemas"]["DataScopeType"];
             /** @description 自定义机构 Id 列表,仅 ScopeType=Custom 时有意义 */
             customOrgIds?: null | (number | string)[];
+        };
+        /** @description 批量角色菜单授权入参(对比矩阵视图跨角色一次事务提交) */
+        SetRoleMenusBatchInput: {
+            /** @description 待全量替换授权的角色条目列表(按 RoleId 去重,后项覆盖前项) */
+            items?: components["schemas"]["SetRoleMenusInput"][];
         };
         /** @description 角色授权入参:把一组菜单(权限码)全量授予某角色 */
         SetRoleMenusInput: {
@@ -14224,6 +14926,27 @@ export interface components {
             totpEnabled?: boolean;
             /** Format: date-time */
             createTime?: string;
+        };
+        /** @description 单个用户的完整正向权限透视结果 */
+        UserPermissionTrace: {
+            /** @description 目标用户摘要 */
+            user?: components["schemas"]["InsightUserItem"];
+            /** @description 挂载角色列表（含停用角色）及每角色贡献明细 */
+            roles?: components["schemas"]["InsightUserRoleDetail"][];
+            /** @description 当前实际生效的启用菜单/按钮 Id（若用户已停用则为空） */
+            effectiveMenuIds?: (number | string)[];
+            /** @description 按已启用角色合并出的菜单/按钮 Id（即使用户被停用仍保留理论合集供排障对比） */
+            assignedMenuIds?: (number | string)[];
+            /** @description 机构数据范围是否不受限（超管或任一启用角色配置为 All） */
+            isScopeUnrestricted?: boolean;
+            /** @description 是否命中“仅本人”策略 */
+            includeSelf?: boolean;
+            /** @description 受限模式下最终可见机构 Id 列表 */
+            visibleOrgIds?: (number | string)[];
+            /** @description 每个可见机构的角色与规则来源 */
+            orgHits?: components["schemas"]["InsightOrgScopeHit"][];
+            /** @description 结构化诊断建议列表 */
+            diagnostics?: components["schemas"]["InsightDiagnosticCard"][];
         };
         /** @description 个人资料出参(当前登录用户视角;不含密码哈希,§14)。 */
         UserProfile: {

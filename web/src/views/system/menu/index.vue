@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref, watch, shallowRef, useTemplateRef } from 'vue'
+import { useRouter } from 'vue-router'
 import { NButton, NSpace, NTag, NInput, NSelect, NDropdown, useMessage } from 'naive-ui'
 import { ProTable, type ProTableColumn } from 'tenon-naive-pro-table'
 import { useI18n } from 'vue-i18n'
@@ -20,6 +21,7 @@ const { t } = useI18n()
 const message = useMessage()
 const { confirm } = useConfirm()
 const auth = useAuthStore()
+const router = useRouter()
 
 const loading = shallowRef(false)
 const tree = ref<MenuTreeNode[]>([])
@@ -297,6 +299,8 @@ const columns: ProTableColumn<MenuTreeNode>[] = [
       h(NSpace, { size: 2, wrapItem: false, justify: 'center' }, () => {
         // 「更多」里两项各自按权限码保留;都无权时整个下拉不渲染,避免空触发器。
         const moreOptions = [
+          auth.hasPerm('GET:/api/v1/sys/rbac/insight/overview') &&
+            auth.hasPerm('GET:/api/v1/sys/rbac/insight/menu/{id}') && { key: 'inspect', label: t('menu.inspectMenu') },
           auth.hasPerm('POST:/api/v1/sys/menu/add') && { key: 'addChild', label: t('menu.addChild') },
           auth.hasPerm('DELETE:/api/v1/sys/menu/{id}') && { key: 'delete', label: t('common.delete') },
         ].filter(Boolean) as { key: string; label: string }[]
@@ -310,7 +314,12 @@ const columns: ProTableColumn<MenuTreeNode>[] = [
                 {
                   trigger: 'click',
                   options: moreOptions,
-                  onSelect: (key: string) => (key === 'addChild' ? menuFormRef.value?.openAdd(r.id) : onDelete(r)),
+                  onSelect: (key: string) => {
+                    if (key === 'inspect') {
+                      void router.push({ path: '/system/permission-insight', query: { focus: `menu:${String(r.id)}` } })
+                    } else if (key === 'addChild') menuFormRef.value?.openAdd(r.id)
+                    else onDelete(r)
+                  },
                 },
                 () => h(NButton, { size: 'small', quaternary: true }, () => t('common.more')),
               )

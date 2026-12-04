@@ -3,6 +3,7 @@
 // 树只剩目录/菜单,不再被几十个按钮撑长。按钮就是 type=Button 的 SysMenu 行,
 // 增删改复用 menuApi.add/update/remove(parentId=当前菜单),后端零改动。
 import { computed, h, reactive, ref, shallowRef, useTemplateRef } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   NButton, NSpace, NForm, NFormItemGi, NGrid, NInput, NInputNumber, NSelect, NSwitch,
   NPopconfirm, NCheckbox, NEmpty, useMessage, type FormInst, type FormRules,
@@ -33,12 +34,18 @@ const { t } = useI18n()
 const message = useMessage()
 const { run } = useConfirm()
 const auth = useAuthStore()
+const router = useRouter()
 
 // 客户端权限门,与主表 menu/index.vue 对齐(按钮就是 type=Button 的 SysMenu 行,复用菜单 CRUD 路由权限码);
 // 服务端 [RolePermission] 始终兜底,这里只为不给无权用户显示写入口。
 const canAdd = computed(() => auth.hasPerm('POST:/api/v1/sys/menu/add'))
 const canEdit = computed(() => auth.hasPerm('PUT:/api/v1/sys/menu/{id}'))
 const canDelete = computed(() => auth.hasPerm('DELETE:/api/v1/sys/menu/{id}'))
+const canInspect = computed(
+  () =>
+    auth.hasPerm('GET:/api/v1/sys/rbac/insight/overview') &&
+    auth.hasPerm('GET:/api/v1/sys/rbac/insight/menu/{id}'),
+)
 
 const show = shallowRef(false)
 const menuId = shallowRef<ApiId | null>(null)
@@ -245,9 +252,23 @@ const columns: ProTableColumn<MenuTreeNode>[] = [
   {
     title: () => t('common.operation'),
     key: 'op',
-    width: 130,
+    width: 210,
     render: (r) =>
       h(NSpace, { size: 2, wrapItem: false }, () => [
+        canInspect.value
+          ? h(
+              NButton,
+              {
+                size: 'small',
+                quaternary: true,
+                onClick: () => {
+                  show.value = false
+                  void router.push({ path: '/system/permission-insight', query: { focus: `menu:${String(r.id)}` } })
+                },
+              },
+              () => t('menu.inspectMenu'),
+            )
+          : null,
         canEdit.value
           ? h(NButton, { size: 'small', quaternary: true, type: 'primary', onClick: () => openEdit(r) }, () => t('common.edit'))
           : null,

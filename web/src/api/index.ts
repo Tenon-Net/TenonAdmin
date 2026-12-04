@@ -1,7 +1,7 @@
 import { client } from './client'
 import type { components } from './schema'
 import { fileNameFromContentDisposition } from '@/utils/download'
-import type { AddUserInput, AddUserOutput, ApiId, ChunkInitOutput, ConfigInput, CronPreviewOutput, DashboardSummary, DataScopeType, DictItem, DictItemInput, DictTypeInput, DuplicateStrategy, FileUploadOutput, ImportCommitResult, ImportPreview, ImportRow, JobDashboard, JobHandlersOutput, JobInput, LoginOutput, ModuleInput, ModuleRow, MyModulesOutput, MySessionItem, NoticeMineItem, NoticePublishInput, OnlineSessionItem, OrgInput, PagedList, PermissionRouteItem, PositionInput, RoleInput, ServerInfoOutput, SysConfig, SysDictItem, SysDictType, SysExceptionLog, SysFile, SysJob, SysJobLog, SysLoginLog, SysNotice, SysOpLog, SysOrg, SysPosition, SysRole, SysRoleDataScope, UpdateUserInput, UserDetail, UserItem, UserProfile } from '@/types/api'
+import type { AddUserInput, AddUserOutput, ApiId, ChunkInitOutput, ConfigInput, CronPreviewOutput, DashboardSummary, DataScopeType, DictItem, DictItemInput, DictTypeInput, DuplicateStrategy, FileUploadOutput, ImportCommitResult, ImportPreview, ImportRow, InsightUserItem, JobDashboard, JobHandlersOutput, JobInput, LoginOutput, MenuPermissionTrace, ModuleInput, ModuleRow, MyModulesOutput, MySessionItem, NoticeMineItem, NoticePublishInput, OnlineSessionItem, OrgInput, PagedList, PermissionInsightOverview, PermissionRouteItem, PositionInput, RoleInput, RolePermissionTrace, ServerInfoOutput, SetRoleMenusBatchItem, SysConfig, SysDictItem, SysDictType, SysExceptionLog, SysFile, SysJob, SysJobLog, SysLoginLog, SysNotice, SysOpLog, SysOrg, SysPosition, SysRole, SysRoleDataScope, UpdateUserInput, UserDetail, UserItem, UserPermissionTrace, UserProfile } from '@/types/api'
 import type { MenuInput, MenuNode, MenuTreeNode } from '@/types/menu'
 
 /** 业务错误(含后端 code / msgKey);视图 catch 后经 translateError 展示。 */
@@ -473,6 +473,9 @@ export const roleApi = {
   /** 全量设置角色授予的菜单(空数组 = 收回全部)。 */
   setMenus: (roleId: ApiId, menuIds: ApiId[]) =>
     client.PUT('/api/v1/sys/role/menu', { body: { roleId, menuIds } }).then((r) => unwrap<boolean>(r)),
+  /** 矩阵对比批量授权:一次事务替换多个角色授权并统一失效缓存。 */
+  setMenusBatch: (items: SetRoleMenusBatchItem[]) =>
+    client.PUT('/api/v1/sys/role/menus/batch', { body: { items } }).then((r) => unwrap<boolean>(r)),
   /** 某角色的数据范围配置(未配置返回 null)。 */
   getDataScope: (id: ApiId) =>
     client.GET('/api/v1/sys/role/{id}/datascope', { params: { path: { id } } }).then((r) => unwrap<SysRoleDataScope | null>(r)),
@@ -928,6 +931,32 @@ export const recycleApi = {
     client.POST('/api/v1/sys/recycle/{type}/{id}/restore', { params: { path: { type, id } } }).then((r) => unwrap<boolean>(r)),
   purge: (type: string, id: number) =>
     client.DELETE('/api/v1/sys/recycle/{type}/{id}', { params: { path: { type, id } } }).then((r) => unwrap<boolean>(r)),
+}
+
+export const rbacInsightApi = {
+  /** 全局模块/菜单/机构/角色/健康度底座 */
+  overview: () => client.GET('/api/v1/sys/rbac/insight/overview', {}).then((r) => unwrap<PermissionInsightOverview>(r)),
+  /** 数据范围受控的用户及角色挂载检索 */
+  users: (params: { page: number; pageSize: number; keyword?: string; orgId?: ApiId; roleId?: ApiId; filter?: 'all' | 'noRole' | 'overlap' }) =>
+    client
+      .GET('/api/v1/sys/rbac/insight/users', {
+        params: {
+          query: {
+            ...pageParams(params),
+            Keyword: params.keyword || undefined,
+            OrgId: params.orgId,
+            RoleId: params.roleId,
+            Filter: params.filter,
+          },
+        },
+      })
+      .then((r) => toPage<InsightUserItem>(r)),
+  /** 单用户正向权限透视 */
+  user: (id: ApiId) => client.GET('/api/v1/sys/rbac/insight/user/{id}', { params: { path: { id } } }).then((r) => unwrap<UserPermissionTrace>(r)),
+  /** 单角色影响面透视 */
+  role: (id: ApiId) => client.GET('/api/v1/sys/rbac/insight/role/{id}', { params: { path: { id } } }).then((r) => unwrap<RolePermissionTrace>(r)),
+  /** 菜单/按钮反向权限溯源 */
+  menu: (id: ApiId) => client.GET('/api/v1/sys/rbac/insight/menu/{id}', { params: { path: { id } } }).then((r) => unwrap<MenuPermissionTrace>(r)),
 }
 
 export * from './workflow'

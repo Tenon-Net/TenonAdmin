@@ -3,7 +3,7 @@
 // 超管行(isSuperAdmin)删除/停用置灰防自锁;启停走专用 setEnabled(非全量 update)。
 // 导入导出(G6):ImportWizard 四步向导 + ExportColumnsModal 选列导出(带当前筛选)。
 import { computed, h, onMounted, ref, watch, shallowRef, useTemplateRef } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { NButton, NCard, NTree, NSpace, NTag, NAvatar, NPopconfirm, NDropdown, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pro-table'
@@ -101,6 +101,7 @@ onMounted(async () => {
 // 同时把 tableRef 一起纳入监听源:immediate 在 setup 期求值,那时表格实例还没挂上(ref 为空),
 // 只听 query 的话冷启动这一路会静默失效——实例就绪时这条 watch 会再触发一次,把筛选补上。
 const route = useRoute()
+const router = useRouter()
 watch(
   [tableRef, () => route.query.roleId],
   ([inst, roleId]) => {
@@ -241,6 +242,10 @@ const columns: ProTableColumn<UserItem>[] = [
     hideInSetting: true,
     render: (r) => {
       const moreOptions = [
+        authStore.hasPerm('GET:/api/v1/sys/rbac/insight/overview') &&
+        authStore.hasPerm('GET:/api/v1/sys/rbac/insight/user/{id}')
+          ? { key: 'insight', label: t('user.permissionInsight') }
+          : null,
         authStore.hasPerm('PUT:/api/v1/sys/user/{id}/password')
           ? { key: 'resetPassword', label: t('user.resetPassword') }
           : null,
@@ -274,7 +279,9 @@ const columns: ProTableColumn<UserItem>[] = [
                 trigger: 'click',
                 options: moreOptions,
                 onSelect: (key: string) => {
-                  if (key === 'resetPassword') resetModalRef.value?.openReset(r)
+                  if (key === 'insight') {
+                    void router.push({ path: '/system/permission-insight', query: { focus: `user:${String(r.id)}` } })
+                  } else if (key === 'resetPassword') resetModalRef.value?.openReset(r)
                   else if (key === 'clearMfa') void clearUserMfa(r)
                 },
               },

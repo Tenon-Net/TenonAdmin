@@ -8,7 +8,13 @@ import { useI18n } from 'vue-i18n'
 import { useMenuFlat, type MenuLeaf } from '@/composables/useMenuFlat'
 import { isHttpUrl } from '@/utils/url'
 
-type Hit = MenuLeaf & { display: string }
+type Hit = {
+  path: string
+  display: string
+  subLabel: string
+  icon?: string
+  query?: Record<string, string>
+}
 
 const show = defineModel<boolean>('show', { default: false })
 const router = useRouter()
@@ -19,14 +25,44 @@ const q = shallowRef('')
 const cursor = shallowRef(0)
 const inputRef = useTemplateRef<InstanceType<typeof NInput>>('inputRef')
 
+const hasInsightPage = computed(() => leaves.value.some((l) => l.path === '/system/permission-insight'))
+
 // 标题含 '.' 视为 i18n key(如 menu.dashboard)、否则为字面量——与 useMenuFlat 同一约定。
 function label(item: MenuLeaf) {
   return item.title.includes('.') ? t(item.title) : item.title
 }
 
 const results = computed<Hit[]>(() => {
-  const list: Hit[] = leaves.value.map((l) => ({ ...l, display: label(l) }))
-  const kw = q.value.trim().toLowerCase()
+  const raw = q.value.trim()
+  if (hasInsightPage.value && raw.startsWith('?')) {
+    const queryTerm = raw.slice(1).trim()
+    const presets: Hit[] = [
+      { path: '/system/permission-insight', display: t('settings.searchPresetUnused'), subLabel: '/system/permission-insight', icon: 'ph:list-magnifying-glass-duotone', query: { finding: 'unusedRoles' } },
+      { path: '/system/permission-insight', display: t('settings.searchPresetOrphan'), subLabel: '/system/permission-insight', icon: 'ph:list-magnifying-glass-duotone', query: { finding: 'orphanMenus' } },
+      { path: '/system/permission-insight', display: t('settings.searchPresetOverlap'), subLabel: '/system/permission-insight', icon: 'ph:list-magnifying-glass-duotone', query: { finding: 'overlapUsers' } },
+      { path: '/system/permission-insight', display: t('settings.searchPresetNoRole'), subLabel: '/system/permission-insight', icon: 'ph:list-magnifying-glass-duotone', query: { finding: 'noRoleUsers' } },
+      { path: '/system/permission-insight', display: t('settings.searchPresetHighSens'), subLabel: '/system/permission-insight', icon: 'ph:list-magnifying-glass-duotone', query: { finding: 'highSensitivity' } },
+    ]
+    if (!queryTerm) return presets
+    return [
+      {
+        path: '/system/permission-insight',
+        display: t('settings.searchInsightTitle', { query: queryTerm }),
+        subLabel: t('settings.searchInsightHint'),
+        icon: 'ph:list-magnifying-glass-duotone',
+        query: { q: queryTerm },
+      },
+      ...presets.filter((p) => p.display.toLowerCase().includes(queryTerm.toLowerCase())),
+    ]
+  }
+
+  const list: Hit[] = leaves.value.map((l) => ({
+    path: l.path,
+    display: label(l),
+    subLabel: l.breadcrumb.join(' / '),
+    icon: l.icon,
+  }))
+  const kw = raw.toLowerCase()
   if (!kw) return list
   return list.filter((l) => l.display.toLowerCase().includes(kw) || l.path.toLowerCase().includes(kw))
 })
@@ -42,8 +78,9 @@ watch(show, (v) => {
 
 function go(item?: Hit) {
   if (item) {
-    if (isHttpUrl(item.path)) window.open(item.path, '_blank', 'noopener,noreferrer')
-    else router.push(item.path)
+    if (item.query) void router.push({ path: item.path, query: item.query })
+    else if (isHttpUrl(item.path)) window.open(item.path, '_blank', 'noopener,noreferrer')
+    else void router.push(item.path)
   }
   show.value = false
 }
@@ -53,7 +90,8 @@ function esc(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c)
 }
 function highlight(text: string) {
-  const kw = q.value.trim()
+  const raw = q.value.trim()
+  const kw = raw.startsWith('?') ? raw.slice(1).trim() : raw
   const safe = esc(text)
   if (!kw) return safe
   const k = esc(kw)
@@ -103,7 +141,7 @@ onKeyStroke('Enter', (e) => {
         <div v-if="results.length" class="list">
           <div
             v-for="(item, i) in results"
-            :key="item.path"
+            :key="`${item.path}:${item.display}:${i}`"
             class="item"
             :class="{ active: i === cursor }"
             @click="go(item)"
@@ -111,7 +149,7 @@ onKeyStroke('Enter', (e) => {
           >
             <AppIcon v-if="item.icon" :icon="item.icon" :size="18" class="iicon" />
             <span class="ititle" v-html="highlight(item.display)" />
-            <span class="ipath">{{ item.breadcrumb.join(' / ') }}</span>
+            <span class="ipath">{{ item.subLabel }}</span>
           </div>
         </div>
         <n-empty v-else :description="t('settings.searchEmpty')" class="empty" />

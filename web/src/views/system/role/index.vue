@@ -15,6 +15,7 @@ import StatusSwitch from '@/components/StatusSwitch/index.vue'
 import OrgTreeSelect from '@/components/OrgTreeSelect/index.vue'
 import UserPicker from '@/components/UserPicker/index.vue'
 import GrantMenuTable from './components/GrantMenuTable.vue'
+import RolePermissionMatrix from './components/RolePermissionMatrix.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useBatchDelete } from '@/composables/useBatchDelete'
 import { roleApi, menuApi, moduleApi, userApi } from '@/api'
@@ -30,6 +31,8 @@ const message = useMessage()
 const { confirm } = useConfirm()
 const auth = useAuthStore()
 const tableRef = useTemplateRef<ProTableInst<SysRole>>('tableRef')
+const viewMode = shallowRef<'list' | 'matrix'>('list')
+const canMatrixView = computed(() => auth.hasPerm('GET:/api/v1/sys/rbac/insight/overview'))
 
 /** 「未分配」哨兵:雪花 id 无 0,用它表示 moduleId==null 的顶级目录分组。 */
 const UNASSIGNED = 0
@@ -292,7 +295,33 @@ async function saveScope() {
 </script>
 
 <template>
+  <div v-if="canMatrixView" style="display: flex; justify-content: flex-end; margin-bottom: 10px">
+    <n-space :size="6">
+      <n-button
+        size="small"
+        :type="viewMode === 'list' ? 'primary' : 'default'"
+        :secondary="viewMode !== 'list'"
+        @click="viewMode = 'list'"
+      >
+        <template #icon><AppIcon icon="ph:list-dashes-duotone" :size="15" /></template>
+        {{ t('role.viewList') }}
+      </n-button>
+      <n-button
+        size="small"
+        :type="viewMode === 'matrix' ? 'primary' : 'default'"
+        :secondary="viewMode !== 'matrix'"
+        @click="viewMode = 'matrix'"
+      >
+        <template #icon><AppIcon icon="ph:list-checks-duotone" :size="15" /></template>
+        {{ t('role.viewMatrix') }}
+      </n-button>
+    </n-space>
+  </div>
+
+  <RolePermissionMatrix v-if="viewMode === 'matrix' && canMatrixView" />
+
   <ProTable
+    v-else
     ref="tableRef"
     :columns="columns"
     :fetcher="roleApi.page"
