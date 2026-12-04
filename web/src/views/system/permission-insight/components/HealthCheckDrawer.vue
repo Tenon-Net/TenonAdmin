@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { NDrawer, NDrawerContent, NEmpty, NTag } from 'naive-ui'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { NDrawer, NDrawerContent, NEmpty, NSpin, NTag } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import { rbacInsightApi } from '@/api'
 import type {
   ApiId,
   InsightMenuNode,
@@ -16,7 +17,6 @@ const props = defineProps<{
   health: PermissionInsightOverview['health']
   roles: InsightRoleSummary[]
   menus: InsightMenuNode[]
-  users: InsightUserItem[]
   canUserMode: boolean
   canInspectRole: boolean
   canInspectMenu: boolean
@@ -29,6 +29,47 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+// 抽屉内的异常用户按独立筛选接口拉取（含后端 Enabled 与数据范围约束），不随左栏搜索或分页波动。
+const loadingUsers = shallowRef(false)
+const overlapUsers = ref<InsightUserItem[]>([])
+const noRoleUsers = ref<InsightUserItem[]>([])
+let fetchSeq = 0
+
+watch(
+  () => [props.show, props.canUserMode, props.health.overlapUsersCount, props.health.usersWithoutRoleCount] as const,
+  async ([visible, canUser, overlapCount, noRoleCount]) => {
+    if (!visible) return
+    const reqId = ++fetchSeq
+    if (!canUser) {
+      overlapUsers.value = []
+      noRoleUsers.value = []
+      return
+    }
+    if (overlapCount === 0 && noRoleCount === 0) {
+      overlapUsers.value = []
+      noRoleUsers.value = []
+      return
+    }
+    loadingUsers.value = true
+    try {
+      const [overlapRes, noRoleRes] = await Promise.all([
+        overlapCount > 0 ? rbacInsightApi.users({ page: 1, pageSize: 30, filter: 'overlap' }) : Promise.resolve(null),
+        noRoleCount > 0 ? rbacInsightApi.users({ page: 1, pageSize: 30, filter: 'noRole' }) : Promise.resolve(null),
+      ])
+      if (reqId !== fetchSeq) return
+      overlapUsers.value = overlapRes?.items ?? []
+      noRoleUsers.value = noRoleRes?.items ?? []
+    } catch {
+      if (reqId !== fetchSeq) return
+      overlapUsers.value = []
+      noRoleUsers.value = []
+    } finally {
+      if (reqId === fetchSeq) loadingUsers.value = false
+    }
+  },
+  { immediate: true },
+)
 
 interface CheckGroup {
   key: HealthFindingKey
@@ -64,9 +105,7 @@ const groups = computed<CheckGroup[]>(() => {
       count: props.health.overlapUsersCount,
       canLocate: props.canUserMode,
       userFilterAction: 'overlap',
-      items: props.users
-        .filter((u) => u.activeRoleIds.length >= 3)
-        .map((u) => ({ kind: 'user', id: u.id, label: u.name, sub: u.account })),
+      items: overlapUsers.value.map((u) => ({ kind: 'user', id: u.id, label: u.name, sub: u.account })),
     },
     {
       key: 'noRoleUsers',
@@ -75,9 +114,7 @@ const groups = computed<CheckGroup[]>(() => {
       count: props.health.usersWithoutRoleCount,
       canLocate: props.canUserMode,
       userFilterAction: 'noRole',
-      items: props.users
-        .filter((u) => u.enabled && !u.isSuperAdmin && u.activeRoleIds.length === 0)
-        .map((u) => ({ kind: 'user', id: u.id, label: u.name, sub: u.account })),
+      items: noRoleUsers.value.map((u) => ({ kind: 'user', id: u.id, label: u.name, sub: u.account })),
     },
     {
       key: 'orphanMenus',
@@ -131,38 +168,43 @@ function onFilterUsers(filter: 'overlap' | 'noRole') {
 <template>
   <n-drawer :show="show" :width="420" placement="right" @update:show="(v) => emit('update:show', v)">
     <n-drawer-content :title="t('permissionInsight.healthDrawerTitle')" closable>
-      <n-empty v-if="groups.length === 0" :description="t('permissionInsight.health.allClear')" class="drawer-empty" />
-      <div v-else class="check-groups">
-        <div v-for="grp in groups" :key="grp.key" class="check-group">
-          <div class="group-head">
-            <span class="group-title">{{ grp.title }}</span>
-            <n-tag size="tiny" :type="grp.tone" :bordered="false">{{ grp.count }}</n-tag>
-          </div>
+      <n-spin :show="loadingUsers">
+        <n-empty v-if="groups.length === 0" :description="t('permissionInsight.health.allClear')" class="drawer-empty" />
+        <div v-else class="check-groups">
+          <div v-for="grp in groups" :key="grp.key" class="check-group">
+            <div class="group-head">
+              <span class="group-title">{{ grp.title }}</span>
+              <n-tag size="tiny" :type="grp.tone" :bordered="false">{{ grp.count }}</n-tag>
+            </div>
 
-          <div class="group-items">
-            <button
-              v-for="item in grp.items"
-              :key="`${item.kind}:${idKey(item.id)}`"
-              type="button"
-              class="check-item"
-              :class="{ readonly: !grp.canLocate }"
-              @click="onPick(grp.canLocate, item.kind, item.id)"
-            >
-              <span class="check-label">{{ item.label }}</span>
-              <span v-if="item.sub" class="check-sub">{{ item.sub }}</span>
-            </button>
+            <div class="group-items">
+              <button
+                v-for="item in grp.items"
+                :key="`${item.kind}:${idKey(item.id)}`"
+                type="button"
+                class="check-item"
+                :class="{ readonly: !grp.canLocate }"
+                @click="onPick(grp.canLocate, item.kind, item.id)"
+              >
+                <span class="check-label">{{ item.label }}</span>
+                <span v-if="item.sub" class="check-sub">{{ item.sub }}</span>
+              </button>
 
-            <button
-              v-if="grp.userFilterAction && grp.canLocate && grp.count > grp.items.length"
-              type="button"
-              class="check-item action-more"
-              @click="onFilterUsers(grp.userFilterAction)"
-            >
-              <span class="check-label">{{ t('permissionInsight.graph.viewDetail') }}</span>
-            </button>
+              <button
+                v-if="grp.userFilterAction && grp.canLocate && grp.count > grp.items.length"
+                type="button"
+                class="check-item action-more"
+                @click="onFilterUsers(grp.userFilterAction)"
+              >
+                <span class="check-label">{{ t('permissionInsight.graph.viewDetail') }}</span>
+              </button>
+            </div>
+            <div v-if="!grp.userFilterAction && grp.count > grp.items.length" class="truncated-note">
+              {{ t('permissionInsight.health.truncatedListNote', { shown: grp.items.length, total: grp.count }) }}
+            </div>
           </div>
         </div>
-      </div>
+      </n-spin>
     </n-drawer-content>
   </n-drawer>
 </template>
@@ -242,5 +284,10 @@ function onFilterUsers(filter: 'overlap' | 'noRole') {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 160px;
+}
+
+.truncated-note {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
 }
 </style>

@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { MenuType } from '@/types/menu'
-import type { InsightMenuNode, InsightModuleNode, InsightOrgNode } from '@/types/api'
+import { DataScopeType, type InsightMenuNode, type InsightModuleNode, type InsightOrgNode } from '@/types/api'
 import {
   buildColoredOrgTree,
+  buildEnabledActionMenuSet,
   buildFunctionalPermissionTree,
   buildMenuSelectorTree,
   buildQuickSearchOptions,
   buildRoleMenuGroups,
+  computeHolderTruncation,
+  countEffectiveRoleMenus,
   countHealthIssues,
   formatFocusQuery,
+  isDynamicRoleDataScope,
   parseFocusQuery,
 } from './insightModel'
 
@@ -115,5 +119,37 @@ describe('permission-insight model', () => {
     })
     expect(opts).toHaveLength(1)
     expect(opts[0]!.value).toBe('menu:130')
+  })
+
+  it('unifies role permission count and detects holder list truncation', () => {
+    const disabledBtn: InsightMenuNode = {
+      id: 99,
+      parentId: 15,
+      moduleId: 1,
+      type: MenuType.Button,
+      title: '已停用按钮',
+      permission: 'POST:/api/v1/sys/user/disabled',
+      sort: 3,
+      enabled: false,
+      visible: true,
+      isHighSensitivity: false,
+      grantingRoleCount: 1,
+    }
+    const enabledSet = buildEnabledActionMenuSet([...menus, disabledBtn])
+    // 10(目录) 和 99(已停用) 不计入有效权限数
+    expect(countEffectiveRoleMenus([10, 15, 11, 99, 11], enabledSet)).toBe(2)
+    // 概览菜单为空时退回原长度，兼容部分权限视图
+    expect(countEffectiveRoleMenus([10, 15, 11], new Set())).toBe(3)
+
+    expect(computeHolderTruncation(260, 10, 200)).toEqual({ visibleTotal: 250, truncated: true })
+    expect(computeHolderTruncation(12, 3, 9)).toEqual({ visibleTotal: 9, truncated: false })
+
+    expect(isDynamicRoleDataScope(DataScopeType.All)).toBe(false)
+    expect(isDynamicRoleDataScope(DataScopeType.Custom)).toBe(false)
+    expect(isDynamicRoleDataScope(DataScopeType.Org)).toBe(true)
+    expect(isDynamicRoleDataScope(DataScopeType.OrgAndChildren)).toBe(true)
+    expect(isDynamicRoleDataScope(DataScopeType.Self)).toBe(true)
+    expect(isDynamicRoleDataScope(null)).toBe(true)
+    expect(isDynamicRoleDataScope(undefined)).toBe(true)
   })
 })

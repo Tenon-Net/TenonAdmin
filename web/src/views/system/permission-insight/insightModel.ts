@@ -1,13 +1,14 @@
 import { MenuType } from '@/types/menu'
-import type {
-  ApiId,
-  InsightMenuNode,
-  InsightModuleNode,
-  InsightOrgNode,
-  InsightOrgScopeHit,
-  InsightRoleSummary,
-  InsightUserItem,
-  PermissionInsightOverview,
+import {
+  DataScopeType,
+  type ApiId,
+  type InsightMenuNode,
+  type InsightModuleNode,
+  type InsightOrgNode,
+  type InsightOrgScopeHit,
+  type InsightRoleSummary,
+  type InsightUserItem,
+  type PermissionInsightOverview,
 } from '@/types/api'
 
 export type InsightFocusKind = 'user' | 'role' | 'menu'
@@ -28,6 +29,44 @@ export type HealthFindingKey =
 /** 64 位雪花 ID 统一转字符串建索引，严禁 Number() 强转丢失精度。 */
 export function idKey(id: ApiId | null | undefined): string {
   return id == null ? '' : String(id)
+}
+
+/** 提取所有「已启用且非目录」的动作/页面菜单键集合，与后端 effectiveMenuIds 口径对齐。 */
+export function buildEnabledActionMenuSet(menus: InsightMenuNode[]): Set<string> {
+  const out = new Set<string>()
+  for (const m of menus) {
+    if (m.enabled && m.type !== MenuType.Catalog) out.add(idKey(m.id))
+  }
+  return out
+}
+
+/** 按「已启用且非目录」统一口径统计角色有效权限数；若概览菜单未加载则退回原长度。 */
+export function countEffectiveRoleMenus(
+  roleMenuIds: readonly ApiId[],
+  enabledActionIds: ReadonlySet<string>,
+): number {
+  if (enabledActionIds.size === 0) return roleMenuIds.length
+  const counted = new Set<string>()
+  for (const id of roleMenuIds) {
+    const k = idKey(id)
+    if (enabledActionIds.has(k)) counted.add(k)
+  }
+  return counted.size
+}
+
+/** 计算持有用户列表在展示上限下的可见总数与截断状态。 */
+export function computeHolderTruncation(
+  totalCount: number,
+  hiddenCount: number,
+  shownCount: number,
+): { visibleTotal: number; truncated: boolean } {
+  const visibleTotal = Math.max(0, totalCount - hiddenCount)
+  return { visibleTotal, truncated: visibleTotal > shownCount }
+}
+
+/** 判定角色数据范围是否依赖持有用户上下文动态计算（无法在角色视角静态着色到具体机构）。 */
+export function isDynamicRoleDataScope(scopeType?: DataScopeType | null): boolean {
+  return scopeType !== DataScopeType.All && scopeType !== DataScopeType.Custom
 }
 
 /** 解析路由 query `?focus=user:{id}`，超安全整数的长 ID 保留十进制字符串。 */

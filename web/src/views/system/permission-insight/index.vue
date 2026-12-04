@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NAutoComplete, NBadge, NButton, NEmpty, NSpin, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
+import { NAutoComplete, NBadge, NButton, NEmpty, NSpin, NTab, NTabs, NTag, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '@/components/AppIcon.vue'
 import { rbacInsightApi } from '@/api'
@@ -16,7 +16,9 @@ import {
   type UserPermissionTrace,
 } from '@/types/api'
 import {
+  buildEnabledActionMenuSet,
   buildQuickSearchOptions,
+  countEffectiveRoleMenus,
   countHealthIssues,
   formatFocusQuery,
   idKey,
@@ -395,6 +397,7 @@ watch(
 )
 
 const healthIssueCount = computed(() => countHealthIssues(overview.value.health))
+const enabledActionMenuIds = computed(() => buildEnabledActionMenuSet(overview.value.menus))
 
 function scopeLabel(scopeType?: DataScopeType | null): string {
   if (scopeType === DataScopeType.All) return t('role.scope.all')
@@ -533,7 +536,7 @@ function onDrawerFilterUsers(filter: 'overlap' | 'noRole') {
                   {{ t('permissionInsight.sidebar.holdersCount', { count: roleTrace.totalHolderCount }) }}
                 </n-tag>
                 <n-tag size="tiny" :bordered="false">
-                  {{ t('permissionInsight.sidebar.permsCount', { count: roleTrace.role.menuIds.length }) }}
+                  {{ t('permissionInsight.sidebar.permsCount', { count: countEffectiveRoleMenus(roleTrace.role.menuIds, enabledActionMenuIds) }) }}
                 </n-tag>
               </template>
 
@@ -558,9 +561,9 @@ function onDrawerFilterUsers(filter: 'overlap' | 'noRole') {
               size="small"
               class="view-tabs"
             >
-              <n-tab-pane name="graph" :tab="t('permissionInsight.tabs.graph')" />
-              <n-tab-pane name="detail" :tab="t('permissionInsight.tabs.detail')" />
-              <n-tab-pane name="dataScope" :tab="t('permissionInsight.tabs.dataScope')" />
+              <n-tab name="graph">{{ t('permissionInsight.tabs.graph') }}</n-tab>
+              <n-tab name="detail">{{ t('permissionInsight.tabs.detail') }}</n-tab>
+              <n-tab name="dataScope">{{ t('permissionInsight.tabs.dataScope') }}</n-tab>
             </n-tabs>
           </div>
 
@@ -607,7 +610,6 @@ function onDrawerFilterUsers(filter: 'overlap' | 'noRole') {
         :health="overview.health"
         :roles="overview.roles"
         :menus="overview.menus"
-        :users="users"
         :can-user-mode="canUserMode"
         :can-inspect-role="canInspectRole"
         :can-inspect-menu="canInspectMenu"

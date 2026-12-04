@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { NAlert, NButton, NCheckbox, NEmpty, NInput, NSelect, NSpin, NSwitch, NTag, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
@@ -13,11 +13,16 @@ import {
   buildMatrixRelationIndex,
   buildMatrixRows,
   buildModuleOptions,
+  collectExpandableMatrixKeys,
   computeMatrixChanges,
   filterVisibleRoles,
   resolveDefaultSelectedRoleKeys,
   toggleMatrixCell,
 } from '../matrixModel'
+
+const emit = defineEmits<{
+  dirtyChange: [dirty: boolean]
+}>()
 
 const { t } = useI18n()
 const message = useMessage()
@@ -140,18 +145,25 @@ const changes = computed(() =>
   computeMatrixChanges(overview.value.roles, overview.value.menus, initialByRole.value, draftByRole.value),
 )
 
+const isDirty = computed(() => changes.value.items.length > 0)
+watch(isDirty, (val) => emit('dirtyChange', val), { immediate: true })
+onBeforeUnmount(() => emit('dirtyChange', false))
+
 const dirtyRoleKeys = computed(() => new Set(changes.value.items.map((item) => String(item.roleId))))
 
-const allExpandableKeys = computed(() => {
-  const parents = new Set<string>()
-  for (const m of overview.value.menus) {
-    if (m.type !== MenuType.Button) parents.add(String(m.id))
-  }
-  return parents
-})
+const allExpandableKeys = computed(() =>
+  collectExpandableMatrixKeys({
+    menus: overview.value.menus,
+    roles: visibleRoles.value,
+    draftByRole: draftByRole.value,
+    moduleFilter: moduleFilter.value,
+    keyword: keyword.value,
+    onlyDiff: onlyDiff.value && visibleRoles.value.length >= 2,
+  }),
+)
 
 const allCollapsed = computed(
-  () => allExpandableKeys.value.size > 0 && collapsedKeys.value.size >= allExpandableKeys.value.size,
+  () => allExpandableKeys.value.size > 0 && !rows.value.some((r) => r.expandable && !collapsedKeys.value.has(r.key)),
 )
 
 function toggleExpandAll() {
@@ -265,7 +277,7 @@ function jumpRoleInsight(roleId: ApiId) {
         <n-switch v-model:value="onlyDiff" size="small" :disabled="visibleRoles.length < 2" />
         <span>{{ t('role.matrixOnlyDiff') }}</span>
       </label>
-      <n-button size="small" quaternary @click="toggleExpandAll">
+      <n-button size="small" quaternary :disabled="allExpandableKeys.size === 0" @click="toggleExpandAll">
         {{ allCollapsed ? t('role.matrixExpandAll') : t('role.matrixCollapseAll') }}
       </n-button>
     </div>

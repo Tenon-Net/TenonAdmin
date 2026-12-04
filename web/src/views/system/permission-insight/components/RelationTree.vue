@@ -13,8 +13,15 @@ import {
   type RolePermissionTrace,
   type UserPermissionTrace,
 } from '@/types/api'
-import { MenuType } from '@/types/menu'
-import { buildRoleMenuGroups, idKey, type InsightFocus, type RoleMenuModuleBranch } from '../insightModel'
+import {
+  buildEnabledActionMenuSet,
+  buildRoleMenuGroups,
+  computeHolderTruncation,
+  countEffectiveRoleMenus,
+  idKey,
+  type InsightFocus,
+  type RoleMenuModuleBranch,
+} from '../insightModel'
 
 const props = defineProps<{
   focus: InsightFocus | null
@@ -108,6 +115,8 @@ interface UserRoleBranch {
   modules: RoleMenuModuleBranch[]
 }
 
+const enabledActionMenuIds = computed(() => buildEnabledActionMenuSet(props.overviewMenus))
+
 const userRoleBranches = computed<UserRoleBranch[]>(() => {
   if (!props.userTrace) return []
   return props.userTrace.roles.map((r) => ({
@@ -117,7 +126,7 @@ const userRoleBranches = computed<UserRoleBranch[]>(() => {
     code: r.code,
     enabled: r.enabled,
     scopeType: r.scopeType,
-    grantedCount: r.grantedMenuIds.length,
+    grantedCount: countEffectiveRoleMenus(r.grantedMenuIds, enabledActionMenuIds.value),
     modules: buildRoleMenuGroups(
       props.overviewModules,
       props.overviewMenus,
@@ -129,10 +138,12 @@ const userRoleBranches = computed<UserRoleBranch[]>(() => {
 
 const superAdminModules = computed<RoleMenuModuleBranch[]>(() => {
   if (!props.userTrace?.user.isSuperAdmin) return []
-  const enabledIds = new Set(
-    props.overviewMenus.filter((m) => m.enabled && m.type !== MenuType.Catalog).map((m) => idKey(m.id)),
+  return buildRoleMenuGroups(
+    props.overviewModules,
+    props.overviewMenus,
+    enabledActionMenuIds.value,
+    t('menu.moduleUnassigned'),
   )
-  return buildRoleMenuGroups(props.overviewModules, props.overviewMenus, enabledIds, t('menu.moduleUnassigned'))
 })
 
 // ── 角色模式数据派生 ──
@@ -146,6 +157,16 @@ const roleModuleBranches = computed<RoleMenuModuleBranch[]>(() => {
   )
 })
 
+const roleHolderTruncation = computed(() =>
+  props.roleTrace
+    ? computeHolderTruncation(
+        props.roleTrace.totalHolderCount,
+        props.roleTrace.hiddenHolderCount,
+        props.roleTrace.holders.length,
+      )
+    : { visibleTotal: 0, truncated: false },
+)
+
 // ── 菜单/按钮反查数据派生 ──
 interface ReverseRoleBranch {
   id: ApiId
@@ -153,6 +174,7 @@ interface ReverseRoleBranch {
   code: string
   enabled: boolean
   scopeType?: DataScopeType | null
+  activeHolderCount: number
   holders: InsightUserItem[]
 }
 
@@ -171,10 +193,21 @@ const menuReverseBranches = computed<ReverseRoleBranch[]>(() => {
       code: r.code,
       enabled: r.enabled,
       scopeType: r.scopeType,
+      activeHolderCount: r.activeHolderCount,
       holders,
     }
   })
 })
+
+const menuHolderTruncation = computed(() =>
+  props.menuTrace
+    ? computeHolderTruncation(
+        props.menuTrace.totalActiveHolderCount,
+        props.menuTrace.hiddenHolderCount,
+        props.menuTrace.holders.length,
+      )
+    : { visibleTotal: 0, truncated: false },
+)
 
 const canExpandAllUserRoles = computed(() => (props.userTrace?.roles.length ?? 0) > 1)
 const allUserRolesExpanded = computed(
@@ -345,8 +378,14 @@ function goMenu(id: ApiId) {
                       <div v-if="mod.directButtons.length > 0" class="pill-wrap">
                         <n-tooltip v-for="btn in mod.directButtons" :key="idKey(btn.id)" trigger="hover">
                           <template #trigger>
-                            <button type="button" class="leaf-pill" @click="goMenu(btn.id)">
+                            <button
+                              type="button"
+                              class="leaf-pill"
+                              :class="{ disabled: !btn.enabled }"
+                              @click="goMenu(btn.id)"
+                            >
                               <span>{{ btn.title }}</span>
+                              <span v-if="!btn.enabled" class="disabled-tag">{{ t('permissionInsight.graph.disabled') }}</span>
                               <span v-if="sharedCount(btn.id) > 1" class="shared-mark">×{{ sharedCount(btn.id) }}</span>
                             </button>
                           </template>
@@ -358,9 +397,17 @@ function goMenu(id: ApiId) {
                       </div>
 
                       <div v-for="page in mod.pages" :key="idKey(page.menu.id)" class="leaf-page-row">
-                        <button type="button" class="leaf-page-btn" @click="goMenu(page.menu.id)">
+                        <button
+                          type="button"
+                          class="leaf-page-btn"
+                          :class="{ disabled: !page.menu.enabled }"
+                          @click="goMenu(page.menu.id)"
+                        >
                           <AppIcon v-if="page.menu.icon" :icon="page.menu.icon" :size="14" />
                           <span>{{ page.menu.title }}</span>
+                          <n-tag v-if="!page.menu.enabled" size="tiny" type="error" :bordered="false">
+                            {{ t('permissionInsight.graph.disabled') }}
+                          </n-tag>
                           <span v-if="sharedCount(page.menu.id) > 1" class="shared-mark">×{{ sharedCount(page.menu.id) }}</span>
                         </button>
                         <div v-if="page.buttons.length > 0" class="pill-wrap">
@@ -369,10 +416,11 @@ function goMenu(id: ApiId) {
                               <button
                                 type="button"
                                 class="leaf-pill"
-                                :class="{ sensitive: btn.isHighSensitivity }"
+                                :class="{ sensitive: btn.isHighSensitivity, disabled: !btn.enabled }"
                                 @click="goMenu(btn.id)"
                               >
                                 <span>{{ btn.title }}</span>
+                                <span v-if="!btn.enabled" class="disabled-tag">{{ t('permissionInsight.graph.disabled') }}</span>
                                 <span v-if="sharedCount(btn.id) > 1" class="shared-mark">×{{ sharedCount(btn.id) }}</span>
                               </button>
                             </template>
@@ -442,6 +490,14 @@ function goMenu(id: ApiId) {
                   <span class="pill-account">{{ u.account }}</span>
                 </button>
               </div>
+              <div v-if="roleHolderTruncation.truncated" class="footnote-inline">
+                {{
+                  t('permissionInsight.graph.truncatedHoldersNote', {
+                    shown: roleTrace.holders.length,
+                    total: roleHolderTruncation.visibleTotal,
+                  })
+                }}
+              </div>
             </div>
           </div>
 
@@ -466,16 +522,26 @@ function goMenu(id: ApiId) {
                     :key="idKey(btn.id)"
                     type="button"
                     class="leaf-pill"
+                    :class="{ disabled: !btn.enabled }"
                     @click="goMenu(btn.id)"
                   >
-                    {{ btn.title }}
+                    <span>{{ btn.title }}</span>
+                    <span v-if="!btn.enabled" class="disabled-tag">{{ t('permissionInsight.graph.disabled') }}</span>
                   </button>
                 </div>
 
                 <div v-for="page in mod.pages" :key="idKey(page.menu.id)" class="leaf-page-row">
-                  <button type="button" class="leaf-page-btn" @click="goMenu(page.menu.id)">
+                  <button
+                    type="button"
+                    class="leaf-page-btn"
+                    :class="{ disabled: !page.menu.enabled }"
+                    @click="goMenu(page.menu.id)"
+                  >
                     <AppIcon v-if="page.menu.icon" :icon="page.menu.icon" :size="14" />
                     <span>{{ page.menu.title }}</span>
+                    <n-tag v-if="!page.menu.enabled" size="tiny" type="error" :bordered="false">
+                      {{ t('permissionInsight.graph.disabled') }}
+                    </n-tag>
                   </button>
                   <div v-if="page.buttons.length > 0" class="pill-wrap">
                     <button
@@ -483,10 +549,11 @@ function goMenu(id: ApiId) {
                       :key="idKey(btn.id)"
                       type="button"
                       class="leaf-pill"
-                      :class="{ sensitive: btn.isHighSensitivity }"
+                      :class="{ sensitive: btn.isHighSensitivity, disabled: !btn.enabled }"
                       @click="goMenu(btn.id)"
                     >
-                      {{ btn.title }}
+                      <span>{{ btn.title }}</span>
+                      <span v-if="!btn.enabled" class="disabled-tag">{{ t('permissionInsight.graph.disabled') }}</span>
                     </button>
                   </div>
                 </div>
@@ -533,7 +600,7 @@ function goMenu(id: ApiId) {
                   </n-tag>
                 </div>
                 <div class="node-sub">
-                  {{ scopeLabel(role.scopeType) }} · {{ t('permissionInsight.sidebar.holdersCount', { count: role.holders.length }) }}
+                  {{ scopeLabel(role.scopeType) }} · {{ t('permissionInsight.sidebar.holdersCount', { count: role.activeHolderCount }) }}
                 </div>
               </button>
 
@@ -565,12 +632,23 @@ function goMenu(id: ApiId) {
         </div>
       </div>
 
-      <div v-if="menuTrace.superAdminCount > 0 || menuTrace.hiddenHolderCount > 0" class="tree-footnotes">
+      <div
+        v-if="menuTrace.superAdminCount > 0 || menuTrace.hiddenHolderCount > 0 || menuHolderTruncation.truncated"
+        class="tree-footnotes"
+      >
         <span v-if="menuTrace.superAdminCount > 0">
           {{ t('permissionInsight.graph.superAdminExtra', { count: menuTrace.superAdminCount }) }}
         </span>
         <span v-if="menuTrace.hiddenHolderCount > 0">
           {{ t('permissionInsight.graph.hiddenHoldersExtra', { count: menuTrace.hiddenHolderCount }) }}
+        </span>
+        <span v-if="menuHolderTruncation.truncated">
+          {{
+            t('permissionInsight.graph.truncatedHoldersNote', {
+              shown: menuTrace.holders.length,
+              total: menuHolderTruncation.visibleTotal,
+            })
+          }}
         </span>
       </div>
     </template>
@@ -850,6 +928,10 @@ function goMenu(id: ApiId) {
   color: var(--color-primary);
 }
 
+.leaf-page-btn.disabled {
+  opacity: 0.65;
+}
+
 .pill-wrap,
 .holder-group-box {
   display: flex;
@@ -892,9 +974,18 @@ function goMenu(id: ApiId) {
   border-color: var(--color-danger);
 }
 
+.leaf-pill.disabled,
 .user-pill.disabled {
   border-style: dashed;
   opacity: 0.6;
+}
+
+.disabled-tag {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 
 .pill-account {

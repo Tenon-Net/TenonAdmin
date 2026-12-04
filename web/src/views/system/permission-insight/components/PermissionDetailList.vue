@@ -17,6 +17,7 @@ import {
   buildColoredOrgTree,
   buildFunctionalPermissionTree,
   idKey,
+  isDynamicRoleDataScope,
   type ColoredOrgTreeNode,
   type InsightFocus,
 } from '../insightModel'
@@ -195,6 +196,17 @@ const scopeSummaryText = computed(() => {
   }
   return ''
 })
+
+const roleDynamicScopeNote = computed<string | null>(() => {
+  if (props.focus?.kind !== 'role' || !props.roleTrace) return null
+  const scopeType = props.roleTrace.role.scopeType
+  if (!isDynamicRoleDataScope(scopeType)) return null
+  if (scopeType === DataScopeType.Org) return t('permissionInsight.orgScope.dynamicRoleOrg')
+  if (scopeType === DataScopeType.OrgAndChildren) return t('permissionInsight.orgScope.dynamicRoleOrgAndChildren')
+  if (scopeType === DataScopeType.Self) return t('permissionInsight.orgScope.dynamicRoleSelf')
+  return t('permissionInsight.orgScope.dynamicRoleUnconfigured')
+})
+
 function handleMenuClick(id: ApiId) {
   if (props.canInspectMenu) emit('selectMenu', id)
 }
@@ -240,15 +252,17 @@ function handleMenuClick(id: ApiId) {
               <button
                 type="button"
                 class="perm-chip"
-                :class="{ granted: btn.granted, ungranted: !btn.granted }"
+                :class="{ granted: btn.granted, ungranted: !btn.granted, disabled: !btn.menu.enabled }"
                 @click="handleMenuClick(btn.menu.id)"
               >
                 <span>{{ btn.menu.title }}</span>
+                <span v-if="!btn.menu.enabled" class="sens-tag">{{ t('permissionInsight.graph.disabled') }}</span>
                 <span v-if="btn.roleNames.length > 1" class="multi-badge">×{{ btn.roleNames.length }}</span>
               </button>
             </template>
             <div>
               <div class="mono-line">{{ btn.menu.permission || btn.menu.title }}</div>
+              <div v-if="!btn.menu.enabled">{{ t('permissionInsight.detail.menuDisabledTip') }}</div>
               <div v-if="btn.granted">
                 {{ t('permissionInsight.detail.grantedBy', { roles: btn.roleNames.join('、') || t('user.superAdmin') }) }}
               </div>
@@ -257,7 +271,12 @@ function handleMenuClick(id: ApiId) {
           </n-tooltip>
         </div>
 
-        <div v-for="page in grp.pages" :key="idKey(page.menu.id)" class="page-row" :class="{ ungranted: !page.granted }">
+        <div
+          v-for="page in grp.pages"
+          :key="idKey(page.menu.id)"
+          class="page-row"
+          :class="{ ungranted: !page.granted, disabled: !page.menu.enabled }"
+        >
           <div class="page-row-head">
             <button type="button" class="page-name-btn" @click="handleMenuClick(page.menu.id)">
               <AppIcon v-if="page.menu.icon" :icon="page.menu.icon" :size="14" />
@@ -265,6 +284,9 @@ function handleMenuClick(id: ApiId) {
               <span v-if="page.menu.path" class="page-path">{{ page.menu.path }}</span>
             </button>
             <div class="source-tags">
+              <n-tag v-if="!page.menu.enabled" size="tiny" type="error" :bordered="false">
+                {{ t('permissionInsight.graph.disabled') }}
+              </n-tag>
               <n-tag v-for="rn in page.roleNames" :key="rn" size="tiny" :bordered="false">{{ rn }}</n-tag>
               <n-tag v-if="!page.granted" size="tiny" :bordered="false">{{ t('permissionInsight.detail.ungranted') }}</n-tag>
             </div>
@@ -276,16 +298,18 @@ function handleMenuClick(id: ApiId) {
                 <button
                   type="button"
                   class="perm-chip"
-                  :class="{ granted: btn.granted, ungranted: !btn.granted }"
+                  :class="{ granted: btn.granted, ungranted: !btn.granted, disabled: !btn.menu.enabled }"
                   @click="handleMenuClick(btn.menu.id)"
                 >
                   <span>{{ btn.menu.title }}</span>
+                  <span v-if="!btn.menu.enabled" class="sens-tag">{{ t('permissionInsight.graph.disabled') }}</span>
                   <span v-if="btn.menu.isHighSensitivity" class="sens-tag">{{ t('permissionInsight.graph.highSens') }}</span>
                   <span v-if="btn.roleNames.length > 1" class="multi-badge">×{{ btn.roleNames.length }}</span>
                 </button>
               </template>
               <div>
                 <div class="mono-line">{{ btn.menu.permission || btn.menu.title }}</div>
+                <div v-if="!btn.menu.enabled">{{ t('permissionInsight.detail.menuDisabledTip') }}</div>
                 <div v-if="btn.granted">
                   {{ t('permissionInsight.detail.grantedBy', { roles: btn.roleNames.join('、') || t('user.superAdmin') }) }}
                 </div>
@@ -305,7 +329,9 @@ function handleMenuClick(id: ApiId) {
       <n-tag size="small" type="primary" :bordered="false">{{ scopeSummaryText }}</n-tag>
     </div>
 
-    <n-empty v-if="flatOrgRows.length === 0" :description="t('permissionInsight.orgScope.empty')" class="empty-pad" />
+    <div v-if="roleDynamicScopeNote" class="inline-note">{{ roleDynamicScopeNote }}</div>
+
+    <n-empty v-else-if="flatOrgRows.length === 0" :description="t('permissionInsight.orgScope.empty')" class="empty-pad" />
 
     <div v-else class="org-list">
       <div
@@ -407,9 +433,10 @@ function handleMenuClick(id: ApiId) {
   background: var(--color-bg-elevated);
 }
 
-.page-row.ungranted {
+.page-row.ungranted,
+.page-row.disabled {
   border-style: dashed;
-  opacity: 0.6;
+  opacity: 0.65;
 }
 
 .page-row-head {
@@ -475,10 +502,15 @@ function handleMenuClick(id: ApiId) {
   color: var(--color-primary);
 }
 
-.perm-chip.ungranted {
+.perm-chip.ungranted,
+.perm-chip.disabled {
   border-style: dashed;
   background: transparent;
   color: var(--color-text-tertiary);
+}
+
+.perm-chip.disabled {
+  opacity: 0.65;
 }
 
 .multi-badge {

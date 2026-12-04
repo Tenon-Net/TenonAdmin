@@ -11,7 +11,14 @@ import {
   type InsightRoleSummary,
   type InsightUserItem,
 } from '@/types/api'
-import { buildMenuSelectorTree, idKey, type InsightFocus, type InsightFocusKind } from '../insightModel'
+import {
+  buildEnabledActionMenuSet,
+  buildMenuSelectorTree,
+  countEffectiveRoleMenus,
+  idKey,
+  type InsightFocus,
+  type InsightFocusKind,
+} from '../insightModel'
 
 const props = defineProps<{
   mode: InsightFocusKind
@@ -46,6 +53,8 @@ const filteredRoles = computed(() => {
   if (!kw) return props.roles
   return props.roles.filter((r) => r.name.toLowerCase().includes(kw) || r.code.toLowerCase().includes(kw))
 })
+
+const enabledActionMenuIds = computed(() => buildEnabledActionMenuSet(props.menus))
 
 const menuSelectorTree = computed(() =>
   buildMenuSelectorTree(props.modules, props.menus, menuKeyword.value, t('menu.moduleUnassigned')),
@@ -175,7 +184,7 @@ function isSelected(kind: InsightFocusKind, id: ApiId): boolean {
           </div>
           <div class="item-sub">
             <span>{{ scopeLabel(r.scopeType) }}</span>
-            <span> · {{ t('permissionInsight.sidebar.permsCount', { count: r.menuIds.length }) }}</span>
+            <span> · {{ t('permissionInsight.sidebar.permsCount', { count: countEffectiveRoleMenus(r.menuIds, enabledActionMenuIds) }) }}</span>
           </div>
         </button>
       </div>

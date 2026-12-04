@@ -28,11 +28,22 @@ import { createLatestRequest } from './latestRequest'
 
 const { t } = useI18n()
 const message = useMessage()
-const { confirm } = useConfirm()
+const { ask, confirm } = useConfirm()
 const auth = useAuthStore()
 const tableRef = useTemplateRef<ProTableInst<SysRole>>('tableRef')
 const viewMode = shallowRef<'list' | 'matrix'>('list')
+const matrixDirty = shallowRef(false)
 const canMatrixView = computed(() => auth.hasPerm('GET:/api/v1/sys/rbac/insight/overview'))
+
+async function switchViewMode(next: 'list' | 'matrix') {
+  if (viewMode.value === next) return
+  if (viewMode.value === 'matrix' && next === 'list' && matrixDirty.value) {
+    const ok = await ask({ content: t('role.matrixLeaveConfirm') })
+    if (!ok) return
+    matrixDirty.value = false
+  }
+  viewMode.value = next
+}
 
 /** 「未分配」哨兵:雪花 id 无 0,用它表示 moduleId==null 的顶级目录分组。 */
 const UNASSIGNED = 0
@@ -301,7 +312,7 @@ async function saveScope() {
         size="small"
         :type="viewMode === 'list' ? 'primary' : 'default'"
         :secondary="viewMode !== 'list'"
-        @click="viewMode = 'list'"
+        @click="switchViewMode('list')"
       >
         <template #icon><AppIcon icon="ph:list-dashes-duotone" :size="15" /></template>
         {{ t('role.viewList') }}
@@ -310,7 +321,7 @@ async function saveScope() {
         size="small"
         :type="viewMode === 'matrix' ? 'primary' : 'default'"
         :secondary="viewMode !== 'matrix'"
-        @click="viewMode = 'matrix'"
+        @click="switchViewMode('matrix')"
       >
         <template #icon><AppIcon icon="ph:list-checks-duotone" :size="15" /></template>
         {{ t('role.viewMatrix') }}
@@ -318,7 +329,10 @@ async function saveScope() {
     </n-space>
   </div>
 
-  <RolePermissionMatrix v-if="viewMode === 'matrix' && canMatrixView" />
+  <RolePermissionMatrix
+    v-if="viewMode === 'matrix' && canMatrixView"
+    @dirty-change="(v) => (matrixDirty = v)"
+  />
 
   <ProTable
     v-else
