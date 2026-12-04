@@ -1,3 +1,4 @@
+import { MenuType } from '@/types/menu'
 import type {
   ApiId,
   InsightMenuNode,
@@ -19,6 +20,7 @@ export interface MatrixRow {
 export interface MatrixRelationIndex {
   descendants: Map<string, string[]>
   parentOf: Map<string, string | null>
+  catalogKeys: Set<string>
 }
 
 const keyOf = (id: ApiId | null | undefined): string => (id == null ? '' : String(id))
@@ -27,10 +29,12 @@ const keyOf = (id: ApiId | null | undefined): string => (id == null ? '' : Strin
 export function buildMatrixRelationIndex(menus: InsightMenuNode[]): MatrixRelationIndex {
   const childrenMap = new Map<string, string[]>()
   const parentOf = new Map<string, string | null>()
+  const catalogKeys = new Set<string>()
   for (const m of menus) {
     const id = keyOf(m.id)
     const pid = keyOf(m.parentId)
     parentOf.set(id, pid === '0' ? null : pid)
+    if (m.type === MenuType.Catalog) catalogKeys.add(id)
     const arr = childrenMap.get(pid)
     if (arr) arr.push(id)
     else childrenMap.set(pid, [id])
@@ -48,10 +52,10 @@ export function buildMatrixRelationIndex(menus: InsightMenuNode[]): MatrixRelati
   }
   for (const m of menus) visit(keyOf(m.id))
 
-  return { descendants, parentOf }
+  return { descendants, parentOf, catalogKeys }
 }
 
-/** 切换单个矩阵格子的选中状态（勾选联动祖先+后代；取消联动后代）。 */
+/** 切换单个矩阵格子的选中状态（勾选联动祖先+后代；取消联动后代，并裁剪无剩余已选子孙的空目录）。 */
 export function toggleMatrixCell(
   current: ReadonlySet<string>,
   menuKey: string,
@@ -72,6 +76,15 @@ export function toggleMatrixCell(
   } else {
     next.delete(menuKey)
     for (const d of desc) next.delete(d)
+    let cur = index.parentOf.get(menuKey) ?? null
+    let guard = 0
+    while (cur && guard++ < 64) {
+      if (!index.catalogKeys.has(cur)) break
+      const curDesc = index.descendants.get(cur) ?? []
+      if (curDesc.some((d) => next.has(d))) break
+      next.delete(cur)
+      cur = index.parentOf.get(cur) ?? null
+    }
   }
   return next
 }
@@ -155,6 +168,23 @@ export function buildMatrixRows(params: {
   }
   flatten('0', 0)
   return rows
+}
+
+/** 统计当前筛选条件下真正可折叠/展开的父节点键集合。 */
+export function collectExpandableMatrixKeys(params: {
+  menus: InsightMenuNode[]
+  roles: InsightRoleSummary[]
+  draftByRole: ReadonlyMap<string, ReadonlySet<string>>
+  moduleFilter: string
+  keyword: string
+  onlyDiff: boolean
+}): Set<string> {
+  const expandedRows = buildMatrixRows({ ...params, collapsedKeys: new Set() })
+  const keys = new Set<string>()
+  for (const row of expandedRows) {
+    if (row.expandable) keys.add(row.key)
+  }
+  return keys
 }
 
 export function computeMatrixChanges(

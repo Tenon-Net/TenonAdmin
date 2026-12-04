@@ -16,6 +16,7 @@ import {
   buildColoredOrgTree,
   buildFunctionalPermissionTree,
   idKey,
+  isDynamicRoleDataScope,
   type ColoredOrgTreeNode,
   type InsightFocus,
 } from '../insightModel'
@@ -203,6 +204,16 @@ export function PermissionDetailList({
     return ''
   }, [focus, userTrace, roleTrace, ruleKindLabel, scopeLabel, t])
 
+  const roleDynamicScopeNote = useMemo(() => {
+    if (focus?.kind !== 'role' || !roleTrace) return null
+    const scopeType = roleTrace.role.scopeType
+    if (!isDynamicRoleDataScope(scopeType)) return null
+    if (scopeType === DataScopeType.Org) return t('permissionInsight.orgScope.dynamicRoleOrg')
+    if (scopeType === DataScopeType.OrgAndChildren) return t('permissionInsight.orgScope.dynamicRoleOrgAndChildren')
+    if (scopeType === DataScopeType.Self) return t('permissionInsight.orgScope.dynamicRoleSelf')
+    return t('permissionInsight.orgScope.dynamicRoleUnconfigured')
+  }, [focus, roleTrace, t])
+
   if (tab === 'dataScope') {
     return (
       <div className="pi-scope-wrap">
@@ -213,7 +224,9 @@ export function PermissionDetailList({
           </Tag>
         </div>
 
-        {flatOrgRows.length === 0 ? (
+        {roleDynamicScopeNote ? (
+          <div className="pi-inline-note">{roleDynamicScopeNote}</div>
+        ) : flatOrgRows.length === 0 ? (
           <div className="pi-empty-pad">
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('permissionInsight.orgScope.empty')} />
           </div>
@@ -306,6 +319,7 @@ export function PermissionDetailList({
                         title={
                           <div>
                             <div className="pi-mono">{btn.menu.permission || btn.menu.title}</div>
+                            {!btn.menu.enabled && <div>{t('permissionInsight.detail.menuDisabledTip')}</div>}
                             <div>
                               {btn.granted
                                 ? t('permissionInsight.detail.grantedBy', {
@@ -318,10 +332,11 @@ export function PermissionDetailList({
                       >
                         <button
                           type="button"
-                          className={`pi-perm-chip${btn.granted ? ' granted' : ' ungranted'}`}
+                          className={`pi-perm-chip${btn.granted ? ' granted' : ' ungranted'}${!btn.menu.enabled ? ' disabled' : ''}`}
                           onClick={() => canInspectMenu && onSelectMenu(btn.menu.id)}
                         >
                           <span>{btn.menu.title}</span>
+                          {!btn.menu.enabled && <span className="pi-sens-tag">{t('permissionInsight.graph.disabled')}</span>}
                           {btn.roleNames.length > 1 && <span className="pi-shared-mark">×{btn.roleNames.length}</span>}
                         </button>
                       </Tooltip>
@@ -332,7 +347,7 @@ export function PermissionDetailList({
                 {grp.pages.map((page) => (
                   <div
                     key={idKey(page.menu.id)}
-                    className={`pi-page-row${!page.granted ? ' ungranted' : ''}`}
+                    className={`pi-page-row${!page.granted ? ' ungranted' : ''}${!page.menu.enabled ? ' disabled' : ''}`}
                   >
                     <div className="pi-page-row-head">
                       <button
@@ -345,6 +360,11 @@ export function PermissionDetailList({
                         {page.menu.path && <span className="pi-page-path">{page.menu.path}</span>}
                       </button>
                       <div className="pi-source-tags">
+                        {!page.menu.enabled && (
+                          <Tag variant="filled" color="error" style={{ marginInlineEnd: 0 }}>
+                            {t('permissionInsight.graph.disabled')}
+                          </Tag>
+                        )}
                         {page.roleNames.map((rn) => (
                           <Tag key={rn} variant="filled" style={{ marginInlineEnd: 0 }}>
                             {rn}
@@ -366,6 +386,7 @@ export function PermissionDetailList({
                             title={
                               <div>
                                 <div className="pi-mono">{btn.menu.permission || btn.menu.title}</div>
+                                {!btn.menu.enabled && <div>{t('permissionInsight.detail.menuDisabledTip')}</div>}
                                 <div>
                                   {btn.granted
                                     ? t('permissionInsight.detail.grantedBy', {
@@ -378,10 +399,13 @@ export function PermissionDetailList({
                           >
                             <button
                               type="button"
-                              className={`pi-perm-chip${btn.granted ? ' granted' : ' ungranted'}`}
+                              className={`pi-perm-chip${btn.granted ? ' granted' : ' ungranted'}${!btn.menu.enabled ? ' disabled' : ''}`}
                               onClick={() => canInspectMenu && onSelectMenu(btn.menu.id)}
                             >
                               <span>{btn.menu.title}</span>
+                              {!btn.menu.enabled && (
+                                <span className="pi-sens-tag">{t('permissionInsight.graph.disabled')}</span>
+                              )}
                               {btn.menu.isHighSensitivity && (
                                 <span className="pi-sens-tag">{t('permissionInsight.graph.highSens')}</span>
                               )}

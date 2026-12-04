@@ -535,6 +535,10 @@
   color: var(--color-primary);
 }
 
+.pi-leaf-page-btn.disabled {
+  opacity: 0.65;
+}
+
 .pi-pill-wrap,
 .pi-holder-group-box {
   display: flex;
@@ -578,9 +582,18 @@
   border-color: var(--color-danger);
 }
 
+.pi-leaf-pill.disabled,
 .pi-user-pill.disabled {
   border-style: dashed;
   opacity: 0.6;
+}
+
+.pi-disabled-tag {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 
 .pi-pill-account {
@@ -685,9 +698,10 @@
   background: var(--color-bg-elevated);
 }
 
-.pi-page-row.ungranted {
+.pi-page-row.ungranted,
+.pi-page-row.disabled {
   border-style: dashed;
-  opacity: 0.6;
+  opacity: 0.65;
 }
 
 .pi-page-row-head {
@@ -747,10 +761,15 @@
   color: var(--color-primary);
 }
 
-.pi-perm-chip.ungranted {
+.pi-perm-chip.ungranted,
+.pi-perm-chip.disabled {
   border-style: dashed;
   background: transparent;
   color: var(--color-text-tertiary);
+}
+
+.pi-perm-chip.disabled {
+  opacity: 0.65;
 }
 
 .pi-sens-tag {

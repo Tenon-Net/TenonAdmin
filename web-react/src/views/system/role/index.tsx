@@ -36,11 +36,22 @@ async function countUsers(roleId: ApiId): Promise<number | null> {
 export default function RolePage() {
   const { t } = useTranslation()
   const { message } = App.useApp()
-  const { confirm } = useConfirm()
+  const { ask, confirm } = useConfirm()
   const has = useHasPerm()
   const isSuperAdmin = useAuthStore((s) => s.isSuperAdmin)
   const [viewMode, setViewMode] = useState<'list' | 'matrix'>('list')
+  const [matrixDirty, setMatrixDirty] = useState(false)
   const canMatrixView = has('GET:/api/v1/sys/rbac/insight/overview')
+
+  const switchViewMode = useCallback(async (next: 'list' | 'matrix') => {
+    if (viewMode === next) return
+    if (viewMode === 'matrix' && next === 'list' && matrixDirty) {
+      const ok = await ask({ content: t('role.matrixLeaveConfirm') })
+      if (!ok) return
+      setMatrixDirty(false)
+    }
+    setViewMode(next)
+  }, [viewMode, matrixDirty, ask, t])
 
   const tableRef = useRef<DataTableHandle>(null)
   const reload = useCallback(() => tableRef.current?.reload(), [])
@@ -228,7 +239,7 @@ export default function RolePage() {
           <Segmented
             size="small"
             value={viewMode}
-            onChange={(v) => setViewMode(v as 'list' | 'matrix')}
+            onChange={(v) => void switchViewMode(v as 'list' | 'matrix')}
             options={[
               { label: t('role.viewList'), value: 'list', icon: <AppIcon icon="ph:list-dashes-duotone" size={14} /> },
               { label: t('role.viewMatrix'), value: 'matrix', icon: <AppIcon icon="ph:list-checks-duotone" size={14} /> },
@@ -238,7 +249,7 @@ export default function RolePage() {
       )}
 
       {viewMode === 'matrix' && canMatrixView ? (
-        <RolePermissionMatrix />
+        <RolePermissionMatrix onDirtyChange={setMatrixDirty} />
       ) : (
         <DataTable<SysRole>
           ref={tableRef}

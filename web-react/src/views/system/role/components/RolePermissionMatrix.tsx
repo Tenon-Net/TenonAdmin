@@ -12,12 +12,17 @@ import {
   buildMatrixRelationIndex,
   buildMatrixRows,
   buildModuleOptions,
+  collectExpandableMatrixKeys,
   computeMatrixChanges,
   filterVisibleRoles,
   resolveDefaultSelectedRoleKeys,
   toggleMatrixCell,
 } from '../matrixModel'
 import './role-matrix.css'
+
+interface RolePermissionMatrixProps {
+  onDirtyChange?: (dirty: boolean) => void
+}
 
 const EMPTY_OVERVIEW: PermissionInsightOverview = {
   modules: [],
@@ -41,7 +46,7 @@ function cloneMap(src: Map<string, Set<string>>): Map<string, Set<string>> {
   return next
 }
 
-export function RolePermissionMatrix() {
+export function RolePermissionMatrix({ onDirtyChange }: RolePermissionMatrixProps) {
   const { t } = useTranslation()
   const { message } = App.useApp()
   const navigate = useNavigate()
@@ -136,18 +141,35 @@ export function RolePermissionMatrix() {
     [overview.roles, overview.menus, initialByRole, draftByRole],
   )
 
+  const isDirty = changes.items.length > 0
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
+
+  useEffect(() => () => {
+    onDirtyChange?.(false)
+  }, [onDirtyChange])
+
   const dirtyRoleKeys = useMemo(
     () => new Set(changes.items.map((item) => String(item.roleId))),
     [changes.items],
   )
 
-  const allExpandableKeys = useMemo(() => {
-    const parents = new Set<string>()
-    for (const m of overview.menus) if (m.type !== MenuType.Button) parents.add(String(m.id))
-    return parents
-  }, [overview.menus])
+  const allExpandableKeys = useMemo(
+    () =>
+      collectExpandableMatrixKeys({
+        menus: overview.menus,
+        roles: visibleRoles,
+        draftByRole,
+        moduleFilter,
+        keyword,
+        onlyDiff: onlyDiff && visibleRoles.length >= 2,
+      }),
+    [overview.menus, visibleRoles, draftByRole, moduleFilter, keyword, onlyDiff],
+  )
 
-  const allCollapsed = allExpandableKeys.size > 0 && collapsedKeys.size >= allExpandableKeys.size
+  const allCollapsed =
+    allExpandableKeys.size > 0 && !rows.some((r) => r.expandable && !collapsedKeys.has(r.key))
 
   const toggleExpandAll = () => {
     setCollapsedKeys(allCollapsed ? new Set() : new Set(allExpandableKeys))
@@ -249,7 +271,7 @@ export function RolePermissionMatrix() {
           <Switch size="small" checked={onlyDiff} disabled={visibleRoles.length < 2} onChange={setOnlyDiff} />
           <span style={{ fontSize: 13 }}>{t('role.matrixOnlyDiff')}</span>
         </Space>
-        <Button size="small" type="text" onClick={toggleExpandAll}>
+        <Button size="small" type="text" disabled={allExpandableKeys.size === 0} onClick={toggleExpandAll}>
           {allCollapsed ? t('role.matrixExpandAll') : t('role.matrixCollapseAll')}
         </Button>
       </div>

@@ -1,6 +1,7 @@
-import { useMemo } from 'react'
-import { Drawer, Empty, Tag } from 'antd'
+import { useEffect, useMemo, useState } from 'react'
+import { Drawer, Empty, Spin, Tag } from 'antd'
 import { useTranslation } from 'react-i18next'
+import { rbacInsightApi } from '@/api'
 import type {
   ApiId,
   InsightMenuNode,
@@ -15,7 +16,6 @@ interface HealthCheckDrawerProps {
   health: PermissionInsightOverview['health']
   roles: InsightRoleSummary[]
   menus: InsightMenuNode[]
-  users: InsightUserItem[]
   canUserMode: boolean
   canInspectRole: boolean
   canInspectMenu: boolean
@@ -39,7 +39,6 @@ export function HealthCheckDrawer({
   health,
   roles,
   menus,
-  users,
   canUserMode,
   canInspectRole,
   canInspectMenu,
@@ -48,6 +47,49 @@ export function HealthCheckDrawer({
   onFilterUsers,
 }: HealthCheckDrawerProps) {
   const { t } = useTranslation()
+  const [loadingUsers, setLoadingUsers] = useState(false)
+  const [overlapUsers, setOverlapUsers] = useState<InsightUserItem[]>([])
+  const [noRoleUsers, setNoRoleUsers] = useState<InsightUserItem[]>([])
+
+  useEffect(() => {
+    if (!open) return
+    if (!canUserMode) {
+      setOverlapUsers([])
+      setNoRoleUsers([])
+      return
+    }
+    if (health.overlapUsersCount === 0 && health.usersWithoutRoleCount === 0) {
+      setOverlapUsers([])
+      setNoRoleUsers([])
+      return
+    }
+    let active = true
+    setLoadingUsers(true)
+    ;(async () => {
+      try {
+        const [overlapRes, noRoleRes] = await Promise.all([
+          health.overlapUsersCount > 0
+            ? rbacInsightApi.users({ page: 1, pageSize: 30, filter: 'overlap' })
+            : Promise.resolve(null),
+          health.usersWithoutRoleCount > 0
+            ? rbacInsightApi.users({ page: 1, pageSize: 30, filter: 'noRole' })
+            : Promise.resolve(null),
+        ])
+        if (!active) return
+        setOverlapUsers(overlapRes?.items ?? [])
+        setNoRoleUsers(noRoleRes?.items ?? [])
+      } catch {
+        if (!active) return
+        setOverlapUsers([])
+        setNoRoleUsers([])
+      } finally {
+        if (active) setLoadingUsers(false)
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [open, canUserMode, health.overlapUsersCount, health.usersWithoutRoleCount])
 
   const groups = useMemo<CheckGroup[]>(() => {
     const unusedRoleSet = new Set(health.unusedRoleIds.map(idKey))
@@ -73,9 +115,7 @@ export function HealthCheckDrawer({
         count: health.overlapUsersCount,
         canLocate: canUserMode,
         userFilterAction: 'overlap',
-        items: users
-          .filter((u) => u.activeRoleIds.length >= 3)
-          .map((u) => ({ kind: 'user', id: u.id, label: u.name, sub: u.account })),
+        items: overlapUsers.map((u) => ({ kind: 'user', id: u.id, label: u.name, sub: u.account })),
       },
       {
         key: 'noRoleUsers',
@@ -84,9 +124,7 @@ export function HealthCheckDrawer({
         count: health.usersWithoutRoleCount,
         canLocate: canUserMode,
         userFilterAction: 'noRole',
-        items: users
-          .filter((u) => u.enabled && !u.isSuperAdmin && u.activeRoleIds.length === 0)
-          .map((u) => ({ kind: 'user', id: u.id, label: u.name, sub: u.account })),
+        items: noRoleUsers.map((u) => ({ kind: 'user', id: u.id, label: u.name, sub: u.account })),
       },
       {
         key: 'orphanMenus',
@@ -122,7 +160,7 @@ export function HealthCheckDrawer({
       },
     ]
     return list.filter((g) => g.count > 0)
-  }, [health, roles, menus, users, canUserMode, canInspectRole, canInspectMenu, t])
+  }, [health, roles, menus, overlapUsers, noRoleUsers, canUserMode, canInspectRole, canInspectMenu, t])
 
   return (
     <Drawer
@@ -132,53 +170,63 @@ export function HealthCheckDrawer({
       onClose={onClose}
       styles={{ body: { padding: 16 } }}
     >
-      {groups.length === 0 ? (
-        <div className="pi-empty-pad">
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('permissionInsight.health.allClear')} />
-        </div>
-      ) : (
-        <div className="pi-check-groups">
-          {groups.map((grp) => (
-            <div key={grp.key} className="pi-check-group">
-              <div className="pi-check-head">
-                <span className="pi-check-title">{grp.title}</span>
-                <Tag variant="filled" color={grp.color} style={{ marginInlineEnd: 0 }}>
-                  {grp.count}
-                </Tag>
-              </div>
-              <div className="pi-check-items">
-                {grp.items.map((item) => (
-                  <button
-                    key={`${item.kind}:${idKey(item.id)}`}
-                    type="button"
-                    className={`pi-check-item${!grp.canLocate ? ' readonly' : ''}`}
-                    onClick={() => {
-                      if (!grp.canLocate) return
-                      onLocate(item.kind, item.id)
-                      onClose()
-                    }}
-                  >
-                    <span className="pi-check-label">{item.label}</span>
-                    {item.sub && <span className="pi-check-sub">{item.sub}</span>}
-                  </button>
-                ))}
-                {grp.userFilterAction && grp.canLocate && grp.count > grp.items.length && (
-                  <button
-                    type="button"
-                    className="pi-check-item action-more"
-                    onClick={() => {
-                      onFilterUsers(grp.userFilterAction!)
-                      onClose()
-                    }}
-                  >
-                    <span className="pi-check-label">{t('permissionInsight.graph.viewDetail')}</span>
-                  </button>
+      <Spin spinning={loadingUsers}>
+        {groups.length === 0 ? (
+          <div className="pi-empty-pad">
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('permissionInsight.health.allClear')} />
+          </div>
+        ) : (
+          <div className="pi-check-groups">
+            {groups.map((grp) => (
+              <div key={grp.key} className="pi-check-group">
+                <div className="pi-check-head">
+                  <span className="pi-check-title">{grp.title}</span>
+                  <Tag variant="filled" color={grp.color} style={{ marginInlineEnd: 0 }}>
+                    {grp.count}
+                  </Tag>
+                </div>
+                <div className="pi-check-items">
+                  {grp.items.map((item) => (
+                    <button
+                      key={`${item.kind}:${idKey(item.id)}`}
+                      type="button"
+                      className={`pi-check-item${!grp.canLocate ? ' readonly' : ''}`}
+                      onClick={() => {
+                        if (!grp.canLocate) return
+                        onLocate(item.kind, item.id)
+                        onClose()
+                      }}
+                    >
+                      <span className="pi-check-label">{item.label}</span>
+                      {item.sub && <span className="pi-check-sub">{item.sub}</span>}
+                    </button>
+                  ))}
+                  {grp.userFilterAction && grp.canLocate && grp.count > grp.items.length && (
+                    <button
+                      type="button"
+                      className="pi-check-item action-more"
+                      onClick={() => {
+                        onFilterUsers(grp.userFilterAction!)
+                        onClose()
+                      }}
+                    >
+                      <span className="pi-check-label">{t('permissionInsight.graph.viewDetail')}</span>
+                    </button>
+                  )}
+                </div>
+                {!grp.userFilterAction && grp.count > grp.items.length && (
+                  <div className="pi-footnote-inline">
+                    {t('permissionInsight.health.truncatedListNote', {
+                      shown: grp.items.length,
+                      total: grp.count,
+                    })}
+                  </div>
                 )}
               </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
+      </Spin>
     </Drawer>
   )
 }

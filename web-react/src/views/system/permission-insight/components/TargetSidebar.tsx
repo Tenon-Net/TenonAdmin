@@ -10,7 +10,14 @@ import {
   type InsightRoleSummary,
   type InsightUserItem,
 } from '@/types/api'
-import { buildMenuSelectorTree, idKey, type InsightFocus, type InsightFocusKind } from '../insightModel'
+import {
+  buildEnabledActionMenuSet,
+  buildMenuSelectorTree,
+  countEffectiveRoleMenus,
+  idKey,
+  type InsightFocus,
+  type InsightFocusKind,
+} from '../insightModel'
 
 interface TargetSidebarProps {
   mode: InsightFocusKind
@@ -60,6 +67,8 @@ export function TargetSidebar({
     if (!kw) return roles
     return roles.filter((r) => r.name.toLowerCase().includes(kw) || r.code.toLowerCase().includes(kw))
   }, [roles, roleKeyword])
+
+  const enabledActionMenuIds = useMemo(() => buildEnabledActionMenuSet(menus), [menus])
 
   const menuSelectorTree = useMemo(
     () => buildMenuSelectorTree(modules, menus, menuKeyword, t('menu.moduleUnassigned')),
@@ -202,7 +211,10 @@ export function TargetSidebar({
                     )}
                   </div>
                   <div className="pi-item-sub">
-                    {scopeLabel(r.scopeType)} · {t('permissionInsight.sidebar.permsCount', { count: r.menuIds.length })}
+                    {scopeLabel(r.scopeType)} ·{' '}
+                    {t('permissionInsight.sidebar.permsCount', {
+                      count: countEffectiveRoleMenus(r.menuIds, enabledActionMenuIds),
+                    })}
                   </div>
                 </button>
               ))

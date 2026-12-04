@@ -11,8 +11,14 @@ import {
   type RolePermissionTrace,
   type UserPermissionTrace,
 } from '@/types/api'
-import { MenuType } from '@/types/menu'
-import { buildRoleMenuGroups, idKey, type InsightFocus } from '../insightModel'
+import {
+  buildEnabledActionMenuSet,
+  buildRoleMenuGroups,
+  computeHolderTruncation,
+  countEffectiveRoleMenus,
+  idKey,
+  type InsightFocus,
+} from '../insightModel'
 
 interface RelationTreeProps {
   focus: InsightFocus | null
@@ -108,6 +114,8 @@ export function RelationTree({
     return map
   }, [userTrace])
 
+  const enabledActionMenuIds = useMemo(() => buildEnabledActionMenuSet(overviewMenus), [overviewMenus])
+
   const userRoleBranches = useMemo(() => {
     if (!userTrace) return []
     return userTrace.roles.map((r) => ({
@@ -117,7 +125,7 @@ export function RelationTree({
       code: r.code,
       enabled: r.enabled,
       scopeType: r.scopeType,
-      grantedCount: r.grantedMenuIds.length,
+      grantedCount: countEffectiveRoleMenus(r.grantedMenuIds, enabledActionMenuIds),
       modules: buildRoleMenuGroups(
         overviewModules,
         overviewMenus,
@@ -125,15 +133,20 @@ export function RelationTree({
         t('menu.moduleUnassigned'),
       ),
     }))
-  }, [userTrace, overviewModules, overviewMenus, t])
+  }, [userTrace, overviewModules, overviewMenus, enabledActionMenuIds, t])
 
   const superAdminModules = useMemo(() => {
     if (!userTrace?.user.isSuperAdmin) return []
-    const enabledIds = new Set(
-      overviewMenus.filter((m) => m.enabled && m.type !== MenuType.Catalog).map((m) => idKey(m.id)),
-    )
-    return buildRoleMenuGroups(overviewModules, overviewMenus, enabledIds, t('menu.moduleUnassigned'))
-  }, [userTrace, overviewModules, overviewMenus, t])
+    return buildRoleMenuGroups(overviewModules, overviewMenus, enabledActionMenuIds, t('menu.moduleUnassigned'))
+  }, [userTrace, overviewModules, overviewMenus, enabledActionMenuIds, t])
+
+  const roleHolderTruncation = useMemo(
+    () =>
+      roleTrace
+        ? computeHolderTruncation(roleTrace.totalHolderCount, roleTrace.hiddenHolderCount, roleTrace.holders.length)
+        : { visibleTotal: 0, truncated: false },
+    [roleTrace],
+  )
 
   const menuReverseBranches = useMemo(() => {
     if (!menuTrace) return []
@@ -150,10 +163,23 @@ export function RelationTree({
         code: r.code,
         enabled: r.enabled,
         scopeType: r.scopeType,
+        activeHolderCount: r.activeHolderCount,
         holders,
       }
     })
   }, [menuTrace])
+
+  const menuHolderTruncation = useMemo(
+    () =>
+      menuTrace
+        ? computeHolderTruncation(
+            menuTrace.totalActiveHolderCount,
+            menuTrace.hiddenHolderCount,
+            menuTrace.holders.length,
+          )
+        : { visibleTotal: 0, truncated: false },
+    [menuTrace],
+  )
 
   const menuRoleTooltip = (menuId: ApiId) => {
     const roles = userMenuSourceRoles.get(idKey(menuId)) ?? []
@@ -330,10 +356,15 @@ export function RelationTree({
                                         >
                                           <button
                                             type="button"
-                                            className="pi-leaf-pill"
+                                            className={`pi-leaf-pill${!btn.enabled ? ' disabled' : ''}`}
                                             onClick={() => canInspectMenu && onSelectMenu(btn.id)}
                                           >
                                             <span>{btn.title}</span>
+                                            {!btn.enabled && (
+                                              <span className="pi-disabled-tag">
+                                                {t('permissionInsight.graph.disabled')}
+                                              </span>
+                                            )}
                                             {sharedCount(btn.id) > 1 && (
                                               <span className="pi-shared-mark">×{sharedCount(btn.id)}</span>
                                             )}
@@ -347,11 +378,16 @@ export function RelationTree({
                                     <div key={idKey(page.menu.id)} className="pi-leaf-page-row">
                                       <button
                                         type="button"
-                                        className="pi-leaf-page-btn"
+                                        className={`pi-leaf-page-btn${!page.menu.enabled ? ' disabled' : ''}`}
                                         onClick={() => canInspectMenu && onSelectMenu(page.menu.id)}
                                       >
                                         {page.menu.icon && <AppIcon icon={page.menu.icon} size={14} />}
                                         <span>{page.menu.title}</span>
+                                        {!page.menu.enabled && (
+                                          <Tag variant="filled" color="error" style={{ marginInlineEnd: 0 }}>
+                                            {t('permissionInsight.graph.disabled')}
+                                          </Tag>
+                                        )}
                                         {sharedCount(page.menu.id) > 1 && (
                                           <span className="pi-shared-mark">×{sharedCount(page.menu.id)}</span>
                                         )}
@@ -370,10 +406,15 @@ export function RelationTree({
                                             >
                                               <button
                                                 type="button"
-                                                className={`pi-leaf-pill${btn.isHighSensitivity ? ' sensitive' : ''}`}
+                                                className={`pi-leaf-pill${btn.isHighSensitivity ? ' sensitive' : ''}${!btn.enabled ? ' disabled' : ''}`}
                                                 onClick={() => canInspectMenu && onSelectMenu(btn.id)}
                                               >
                                                 <span>{btn.title}</span>
+                                                {!btn.enabled && (
+                                                  <span className="pi-disabled-tag">
+                                                    {t('permissionInsight.graph.disabled')}
+                                                  </span>
+                                                )}
                                                 {sharedCount(btn.id) > 1 && (
                                                   <span className="pi-shared-mark">×{sharedCount(btn.id)}</span>
                                                 )}
@@ -469,6 +510,14 @@ export function RelationTree({
                     ))}
                   </div>
                 )}
+                {roleHolderTruncation.truncated && (
+                  <div className="pi-footnote-inline">
+                    {t('permissionInsight.graph.truncatedHoldersNote', {
+                      shown: roleTrace.holders.length,
+                      total: roleHolderTruncation.visibleTotal,
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -502,10 +551,13 @@ export function RelationTree({
                                 <button
                                   key={idKey(btn.id)}
                                   type="button"
-                                  className="pi-leaf-pill"
+                                  className={`pi-leaf-pill${!btn.enabled ? ' disabled' : ''}`}
                                   onClick={() => canInspectMenu && onSelectMenu(btn.id)}
                                 >
-                                  {btn.title}
+                                  <span>{btn.title}</span>
+                                  {!btn.enabled && (
+                                    <span className="pi-disabled-tag">{t('permissionInsight.graph.disabled')}</span>
+                                  )}
                                 </button>
                               ))}
                             </div>
@@ -515,11 +567,16 @@ export function RelationTree({
                             <div key={idKey(page.menu.id)} className="pi-leaf-page-row">
                               <button
                                 type="button"
-                                className="pi-leaf-page-btn"
+                                className={`pi-leaf-page-btn${!page.menu.enabled ? ' disabled' : ''}`}
                                 onClick={() => canInspectMenu && onSelectMenu(page.menu.id)}
                               >
                                 {page.menu.icon && <AppIcon icon={page.menu.icon} size={14} />}
                                 <span>{page.menu.title}</span>
+                                {!page.menu.enabled && (
+                                  <Tag variant="filled" color="error" style={{ marginInlineEnd: 0 }}>
+                                    {t('permissionInsight.graph.disabled')}
+                                  </Tag>
+                                )}
                               </button>
                               {page.buttons.length > 0 && (
                                 <div className="pi-pill-wrap">
@@ -527,10 +584,13 @@ export function RelationTree({
                                     <button
                                       key={idKey(btn.id)}
                                       type="button"
-                                      className={`pi-leaf-pill${btn.isHighSensitivity ? ' sensitive' : ''}`}
+                                      className={`pi-leaf-pill${btn.isHighSensitivity ? ' sensitive' : ''}${!btn.enabled ? ' disabled' : ''}`}
                                       onClick={() => canInspectMenu && onSelectMenu(btn.id)}
                                     >
-                                      {btn.title}
+                                      <span>{btn.title}</span>
+                                      {!btn.enabled && (
+                                        <span className="pi-disabled-tag">{t('permissionInsight.graph.disabled')}</span>
+                                      )}
                                     </button>
                                   ))}
                                 </div>
@@ -595,7 +655,7 @@ export function RelationTree({
                       </div>
                       <div className="pi-node-sub">
                         {scopeLabel(role.scopeType)} ·{' '}
-                        {t('permissionInsight.sidebar.holdersCount', { count: role.holders.length })}
+                        {t('permissionInsight.sidebar.holdersCount', { count: role.activeHolderCount })}
                       </div>
                     </button>
 
@@ -632,7 +692,7 @@ export function RelationTree({
           </div>
         </div>
 
-        {(menuTrace.superAdminCount > 0 || menuTrace.hiddenHolderCount > 0) && (
+        {(menuTrace.superAdminCount > 0 || menuTrace.hiddenHolderCount > 0 || menuHolderTruncation.truncated) && (
           <div className="pi-tree-footnotes">
             {menuTrace.superAdminCount > 0 && (
               <span>{t('permissionInsight.graph.superAdminExtra', { count: menuTrace.superAdminCount })}</span>
@@ -640,6 +700,14 @@ export function RelationTree({
             {menuTrace.hiddenHolderCount > 0 && (
               <span>
                 {t('permissionInsight.graph.hiddenHoldersExtra', { count: menuTrace.hiddenHolderCount })}
+              </span>
+            )}
+            {menuHolderTruncation.truncated && (
+              <span>
+                {t('permissionInsight.graph.truncatedHoldersNote', {
+                  shown: menuTrace.holders.length,
+                  total: menuHolderTruncation.visibleTotal,
+                })}
               </span>
             )}
           </div>

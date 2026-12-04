@@ -820,6 +820,7 @@ export default {
     matrixPickRolesEmpty: '请先在上方选择至少 1 个角色',
     matrixRemoveRoleCol: '移出对比',
     matrixResetRoles: '重置列',
+    matrixLeaveConfirm: '矩阵中有未保存的授权修改，切回列表将丢弃这些改动，确定切换？',
   },
   // 日志(登录 R2 / 操作 R3 共用一个命名空间;共享 result/success/failed/ip/userAgent/clear/cleared)
   log: {
@@ -2251,6 +2252,7 @@ export default {
       noGrantingRoles: '暂无角色授予此权限',
       superAdminExtra: '另有 {count} 名超级管理员默认拥有',
       hiddenHoldersExtra: '另有 {count} 名非管辖机构成员未展示',
+      truncatedHoldersNote: '当前仅展示前 {shown} 名可见用户（共 {total} 名）',
       holdersTitle: '持有用户 ({count})',
       modulesCount: '{pages} 页面 · {buttons} 按钮',
       sharedByRoles: '同时来自：{roles}',
@@ -2273,6 +2275,7 @@ export default {
       reasonNotGranted: '所挂角色未勾选',
       superAdminAll: '超级管理员默认拥有全部启用菜单与按钮权限',
       disabledAssignedNote: '当前账号已停用，其所挂角色静态配置了 {count} 项权限（暂不生效）',
+      menuDisabledTip: '该菜单/按钮已停用，运行时不生效',
     },
     orgScope: {
       effectiveLabel: '生效范围',
@@ -2288,6 +2291,10 @@ export default {
       ruleSelf: '仅本人',
       ruleCustom: '自定义机构',
       empty: '暂无机构数据',
+      dynamicRoleOrg: '按持有用户当前所属机构动态生效，具体可见机构请在「查用户」中查看。',
+      dynamicRoleOrgAndChildren: '按持有用户所属机构及其全部下级机构动态生效，具体可见机构请在「查用户」中查看。',
+      dynamicRoleSelf: '仅限查看本人创建的数据，不按机构树静态展开。',
+      dynamicRoleUnconfigured: '该角色尚未配置数据范围，运行时默认收敛为「仅本人」数据。',
     },
     health: {
       unusedRoles: '闲置角色',
@@ -2297,6 +2304,7 @@ export default {
       noRoleUsers: '无角色用户',
       highSensitivity: '高敏权限授权',
       allClear: '未发现权限配置异常',
+      truncatedListNote: '仅展示前 {shown} 项（共 {total} 项），其余可在左侧「反查权限」排查',
     },
     noPermHint: '暂无可查看的权限视图项',
   },

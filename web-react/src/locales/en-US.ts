@@ -815,6 +815,7 @@ export default {
     matrixPickRolesEmpty: 'Select at least 1 role above to compare',
     matrixRemoveRoleCol: 'Remove column',
     matrixResetRoles: 'Reset columns',
+    matrixLeaveConfirm: 'You have unsaved matrix changes. Switching back to the list will discard them. Continue?',
   },
   log: {
     loginTitle: 'Login logs',
@@ -2244,6 +2245,7 @@ export default {
       noGrantingRoles: 'No role grants this permission',
       superAdminExtra: '{count} superadmin(s) also have access by default',
       hiddenHoldersExtra: '{count} holder(s) outside your org scope hidden',
+      truncatedHoldersNote: 'Showing first {shown} of {total} visible users',
       holdersTitle: 'Users ({count})',
       modulesCount: '{pages} pages · {buttons} buttons',
       sharedByRoles: 'Also granted by: {roles}',
@@ -2266,6 +2268,7 @@ export default {
       reasonNotGranted: 'Not checked on roles',
       superAdminAll: 'Superadmin has access to all enabled menus and buttons',
       disabledAssignedNote: 'Account is disabled — {count} role permission(s) are assigned but currently inactive',
+      menuDisabledTip: 'This menu/button is disabled and inactive at runtime',
     },
     orgScope: {
       effectiveLabel: 'Effective scope',
@@ -2281,6 +2284,10 @@ export default {
       ruleSelf: 'Self only',
       ruleCustom: 'Custom orgs',
       empty: 'No organizations available',
+      dynamicRoleOrg: "Applies dynamically to each holder's own organization. Inspect a specific user to see resolved orgs.",
+      dynamicRoleOrgAndChildren: "Applies dynamically to each holder's organization and its descendants. Inspect a specific user to see resolved orgs.",
+      dynamicRoleSelf: 'Restricted to records created by the user themselves; not expanded statically across the org tree.',
+      dynamicRoleUnconfigured: 'No data scope configured on this role; defaults to Self-only at runtime.',
     },
     health: {
       unusedRoles: 'Unused roles',
@@ -2290,6 +2297,7 @@ export default {
       noRoleUsers: 'Users without role',
       highSensitivity: 'Sensitive grants',
       allClear: 'No permission issues found',
+      truncatedListNote: 'Showing first {shown} of {total} items; browse the rest under "By Permission"',
     },
     noPermHint: 'No permission view items available',
   },

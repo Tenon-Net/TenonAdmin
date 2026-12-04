@@ -16,7 +16,9 @@ import {
   type UserPermissionTrace,
 } from '@/types/api'
 import {
+  buildEnabledActionMenuSet,
   buildQuickSearchOptions,
+  countEffectiveRoleMenus,
   countHealthIssues,
   formatFocusQuery,
   idKey,
@@ -109,6 +111,8 @@ export default function PermissionInsightPage() {
   focusRef.current = focus
   const pathnameRef = useRef(location.pathname)
   pathnameRef.current = location.pathname
+  const searchParamsRef = useRef(searchParams)
+  searchParamsRef.current = searchParams
 
   const loadTrace = useCallback(
     async (target: InsightFocus) => {
@@ -209,7 +213,6 @@ export default function PermissionInsightPage() {
   const initializedRef = useRef(false)
   useEffect(() => {
     if (initializedRef.current) return
-    initializedRef.current = true
     let active = true
     ;(async () => {
       if (canOverview) setOverviewLoading(true)
@@ -219,11 +222,14 @@ export default function PermissionInsightPage() {
           canUsers ? loadUsers('', 'all', 1, false) : Promise.resolve([] as InsightUserItem[]),
         ])
         if (!active) return
+        // 仅在当次挂载真实完成首轮拉取后标记，避免 React StrictMode 二次挂载提前短路并永久锁死 loading。
+        initializedRef.current = true
         setOverview(ov)
 
-        const rawFocus = searchParams.get('focus')
-        const rawFinding = searchParams.get('finding')
-        const rawQ = (searchParams.get('q') ?? '').trim()
+        const currentParams = searchParamsRef.current
+        const rawFocus = currentParams.get('focus')
+        const rawFinding = currentParams.get('finding')
+        const rawQ = (currentParams.get('q') ?? '').trim()
 
         if (parseHealthFindingQuery(rawFinding) && canOverview) {
           setHealthDrawerOpen(true)
@@ -265,7 +271,7 @@ export default function PermissionInsightPage() {
           if (firstMenu) applyFocus({ kind: 'menu', id: firstMenu.id }, false)
         }
       } catch (e) {
-        message.error(translateError(e))
+        if (active) message.error(translateError(e))
       } finally {
         if (active) setOverviewLoading(false)
       }
@@ -287,7 +293,6 @@ export default function PermissionInsightPage() {
     clearOneShotSearchParams,
     loadUsers,
     message,
-    searchParams,
   ])
 
   const mergedQuickUsers = useMemo(() => {
@@ -448,6 +453,7 @@ export default function PermissionInsightPage() {
   )
 
   const healthIssueCount = useMemo(() => countHealthIssues(overview.health), [overview.health])
+  const enabledActionMenuIds = useMemo(() => buildEnabledActionMenuSet(overview.menus), [overview.menus])
 
   const scopeLabel = (scopeType?: DataScopeType | null): string => {
     if (scopeType === DataScopeType.All) return t('role.scope.all')
@@ -596,7 +602,9 @@ export default function PermissionInsightPage() {
                       {t('permissionInsight.sidebar.holdersCount', { count: roleTrace.totalHolderCount })}
                     </Tag>
                     <Tag variant="filled" style={{ marginInlineEnd: 0 }}>
-                      {t('permissionInsight.sidebar.permsCount', { count: roleTrace.role.menuIds.length })}
+                      {t('permissionInsight.sidebar.permsCount', {
+                        count: countEffectiveRoleMenus(roleTrace.role.menuIds, enabledActionMenuIds),
+                      })}
                     </Tag>
                   </>
                 )}
@@ -683,7 +691,6 @@ export default function PermissionInsightPage() {
           health={overview.health}
           roles={overview.roles}
           menus={overview.menus}
-          users={users}
           canUserMode={canUserMode}
           canInspectRole={canInspectRole}
           canInspectMenu={canInspectMenu}

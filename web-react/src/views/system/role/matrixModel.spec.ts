@@ -4,6 +4,7 @@ import type { InsightMenuNode, InsightRoleSummary } from '@/types/api'
 import {
   buildMatrixRelationIndex,
   buildMatrixRows,
+  collectExpandableMatrixKeys,
   computeMatrixChanges,
   filterVisibleRoles,
   resolveDefaultSelectedRoleKeys,
@@ -28,8 +29,46 @@ describe('role matrix model (react)', () => {
     const added = toggleMatrixCell(new Set(), '15', true, idx)
     expect([...added].sort()).toEqual(['10', '11', '12', '15'])
 
+    // 取消该目录下最后一个页面时，会自动裁剪空目录 10
     const removed = toggleMatrixCell(added, '15', false, idx)
-    expect([...removed]).toEqual(['10'])
+    expect([...removed]).toEqual([])
+
+    // 仅取消页面下的全部按钮时，保留页面 15 与目录 10 的访问权
+    const withoutBtn1 = toggleMatrixCell(added, '11', false, idx)
+    const withoutBothBtns = toggleMatrixCell(withoutBtn1, '12', false, idx)
+    expect([...withoutBothBtns].sort()).toEqual(['10', '15'])
+  })
+
+  it('keeps parent catalog when sibling page remains checked and collects accurate expandable keys', () => {
+    const extendedMenus: InsightMenuNode[] = [
+      ...menus,
+      { id: 16, parentId: 10, moduleId: 1, type: MenuType.Menu, title: '部门管理', permission: '', sort: 2, enabled: true, visible: true, isHighSensitivity: false, grantingRoleCount: 1 },
+      { id: 20, parentId: 0, moduleId: 2, type: MenuType.Menu, title: '独立工作台', permission: '', sort: 1, enabled: true, visible: true, isHighSensitivity: false, grantingRoleCount: 1 },
+    ]
+    const idx = buildMatrixRelationIndex(extendedMenus)
+    const bothPages = toggleMatrixCell(toggleMatrixCell(new Set(), '15', true, idx), '16', true, idx)
+    const afterUncheck15 = toggleMatrixCell(bothPages, '15', false, idx)
+    expect([...afterUncheck15].sort()).toEqual(['10', '16'])
+
+    const allExpandable = collectExpandableMatrixKeys({
+      menus: extendedMenus,
+      roles,
+      draftByRole: new Map(),
+      moduleFilter: '__all__',
+      keyword: '',
+      onlyDiff: false,
+    })
+    expect([...allExpandable].sort()).toEqual(['10', '15'])
+
+    const mod2Expandable = collectExpandableMatrixKeys({
+      menus: extendedMenus,
+      roles,
+      draftByRole: new Map(),
+      moduleFilter: '2',
+      keyword: '',
+      onlyDiff: false,
+    })
+    expect([...mod2Expandable]).toEqual([])
   })
 
   it('filters only differing rows while preserving parent ancestors', () => {
