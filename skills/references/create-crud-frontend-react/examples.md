@@ -5,9 +5,9 @@
 ## Types 示例
 
 ```typescript
-/** 职位行(后端 SysPosition)。int64 收敛为 number。 */
+/** 职位行(后端 SysPosition)。long 标识使用 ApiId(number | string)。 */
 export interface SysPosition {
-  id: number
+  id: ApiId
   name: string
   code: string
   sort: number
@@ -43,10 +43,10 @@ export const positionApi = {
         },
       })
       .then((r) => toPage<SysPosition>(r)),
-  add: (body: PositionInput) => client.POST('/api/v1/sys/position/add', { body }).then((r) => unwrap<number>(r)),
-  update: (id: number, body: PositionInput) =>
+  add: (body: PositionInput) => client.POST('/api/v1/sys/position/add', { body }).then((r) => unwrap<ApiId>(r)),
+  update: (id: ApiId, body: PositionInput) =>
     client.PUT('/api/v1/sys/position/{id}', { params: { path: { id } }, body }).then((r) => unwrap<boolean>(r)),
-  remove: (id: number) =>
+  remove: (id: ApiId) =>
     client.DELETE('/api/v1/sys/position/{id}', { params: { path: { id } } }).then((r) => unwrap<boolean>(r)),
 }
 ```
@@ -67,7 +67,7 @@ import { useConfirm } from '@/hooks/useConfirm'
 import { useHasPerm } from '@/stores/auth'
 import { positionApi } from '@/api'
 import { translateError } from '@/utils/error'
-import type { PositionInput, SysPosition } from '@/types/api'
+import type { ApiId, PositionInput, SysPosition } from '@/types/api'
 
 export default function PositionPage() {
   const { t } = useTranslation()
@@ -97,7 +97,7 @@ export default function PositionPage() {
   // ── 新增/编辑弹窗(FormContainer owns loading+close)──
   const [form] = Form.useForm<PositionInput>()
   const [open, setOpen] = useState(false)
-  const [editingId, setEditingId] = useState<number | null>(null)
+  const [editingId, setEditingId] = useState<ApiId | null>(null)
 
   const openAdd = () => {
     setEditingId(null)

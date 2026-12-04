@@ -1,15 +1,11 @@
 # Triage Labels
 
-The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in this repo's issue tracker.
+技能（如 `/triage`）使用五个标准分诊状态角色，与本仓 GitHub Issues 实际标签一一对应：
 
-| Label in mattpocock/skills | Label in our tracker | Meaning                                  |
-| -------------------------- | -------------------- | ---------------------------------------- |
-| `needs-triage`             | `needs-triage`       | Maintainer needs to evaluate this issue  |
-| `needs-info`               | `needs-info`         | Waiting on reporter for more information |
-| `ready-for-agent`          | `ready-for-agent`    | Fully specified, ready for an AFK agent  |
-| `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
-| `wontfix`                  | `wontfix`            | Will not be actioned                     |
-
-When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
-
-Edit the right-hand column to match whatever vocabulary you actually use.
+| Canonical role | Repo label | 含义 |
+| --- | --- | --- |
+| `needs-triage` | `needs-triage` | 待维护者评估分诊 |
+| `needs-info` | `needs-info` | 等待提单人补充复现或背景信息 |
+| `ready-for-agent` | `ready-for-agent` | 规格已明确，可交由 Agent 自主实现 |
+| `ready-for-human` | `ready-for-human` | 需要维护者人工决策或实现 |
+| `wontfix` | `wontfix` | 超出产品边界或不予处理 |

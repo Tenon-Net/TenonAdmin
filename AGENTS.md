@@ -1,38 +1,39 @@
 # AGENTS.md
 
-本文件是 Codex 与 Claude Code 共用的仓库指令唯一来源，包含产品契约、任务参考和工作规则。`CLAUDE.md` 仅作为 Claude Code 的导入入口；修改共同规则时只编辑本文件。
+本文件是 Codex、Claude Code 与其他编码代理共用的仓库唯一规则入口。`CLAUDE.md` 仅导入本文件；请勿在子目录维护重复的 `CLAUDE.md` 副本。
 
-## Product contracts
+## 产品契约
 
-TenonAdmin (榫卯) is a distributable .NET 10 admin kernel shipped as NuGet packages. Consumers replace built-in services without forking.
+TenonAdmin（榫卯）是以 NuGet 包分发的 .NET 10 后台内核，核心卖点是消费方无需 fork 即可替换内置能力。
 
-- Preserve replaceability: interface-backed services, overridable `virtual` steps, and `TryAdd*` registration. Consumer registrations before `AddTenonAdmin()` win. The `ReplaceabilityTests` contracts also protect `ApplicationAssemblies` entity/controller discovery.
-- Runtime dependencies in core packages are SqlSugarCore and Microsoft.* only. Security fixes may directly pin existing transitive dependencies without adding runtime libraries. Manage package versions in `backend/Directory.Packages.props`.
-- Layering: Core contracts ← SqlSugar data access ← Services domain/entities ← AspNetCore host integration; the TenonAdmin meta-package references AspNetCore. Core has no SqlSugar/ASP.NET dependency.
-- `web/` (Vue/Naive UI) and `web-react/` (React/Ant Design) are independent, self-contained templates against the same API. Their duplication is intentional; no cross-template imports, shared layer, or requirement to bundle both. Work on the requested template; backend contract changes require checking both consumers.
-- Permissions are normalized routes (`VERB:/api/...`); business errors use numeric `ErrorCode`, localized by the frontend. Preserve session revocation, data-scope filters, and automatic audit fields.
-- Generate each frontend's `src/api/schema.d.ts` from OpenAPI; do not hand-edit it.
-- Comments and documentation are Chinese; commits use English conventional commits (`type(scope): subject`).
+- **可替换性优先**：内置服务一律由 `I*` 接口背书、`TryAdd*` 注册、长流程拆为可覆写 `virtual` 步骤；消费方在 `AddTenonAdmin()` 之前注册同接口即优先。改动实体扫描或控制器注册时，必须保留 `options.ApplicationAssemblies` 的自动建表与路由挂载路径。`ReplaceabilityTests` 与 `WorkflowReplaceabilityTests` 是产品契约，不是普通单测。
+- **分层与依赖边界**：`Core`（纯契约，无 SqlSugar / ASP.NET 依赖）← `SqlSugar`（数据访问、仓储、CodeFirst、种子）← `Services`（`Sys*` 实体与领域实现）← `AspNetCore`（宿主装配、JWT、鉴权/信封/审计过滤器、内置控制器）← `TenonAdmin` 元包。核心四包仅允许依赖 `SqlSugarCore` 与 `Microsoft.*`；修复漏洞时可在 `backend/Directory.Packages.props` 直接钉住既有传递依赖的安全版本下限，不得引入新的运行时库。
+- **可选卫星包**：`TenonAdmin.Caching.Redis`、`TenonAdmin.Excel`、`TenonAdmin.Email.MailKit`、`TenonAdmin.Auth.{WeCom,DingTalk,GitHub,WeChat}`、`TenonAdmin.Workflow`、`TenonAdmin.Integration`。各包的 `AddTenonAdmin*` 须在 `AddTenonAdmin()` 之前调用；`Workflow` 与 `Integration` 还须在配置回调中显式调用 `o.UseWorkflow()` / `o.UseIntegration()` 才会建表、挂载路由与注册后台任务。
+- **双前端独立自包含**：`web/`（Vue 3 + Naive UI）与 `web-react/`（React 19 + Ant Design 6）对接同一套后端契约，刻意保持零代码共享，不抽取公共层，也不要求同时打包。日常改动只处理目标模板；后端接口或契约变更须同步检查两套模板。两端的 `types/api.ts`、`api/index.ts`、`locales/{zh-CN,en-US}.ts` 归内核维护，消费方二开一律新建独立文件，必须保留 `unwrap` / `ApiError` / `pageParams` / `toPage` 导出与 `locales/ext/` 自动合并接缝。
+- **鉴权、错误、ID 与演进**：权限码即规范化路由（`VERB:/api/...`）；业务错误只返回数字 `ErrorCode` 与 `msgKey`（消费方自选码 `>= 60000`），文案由前端按 `msgKey` 本地化；保留会话即时吊销、机构数据范围过滤与审计字段 AOP 自动填充。后端 `long` 在 JS 安全整数范围内输出数字、超界输出十进制字符串，双前端统一使用 `ApiId`（`number | string`），禁止对 ID 调用 `Number()` / `parseInt()`。已发版实体新增列数据库必须可空（`IsNullable = true`）；固定种子 ID 内核占 `[1, 999]`（禁删保护），消费方 `>= 1000` 且小于启动时动态雪花地板。
+- **生成物与语言**：双前端 `src/api/schema.d.ts` 由后端 OpenAPI 生成，禁止手改；代码注释与文档使用中文，Git 提交使用英文 Conventional Commits（`type(scope): subject`）。
 
-## Task context
+## 任务参考
 
-按当前任务需要的契约、模式或验证方式查阅下表中的相关章节；可复用本轮已读且未变化的上下文。局部文案或格式修改只需目标文件及其适用约束。
+按当前任务需要的契约、模式或验证方式查阅对应章节，复用本轮已读且未变化的上下文；局部修改只需读取目标文件及适用约束。
 
-| Task | 按需参考 |
+| 任务范围 | 按需参考 |
 | --- | --- |
-| Backend services, DI, auth, database, bootstrap | [Repository reference: backend](docs/agents/repository-reference.md#backend-architecture) and relevant tests/callers |
-| Vue 开发、调试、测试与审查 | 先按下方「Vue 开发规范」加载技能，再查阅 [web/COMPONENTS.md](web/COMPONENTS.md)、[web/DESIGN.md](web/DESIGN.md) 和 [Vue architecture](docs/agents/repository-reference.md#frontend-architecture-web) |
-| React pages/components | [web-react/COMPONENTS.md](web-react/COMPONENTS.md), [React architecture](docs/agents/repository-reference.md#frontend-architecture-web-react); use stable zustand selectors and Ant Design 6 APIs |
-| CI, database test performance, template packaging | [Repository reference: CI](docs/agents/repository-reference.md#ci); preserve multi-replica smoke coverage and nightly full SQL Server coverage |
-| New module, entity, CRUD, jobs, import/export, service replacement | Select the recipe in [skills/README.md](skills/README.md); complete modules start at [new-module](skills/new-module.md) |
-| `site/` pages or root `README*.md`: writing, editing, translation | [skills/write-docs.md](skills/write-docs.md): voice, scope, README presentation, translation and validation |
-| Release/version/tag/NuGet、GitHub/Gitee 发行版同步 | [skills/tenon-release.md](skills/tenon-release.md); human runbook: [docs/releasing.md](docs/releasing.md) |
-| Domain terminology or architecture decisions | [docs/agents/domain.md](docs/agents/domain.md); existing `CONTEXT.md` and relevant ADRs |
-| GitHub issues/PRDs or triage | [issue tracker](docs/agents/issue-tracker.md), [label mapping](docs/agents/triage-labels.md) |
+| 后端服务、DI、鉴权、数据库、缓存与启动装配 | [后端架构参考](docs/agents/repository-reference.md#backend-architecture)、[代码规范](docs/coding-standards.md) 及相关测试/调用方 |
+| Vue（`web/`）开发、调试、测试与审查 | 先按下方「Vue 开发规范」加载技能，再查 [web/COMPONENTS.md](web/COMPONENTS.md)、[web/DESIGN.md](web/DESIGN.md)、[Vue 架构](docs/agents/repository-reference.md#frontend-architecture-web) |
+| React（`web-react/`）页面、组件与测试 | [web-react/COMPONENTS.md](web-react/COMPONENTS.md)、[React 架构](docs/agents/repository-reference.md#frontend-architecture-web-react)（稳定 zustand selector、Ant Design 6 API） |
+| 新增模块、实体、CRUD、定时任务、导入导出、第三方集成、替换服务 | [skills/README.md](skills/README.md) 索引；完整模块从 [new-module](skills/new-module.md) 进入，第三方集成见 [wire-integration](skills/wire-integration.md) |
+| 工作流卫星包（`TenonAdmin.Workflow`） | [docs/workflow/README.md](docs/workflow/README.md) 及 [CONTEXT.md](CONTEXT.md)「工作流」 |
+| 可选应用安全（TOTP、Cookie+CSRF 会话、再认证） | [可选安全配置键](docs/agents/security-optional-config.md)、[网页自审清单](docs/agents/security-optional-ui-checklist.md)、[ADR 0006](docs/adr/0006-general-admin-optional-security.md) |
+| CI、多数据库分片测试、Docker 多副本冒烟、数据库升级脚本 | [CI 与命令参考](docs/agents/repository-reference.md#ci)、[docs/upgrades/](docs/upgrades/) |
+| 文档站 `site/` 或根 `README*.md` 编写、修订与翻译 | [skills/write-docs.md](skills/write-docs.md)（语气、能力边界、多语言对齐与 prose 闸门） |
+| 版本发布、标签、NuGet 与 GitHub/Gitee 发行版同步 | [skills/tenon-release.md](skills/tenon-release.md)；人工手册见 [docs/releasing.md](docs/releasing.md) |
+| 领域术语与架构决策（ADR） | [docs/agents/domain.md](docs/agents/domain.md)、[CONTEXT.md](CONTEXT.md)、[docs/adr/](docs/adr/) |
+| GitHub Issues / PRD / 分诊 | [issue-tracker](docs/agents/issue-tracker.md)、[triage-labels](docs/agents/triage-labels.md) |
 
 ## Vue 开发规范
 
-`web/` 采用已安装的 [vuejs-ai/skills](https://github.com/vuejs-ai/skills) 作为 Vue 技术规范。所有 Vue 开发、调试、测试与代码审查任务，先读取并遵循 [vue-best-practices](.agents/skills/vue-best-practices/SKILL.md) 及其要求的核心参考文档，再按任务加载专项技能：
+`web/` 采用 `.agents/skills/` 中安装的 [vuejs-ai/skills](https://github.com/vuejs-ai/skills)（Claude Code 经 `.claude/skills/` 软链共享同一真源）。所有新增或修改的 Vue 开发、调试、测试与审查任务，先读取 [vue-best-practices](.agents/skills/vue-best-practices/SKILL.md) 及其要求的核心参考文档，再按涉及面加载专项技能：
 
 | 涉及内容 | 专项技能 |
 | --- | --- |
@@ -44,13 +45,11 @@ TenonAdmin (榫卯) is a distributable .NET 10 admin kernel shipped as NuGet pac
 | Vue JSX | [vue-jsx-best-practices](.agents/skills/vue-jsx-best-practices/SKILL.md) |
 | 明确要求使用 Options API | [vue-options-api-best-practices](.agents/skills/vue-options-api-best-practices/SKILL.md) |
 
-Vue 通用写法、响应式、组件边界和组合函数设计以这些技能为准；项目现有示例与其不一致时，按技能调整当前任务的实现。TenonAdmin 的产品契约、API/权限/i18n、Naive UI 组件接入与设计系统仍按本仓库约定执行。规范适用于新增和修改的 Vue 代码；全量迁移现有代码作为独立任务。`web-react/` 继续使用 React 规范。
+通用响应式、组件边界与组合函数写法以这些技能为准（旧页面不符时，当前改动按新规范实现；全量迁移单独处理）；接口契约、权限、i18n、Naive UI 封装与动效/设计令牌仍按本仓约定执行。`web-react/` 不适用本节。
 
-技能正文与参考文档以 `.agents/skills/` 中已安装的版本为准，直接引用，避免复制维护；Claude Code 通过 `.claude/skills/` 对应入口使用同一份内容。
+## 常用验证命令
 
-## Validation commands
-
-Use the checks relevant to changed behavior. The solution is `.slnx`, not `.sln`.
+按实际改动面选择最小充分验证；后端解决方案是 `.slnx` 而非 `.sln`。
 
 ```bash
 dotnet build backend/TenonAdmin.slnx -c Release
@@ -58,18 +57,16 @@ dotnet test backend/TenonAdmin.slnx --filter "FullyQualifiedName~<ChangedTestCla
 dotnet run --project backend/samples/MinimalHost
 ```
 
-Each frontend owns its scripts: run `npm run lint`, `npm run typecheck`, `npm run build`, or `npm run gen:api` in the affected template. Check its `package.json` for targeted test commands. Run `node scripts/check-contract-drift.mjs` for OpenAPI changes; it starts its own host and regenerates both schemas, so preserve pre-existing generated-file edits.
-
-For local database/environment setup and the full test matrix, read [reference commands](docs/agents/repository-reference.md#commands). Required CI checks come from the actual workflows/PR, not a fixed check count.
+前端在受影响模板目录（`web/` 或 `web-react/`，Node.js `>= 22.12`）执行 `npm run lint`、`npm run typecheck`、`npm test`（`web-react` 全量单测内存吃紧时按 CI 拆 3 片 `--shard=1..3/3`）、`npm run build` 或 `npm run gen:api`。改动 OpenAPI 契约时运行 `node scripts/check-contract-drift.mjs`（会自起宿主重生成双端 schema，注意保护工作区已有改动）；改动代理指令或技能时运行 `node scripts/check-agent-guidance.mjs`。多数据库与本地联调命令见 [repository-reference](docs/agents/repository-reference.md#commands)。
 
 ## 工具与运行时适用范围
 
-产品契约、任务参考和通用执行规则适用于所有代理。下方 OMX 技能路由、`.codex/` 配置、`agent_type` 和持久状态协议仅在支持相应能力的 Codex/OMX 宿主中适用。Claude Code 使用自身可用工具与 `.claude/skills/` 项目技能入口；OMX 的宿主支持和权限检查仍须满足，不能以其他工具替代权限证明。
+产品契约、任务参考和通用执行规则适用于所有代理。下方 OMX 技能路由、`.codex/` 配置、`agent_type` 和持久状态协议仅在支持相应能力的 Codex/OMX 宿主中适用。Claude Code 等工具使用自身原生能力与 `.claude/skills/` 入口；OMX 流程的宿主支持和权限检查仍须满足，不能以其他工具替代权限证明。
 
 <!-- CODEGRAPH_START -->
 ## Code lookup
 
-When `.codegraph/` exists, use `codegraph_explore` or `codegraph explore "<symbol or question>"` before text search to locate or understand code. If it cannot cover the requested material or is unavailable, use `rg` and targeted reads. Do not create an index unless requested.
+When `.codegraph/` exists, use `codegraph_explore` or `codegraph explore "<symbol or question>"` before text search to locate or understand code. If it cannot cover the requested material or is unavailable, use `rg` / `git grep` and targeted reads. Do not create an index unless requested.
 <!-- CODEGRAPH_END -->
 
 <!-- OMX:AGENTS:START -->
@@ -161,7 +158,6 @@ This section is the single source of truth for durable state ownership, hook bou
 
 - `.omx/ultragoal/goals.json` is the leader-owned plan and `.omx/ultragoal/ledger.jsonl` is its durable audit trail. Workers report task evidence only; they do not create worker ledgers, mutate Ultragoal artifacts, or checkpoint goals.
 - Shell commands and hooks do not mutate hidden Codex goal state. The active agent uses `get_goal`, `create_goal`, and `update_goal` only at the documented gates, then checkpoints with a fresh `get_goal` snapshot.
-
 
 ## Runtime maintenance
 

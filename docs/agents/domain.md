@@ -1,51 +1,12 @@
-# Domain Docs
+# 领域文档约定（Domain Docs）
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+探索或设计跨模块功能、讨论领域概念、修改架构前，先对齐本仓领域文档：
 
-## Before exploring, read these
+- **[CONTEXT.md](../../CONTEXT.md)**：全仓单一领域术语表（本仓为单上下文仓库，不使用 `CONTEXT-MAP.md`）。只收录跨任务必须统一的概念定义与反义避坑，不复制实现细节。
+- **[docs/adr/](../adr/)**：阅读与当前改动领域直接相关的架构决策记录（ADR 0001–0008+）。旧 ADR 保留历史背景，决策变更时新增 ADR 取代旧文，不删除或篡改历史记录。
 
-- **`CONTEXT.md`** at the repo root, or
-- **`CONTEXT-MAP.md`** at the repo root if it exists — it points at one `CONTEXT.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`** — read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+## 术语与决策纪律
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
-
-## File structure
-
-Single-context repo (most repos):
-
-```
-/
-├── CONTEXT.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
-```
-
-Multi-context repo (presence of `CONTEXT-MAP.md` at the root):
-
-```
-/
-├── CONTEXT-MAP.md
-├── docs/adr/                          ← system-wide decisions
-└── src/
-    ├── ordering/
-    │   ├── CONTEXT.md
-    │   └── docs/adr/                  ← context-specific decisions
-    └── billing/
-        ├── CONTEXT.md
-        └── docs/adr/
-```
-
-## Use the glossary's vocabulary
-
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `CONTEXT.md`. Don't drift to synonyms the glossary explicitly avoids.
-
-If the concept you need isn't in the glossary yet, that's a signal — either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
-
-## Flag ADR conflicts
-
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
-
-> _Contradicts ADR-0007 (event-sourced orders) — but worth reopening because…_
+1. **沿用既有词汇**：在代码命名、接口、Issue 标题、方案与测试中使用 `CONTEXT.md` 已定义的标准术语，不使用术语表点名避免的同义词（如把「接入应用」混称为「消费者」，或把任务「触发配置」称为独立「触发器」）。
+2. **懒更新术语表**：发现概念歧义或新增核心领域边界时（可通过 `/domain-modeling`），在概念定稿后同步补充到 `CONTEXT.md`。
+3. **显式暴露 ADR 冲突**：当需求或方案与既有 ADR 冲突时，必须明确指出冲突编号与重开理由（例如：`与 ADR-0006 冲突，建议重评原因：...`），不得静默绕过。

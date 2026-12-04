@@ -5,11 +5,11 @@
 ## Types 示例
 
 ```typescript
-// 在 web/src/types/api.ts 末尾追加
+// 在 web/src/types/api.ts 末尾追加（业务模块新建在 web/src/types/<模块>.ts，导入 import type { ApiId } from './api'）
 
 /** 职位行(后端 SysPosition) */
 export interface SysPosition {
-  id: number
+  id: ApiId
   name: string
   code: string
   sort: number
@@ -47,10 +47,10 @@ export const positionApi = {
       })
       .then((r) => toPage<SysPosition>(r)),
   add: (body: PositionInput) =>
-    client.POST('/api/v1/sys/position/add', { body }).then((r) => unwrap<number>(r)),
-  update: (id: number, body: PositionInput) =>
+    client.POST('/api/v1/sys/position/add', { body }).then((r) => unwrap<ApiId>(r)),
+  update: (id: ApiId, body: PositionInput) =>
     client.PUT('/api/v1/sys/position/{id}', { params: { path: { id } }, body }).then((r) => unwrap<boolean>(r)),
-  remove: (id: number) =>
+  remove: (id: ApiId) =>
     client.DELETE('/api/v1/sys/position/{id}', { params: { path: { id } } }).then((r) => unwrap<boolean>(r)),
 }
 ```
@@ -60,7 +60,7 @@ export const positionApi = {
 
 ```vue
 <script setup lang="ts">
-import { h, reactive, ref } from 'vue'
+import { h, reactive, shallowRef, useTemplateRef } from 'vue'
 import {
   NButton, NSpace, NInput, NInputNumber, NPopconfirm,
   NForm, NFormItem, NSwitch,
@@ -75,13 +75,13 @@ import { useConfirm } from '@/composables/useConfirm'
 import { positionApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { translateError } from '@/utils/error'
-import type { PositionInput, SysPosition } from '@/types/api'
+import type { ApiId, PositionInput, SysPosition } from '@/types/api'
 
 const { t } = useI18n()
 const message = useMessage()
 const { run } = useConfirm()
 const authStore = useAuthStore()
-const tableRef = ref<ProTableInst<SysPosition>>()
+const tableRef = useTemplateRef<ProTableInst<SysPosition>>('tableRef')
 
 // 行数据 → 入参(StatusSwitch 行内改状态 + openEdit 回填共用)
 const toInput = (r: SysPosition): PositionInput => ({
@@ -134,9 +134,9 @@ const columns: ProTableColumn<SysPosition>[] = [
 ]
 
 // ── 新增/编辑弹窗 ──
-const show = ref(false)
-const formRef = ref<FormInst | null>(null)
-const editingId = ref<number | null>(null)
+const show = shallowRef(false)
+const formRef = useTemplateRef<FormInst | null>('formRef')
+const editingId = shallowRef<ApiId | null>(null)
 const rules: FormRules = {
   name: {
     required: true, whitespace: true,
@@ -298,8 +298,8 @@ import DictSelect from '@/components/DictSelect/index.vue'
 import DictTag from '@/components/DictTag/index.vue'
 
 // 列渲染
-{ key: 'gender', render: (r) => h(DictTag, { code: 'gender', value: r.gender }) }
+{ key: 'gender', render: (r) => h(DictTag, { typeCode: 'gender', value: r.gender }) }
 
 // 表单
-<DictSelect v-model:value="form.gender" code="gender" />
+<DictSelect v-model:value="form.gender" type-code="gender" />
 ```

@@ -46,25 +46,23 @@
 
 ### Codex
 
-标准 Codex 从 `.agents/skills/` 发现本仓的 12 个开发技能，使用 `$new-module`、`$write-docs` 等调用，也可按描述自动选择。`.claude/skills/` 是 Claude/Grok 的兼容入口，两者均引用本目录的流程，不复制规则。
+标准 Codex 从 `.agents/skills/` 发现项目级技能（12 个 TenonAdmin 开发流程 + 8 个 `vuejs-ai` Vue 技术规范），使用 `$new-module`、`$write-docs` 等调用，也可按描述自动选择。`.claude/skills/` 是 Claude/Grok 的兼容入口（薄壳与软链），均指向同一份规则真源，不重复维护。
 
 | 路径 | 作用 |
 |------|------|
-| `.agents/skills/<name>/SKILL.md` | 标准 Codex 项目级发现入口 |
-| `~/.agents/skills/<name>/SKILL.md` | 标准 Codex 用户级入口 |
+| `.agents/skills/<name>/SKILL.md` | 标准 Codex / 通用 Agent 项目级发现入口 |
+| `~/.agents/skills/<name>/SKILL.md` | 用户级技能入口 |
 | `.codex/skills/<name>/SKILL.md` | 当前 OMX 安装提供的编排技能；是否加载取决于宿主配置 |
 
-同一 Codex 可见范围内，每个名字保留一个入口，避免选择器出现重复项。Codex 会自动发现技能更新；当前会话未显示时再重启。发现规则见 [OpenAI 官方 skills 文档](https://developers.openai.com/codex/skills.md)。
+同一可见范围内每个名字只保留一个入口，避免选择器出现重复项。发现规则见 [OpenAI 官方 skills 文档](https://developers.openai.com/codex/skills.md)。
 
 ### 维护 AI 工作流
 
-根 [AGENTS.md](../AGENTS.md) 统一管理产品契约、执行、分工和权限边界；[CLAUDE.md](../CLAUDE.md) 仅导入该文件，供 Claude Code 加载。普通任务直接完成，按需读取技能；流程讨论不触发流程执行。OMX 运行时技能须检查实际宿主支持，配置和状态文件不是额外写入权限。
+根 [AGENTS.md](../AGENTS.md) 统一管理产品契约、执行、分工和权限边界；[CLAUDE.md](../CLAUDE.md) 仅导入该文件。普通任务直接完成，按需读取技能；流程讨论不触发流程执行。OMX 运行时技能须检查实际宿主支持，配置和状态文件不是额外写入权限。
 
-`omx setup` 可能刷新 `.codex/skills`、角色提示和根 managed block。更新后检查差异，保留本仓修正；不要把 `--force` 重装当作无副作用验证。审计依据与验证方法见 [2026-09-07 审计](../docs/agents/instruction-audit-2026-09-07.md)。
+`omx setup` 可能刷新 `.codex/skills`、角色提示和根 managed block；更新后须比对差异，保留本仓定制，不要把 `--force` 重装当作无副作用验证。普通 `$code-review` 报告指定范围的问题；仅在 `$code-review --merge-ready` 或活动流程要求时才加载双代理合并门禁。
 
-验证仓库入口、链接和标记使用 `node scripts/check-agent-guidance.mjs`。需要核对用户级或插件级技能时，可重复传入 `--skill-root <目录>`；例如 `node scripts/check-agent-guidance.mjs --skill-root "$HOME/.agents/skills"`。只选择当前启用的技能来源，不扫描所有插件缓存版本；该脚本检查候选目录的重名与元数据，不替代宿主的启用状态、插件命名空间或 YAML 语义校验。
-
-普通 `$code-review` 报告指定范围的问题；`$code-review --merge-ready` 或活动流程要求时才加载双代理合并门禁。本机用户级 Standards / Spec 审查使用 `$spec-review`，避免与仓库入口同名。按需参考拆分与本机配置修正见 [2026-10-04 增量审计](../docs/agents/instruction-audit-2026-10-04.md)。
+修改代理文档或技能后，运行 `node scripts/check-agent-guidance.mjs`（以及 `node --test scripts/check-agent-guidance.test.mjs`）校验入口元数据、正文相对链接与根标记；需要核对当前启用的外部技能目录时可重复传入 `--skill-root <目录>`（不要把已禁用插件或历史缓存目录一并传入）。
 
 ### 其他 AI 工具
 

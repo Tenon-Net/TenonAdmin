@@ -48,7 +48,7 @@ const filteredTree = computed(() => {
 })
 
 // 展开控制：数据变化时重算展开节点
-const expandedKeys = ref<number[]>([])
+const expandedKeys = ref<ApiId[]>([])
 watch(filteredTree, (t) => (expandedKeys.value = expandableIds(t)), { immediate: true })
 ```
 
@@ -63,7 +63,7 @@ watch(filteredTree, (t) => (expandedKeys.value = expandableIds(t)), { immediate:
   :pagination="false"
   :toolbar="{ refresh: false }"
   :expanded-row-keys="expandedKeys"
-  @update:expanded-row-keys="(keys: number[]) => (expandedKeys = keys)"
+  @update:expanded-row-keys="(keys: ApiId[]) => (expandedKeys = keys)"
 >
   <template #toolbar>
     <n-input v-model:value="keyword" clearable placeholder="搜索..." style="width: 220px" />
@@ -206,7 +206,7 @@ const { checkedKeys: itemCheckedKeys, hasSelection: itemHasSelection, run: itemB
 ```typescript
 // 左侧机构树
 const orgTree = ref<Tree<SysOrg>[]>([])
-const selectedOrgId = ref<number | null>(null)
+const selectedOrgId = shallowRef<ApiId | null>(null)
 const tableParams = computed(() =>
   selectedOrgId.value == null ? {} : { orgId: selectedOrgId.value },
 )
@@ -223,13 +223,13 @@ onMounted(async () => {
   } catch { /* 静默 */ }
 })
 
-// 跨页导航：角色页跳来 ?roleId=123
+// 跨页导航：角色页跳来 ?roleId=123（保留原始字符串/ApiId，勿用 Number() 强转大整数）
 const route = useRoute()
 watch(
   [tableRef, () => route.query.roleId],
   ([inst, roleId]) => {
     if (!inst) return
-    const next = roleId == null ? undefined : Number(roleId)
+    const next = typeof roleId === 'string' && roleId !== '' ? roleId : undefined
     if (inst.params.roleId === next) return
     inst.params.roleId = next
     inst.search()  // 回第 1 页重查
@@ -321,10 +321,11 @@ watch(
 
 ```vue
 <script setup lang="ts">
-const props = defineProps<{ id?: number | string }>()   // 传了 = 就地态；否则读 route.params.id
+const props = defineProps<{ id?: ApiId }>()   // 传了 = 就地态；否则读 route.params.id
 const emit = defineEmits<{ back: [] }>()
 const isInline = computed(() => props.id != null)
-const uid = computed(() => Number(props.id ?? route.params.id))
+// 保留 ApiId(number | string) 原样透传给详情 API，严禁 Number() 强转导致 64 位 ID 精度丢失
+const uid = computed<ApiId>(() => props.id ?? String(route.params.id))
 // watch(uid, load, { immediate: true })  —— 同名参数路由可能复用实例，用 watch 而非 onMounted
 // load 成功后:if (!isInline.value) setTabTitle(record.name)
 // onBack:isInline ? emit('back') : router.push(列表路径).then(() => tabs.removeTab(route.path))

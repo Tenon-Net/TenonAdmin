@@ -36,6 +36,7 @@ playwright-report/
 ## 工具/Agent 状态（本地工具产物，不提交；无前导斜杠 → 任意深度匹配，含 backend/.omc）
 .omc/
 .omx/
+.orca/
 .codegraph/
 # 本地 Claude Code 钩子脚本：仅当被 .claude/settings.json 引用时才生效，而 settings.json 同样不提交，
 # 所以单独提交此目录毫无意义。

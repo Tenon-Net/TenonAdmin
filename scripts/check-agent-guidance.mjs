@@ -35,8 +35,8 @@ function markdownFiles(directory) {
 }
 
 const skillRoots = ['.agents/skills', '.codex/skills', '.claude/skills']
-const files = ['AGENTS.md', 'CLAUDE.md', 'docs/agents/repository-reference.md',
-  ...markdownFiles('skills'), ...skillRoots.flatMap(markdownFiles)]
+const files = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'templates/content/tenon-app/AGENTS.md',
+  ...markdownFiles('docs/agents'), ...markdownFiles('skills'), ...skillRoots.flatMap(markdownFiles)]
 const codexNames = new Map()
 const seenSkillFiles = new Set()
 let skills = 0

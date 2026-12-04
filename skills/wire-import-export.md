@@ -267,7 +267,7 @@ xlsx 三个端点返回 `File(...)` / `FileStreamResult`，**不进** `Result<T>
 4. `ParentId` = 该资源管理页的菜单 Id；`Sort` 接该页已有按钮末尾。
 5. `Permission` = `METHOD:/路由模板`，与控制器路由一字不差。
 
-用户资源实装（excel-ledger §6.2，现最大号已用到 131）：
+用户资源实装示例（新增节点时请查 `DefaultMenuSeed.cs` 当前实际最大号 + 1，勿照抄下面历史号）：
 
 ```csharp
 // template 走 [ActiveSession]，无需权限节点

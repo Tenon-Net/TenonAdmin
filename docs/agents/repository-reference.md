@@ -1,139 +1,136 @@
-# TenonAdmin repository reference
+# TenonAdmin 仓库架构与验证参考
 
-Read the relevant section when working on backend architecture, frontend integration, local environment setup, or CI. Product-wide contracts and task routing live in [AGENTS.md](../../AGENTS.md).
+处理后端架构、双前端接入、本地联调环境或 CI 流水线时按需查阅对应章节。全局产品契约与任务路由见 [AGENTS.md](../../AGENTS.md)。
 
 ## Commands
 
-Backend (run from repo root; solution is `.slnx`, not `.sln`):
+后端（在仓库根目录运行；解决方案是 `.slnx` 而非 `.sln`）：
 ```bash
 dotnet build backend/TenonAdmin.slnx -c Release
-dotnet test  backend/TenonAdmin.slnx                       # xUnit + WebApplicationFactory, defaults to SQLite
-dotnet test  backend/TenonAdmin.slnx --filter "FullyQualifiedName~DataScopeTests"   # single test/class
-dotnet run   --project backend/samples/MinimalHost         # zero-config run on http://localhost:5100
+dotnet test  backend/TenonAdmin.slnx                                                 # xUnit + WebApplicationFactory，默认 SQLite
+dotnet test  backend/TenonAdmin.slnx --filter "FullyQualifiedName~DataScopeTests"    # 定向运行单个测试类/方法
+dotnet run   --project backend/samples/MinimalHost                                   # 零配置启动 http://localhost:5100
 ```
-Tests against MySQL (matches the CI matrix leg) via env vars:
+示例宿主位于 `backend/samples/`：`MinimalHost`（全功能开发宿主）、`WorkerHost`（纯 Generic Host 后台任务节点）、`IntegrationSample` + `IntegrationMockPartner`（第三方集成端到端样板）。
+
+其他数据库方言测试：
 ```bash
+# MySQL
 TENON_TEST_DBTYPE=MySql TENON_TEST_MYSQL="Server=127.0.0.1;Port=3306;User ID=root;Password=root;AllowPublicKeyRetrieval=true;SSL Mode=None;" dotnet test backend/TenonAdmin.slnx
-```
-PostgreSQL 本地/CI 测试建议启用模板库克隆，避免每个宿主重复 CodeFirst：
-```bash
+
+# PostgreSQL（启用模板库克隆避免重复 CodeFirst）
 TENON_TEST_DBTYPE=PostgreSQL TENON_TEST_POSTGRESQL="Server=127.0.0.1;Port=5432;User ID=postgres;Password=postgres;" TENON_TEST_POSTGRESQL_TEMPLATE=1 dotnet test backend/TenonAdmin.slnx
 ```
-SQL Server 测试不要直接串行执行整套 `dotnet test`：CI 通过 `TENON_TEST_SQLSERVER_TEMPLATE=1` 先初始化一次模板库，普通 WebApplicationFactory 测试从模板备份恢复独立测试库，避免重复 CodeFirst；需要验证 CodeFirst、生产闸门或同库重启的测试仍走原始路径。按 CI 的方式用 `scripts/test-backend-shard.py --shard 1..4 --count 4` 并行跑四片；CI 已默认采用该分片路径。
+SQL Server 不要直接串行跑整套 `dotnet test`：启用 `TENON_TEST_SQLSERVER_TEMPLATE=1`（备份恢复独立测试库，CodeFirst 专项测试仍走原路径），并按 CI 用 `python3 scripts/test-backend-shard.py --shard 1..4 --count 4` 分四片运行；分片脚本自检可运行 `python3 -B scripts/test_backend_shard_test.py`。
 
-Frontend (run from `web/`):
+前端（Node.js `>= 22.12`，分别在 `web/` 或 `web-react/` 下独立执行）：
 ```bash
-npm run dev          # Vite on :5173, proxies /api and /openapi to backend :5100 (override: TENON_API_TARGET)
-npm run build        # vue-tsc --noEmit && vite build
-npm run lint         # oxlint (lint:fix to autofix)
-npm run typecheck    # vue-tsc --noEmit
-npm run gen:api      # regenerate src/api/schema.d.ts; override the backend with TENON_API_TARGET
+npm run dev          # Vite 开发服（web 默认 :5173，dev.sh 下 :5175；web-react 固定 :5174），代理 /api 与 /openapi 到 :5100（可由 TENON_API_TARGET 覆盖）
+npm run lint         # oxlint（lint:fix 自动修复）
+npm run typecheck    # web: vue-tsc --noEmit；web-react: tsc --noEmit
+npm test             # Vitest 单元测试（web-react 全量内存紧张时拆 3 片：npx vitest run --shard=1/3..3/3）
+npm run build        # 类型检查 + Vite 生产构建（predev/prebuild 自动执行 gen:icons）
+npm run gen:api      # 从运行中的后端重生成 src/api/schema.d.ts
+npm run test:e2e     # Playwright E2E（第三方集成专项：npm run test:e2e:integration）
 ```
 
-Contract drift check (run once per clone to activate the tracked pre-push hook):
+全栈契约与代理指令校验（在仓库根目录执行）：
 ```bash
-git config core.hooksPath .githooks
-node scripts/check-contract-drift.mjs
+git config core.hooksPath .githooks          # 每个克隆执行一次，启用 pre-push 钩子
+node scripts/check-contract-drift.mjs        # 自起 Development MinimalHost 重生成双端 schema 并比对工作区
+node scripts/check-agent-guidance.mjs        # 校验 AGENTS/skills/docs 入口元数据、相对链接与根标记
+node --test scripts/check-agent-guidance.test.mjs
 ```
-The check starts its own Development MinimalHost, regenerates both frontend schemas, and compares them with `HEAD`.
 
-Full local env: `dev.bat` starts backend + frontend in separate windows (installs web deps on first run); `stop.bat` stops them.
+一键起停全套本地开发环境：macOS/Linux 用 `./dev.sh` 与 `./stop.sh`（日志在 `.dev/`）；Windows 用 `dev.bat` 与 `stop.bat`。
 
-Package versions are **centrally managed** — add/bump deps in `backend/Directory.Packages.props` (`<PackageVersion>`), not in individual `.csproj` files. Shared build/NuGet metadata lives in `backend/Directory.Build.props`.
+NuGet 依赖版本**集中管理**在 `backend/Directory.Packages.props`（`<PackageVersion>`），严禁在单个 `.csproj` 内写版本号；共享构建/打包元数据在 `backend/Directory.Build.props`。
 
 ## Backend architecture
 
-**Package layering** (dependencies point downward only; this ordering is the load-bearing constraint):
+**核心包分层**（依赖严格单向向下，越层即破契约）：
 
+```text
+TenonAdmin.Core        纯契约：接口(I*Provider/I*Service)、Options、Result<T>、ErrorCode、AdminException。零 SqlSugar / ASP.NET 依赖。
+   ↑
+TenonAdmin.SqlSugar    数据访问：ISqlSugarClient 单例(SqlSugarScope)、IRepository<>、实体基类、CodeFirst DatabaseInitializer、种子运行器。
+   ↑
+TenonAdmin.Services    领域层：Sys* 实体、*Service 实现、RBAC/数据范围/安全策略 Provider、事件总线、内置定时任务引擎。实体放本层，不放 SqlSugar 层。
+   ↑
+TenonAdmin.AspNetCore  宿主集成：AddTenonAdmin/MapTenonAdmin、JWT、[RolePermission]/[ActiveSession] 过滤器、信封/异常/操作日志过滤器、内置 Controllers、SignalR Hub。
+
+TenonAdmin             元包：仅引用 AspNetCore，消费方安装此包拉齐内核全栈。
 ```
-TenonAdmin.Core        contracts only: interfaces (I*Provider, I*Service surface), Options, Result<T>, ErrorCode, AdminException. No SqlSugar, no ASP.NET.
-   ↑
-TenonAdmin.SqlSugar    data layer: ISqlSugarClient singleton (SqlSugarScope), IRepository<>, entity base classes, CodeFirst DatabaseInitializer, seed runner.
-   ↑
-TenonAdmin.Services    domain: entities (Sys*), *Service implementations, RBAC/data-scope providers, event bus. Entities live HERE, not in SqlSugar.
-   ↑
-TenonAdmin.AspNetCore  host integration: AddTenonAdmin/MapTenonAdmin, JWT, [RolePermission]/[ActiveSession] filters, built-in Controllers, envelope/exception/oplog filters.
 
-TenonAdmin             meta-package: references AspNetCore only; consumers install this one to pull the whole stack.
-```
+各层通过 `*Setup.cs` 扩展装配（`SqlSugarSetup` → `ServicesSetup` → `TenonAdminSetup`），`AddTenonAdmin` 是组合根。
 
-Each layer's DI wiring is a `*Setup.cs` extension (`SqlSugarSetup`, `ServicesSetup`, `TenonAdminSetup`). `AddTenonAdmin` (in `TenonAdminSetup.cs`, the composition root) binds config, then calls down the chain.
+**可选卫星包**（按需安装，保持核心四包仅依赖 `SqlSugarCore` + `Microsoft.*`）：
+- `TenonAdmin.Caching.Redis`：`AddTenonAdminRedisCache(config)`（多副本部署必装；未配 `Provider=Redis` 时为空操作）。
+- `TenonAdmin.Excel`：`AddTenonAdminExcel()`（MiniExcel + OpenXml 导入导出编解码；未装时抛 `46001`）。
+- `TenonAdmin.Email.MailKit`：`AddTenonAdminMailKit()`（复用 `TenonAdmin:Email`，补齐 465 端口 `SslOnConnect` 隐式 TLS）。
+- `TenonAdmin.Auth.{WeCom,DingTalk,GitHub,WeChat}`：`AddTenonAdmin*Auth(config)`（外部登录 Provider；通用 OIDC 已内置于 `AspNetCore`）。
+- `TenonAdmin.Workflow`：`AddTenonAdminWorkflow(config)` + `o.UseWorkflow()`（AI 原生人工审批、Webhook 节点、shadow-only AI 决策、Outbox；详见 `docs/workflow/README.md`）。
+- `TenonAdmin.Integration`：`AddTenonAdminIntegration(config)` + `o.UseIntegration()`（开放接口 `[OpenApi]`、应用凭据与数据范围、出站 SSRF 防护、事务内可靠投递）。
 
-**Replaceability model** (the whole point — respect it when adding features):
-- Built-in services are registered with **`TryAdd*`** so a consumer registering the same interface *before* `AddTenonAdmin()` wins. Never use plain `Add*` for a replaceable service.
-- Long service methods are split into small `virtual` steps (template-method) so consumers override one step by subclassing, not by copying the method.
-- Consumer business assemblies are wired in via `options.ApplicationAssemblies`: their entities join CodeFirst table creation and their controllers get `AddApplicationPart`-ed. When touching entity scanning or controller registration in `TenonAdminSetup`, keep this path intact — dropping it silently breaks consumer modules (their tables aren't created, their controllers 404).
-- The replaceability guarantees are locked by the "六件套" tests (`ReplaceabilityTests`) — treat those as a contract, not ordinary tests.
+所有 `AddTenonAdmin*` 扩展都必须在 `AddTenonAdmin()` **之前**调用，才能在 `TryAdd*` 中胜出。
 
-**Request pipeline** (an authenticated call flows through these, in order):
-1. **Auth** — Microsoft JWT Bearer. Claims are unmapped (`sub`, `sid`, `sadm`, `unique_name`). Framework 401 challenges are reshaped into the standard envelope (code 40006).
-2. **`[RolePermission]`** (`RolePermissionAttribute`) — permission code IS the normalized route: `{METHOD}:/{route template}` (e.g. `GET:/api/v1/ping`). There are **no permission strings in code** — authorization is granted by checking routes in the role-menu UI. Super admin (`sadm` claim) bypasses. Also validates the session (`sid`) is still active, so force-logout takes effect immediately. Use `[ActiveSession]` for any-logged-in-user endpoints that need no specific permission.
-3. **Data scope** — during authorization, the user's effective org data-scope is resolved (cached) into `IDataScopeContext` (an `HttpContext.Items` carrier on the HTTP path — deliberately *not* `AsyncLocal`, which doesn't flow back through auth filters).
-4. **Result envelope** — controllers may `return dto` directly; `ResultEnvelopeFilter` wraps bare returns into `Result<T>`. Business errors are thrown as `AdminException` / returned as `ErrorCode` and turned into envelopes by `AdminExceptionFilter`. **Errors are numeric `ErrorCode`s, never localized text** — i18n happens on the frontend by code (`§13.2`).
+**可替换性模型**（`ReplaceabilityTests` 与 `WorkflowReplaceabilityTests` 锁定的核心契约）：
+- 内置可替换服务一律用 **`TryAdd*`** 注册，消费方前置注册同接口即覆盖；严禁改用裸 `Add*`。
+- 长业务方法拆为细粒度 `virtual` 步骤（模板方法），消费方继承覆写单步即可；覆写含尾随可选构造参数的服务（如 `AuthService`）时须一并转发可选依赖，避免 MFA/SSO 等能力因 `null` 直通。
+- 消费方程序集经 `options.ApplicationAssemblies` 并入：实体自动参与 CodeFirst 建表，控制器经 `AddApplicationPart` 挂载路由（`AddTenonAdminWorker` 同理扫描 `Services` 与业务实体）。修改扫描或路由注册时绝不能破坏此路径。
 
-**Data layer conventions** (enforced globally in `SqlSugarSetup`, so business code stays clean):
-- One `SqlSugarScope` singleton (thread-safe). Global query filters: soft-delete (`ISoftDelete` → `IsDelete == false`) and **data scope** (`IOrgScoped`/`DataEntity` filtered by the current request's resolved org set). The data-scope filter is the signature feature (`§6`).
-- AOP auto-fills audit fields on insert/update: snowflake `Id` (when 0), `CreateTime`, `CreateUserId`, `CreateOrgId` (the data-scope anchor — if this isn't filled, org-scoped queries return 0 rows), `UpdateTime`, `UpdateUserId`. Business code sets business fields only.
-- Snowflake `WorkerId` comes from `TenonAdmin:Id:WorkerId`. Unset: file lock on one machine, `sys_worker_lease` unique insert 0–63 across a shared database. Explicit duplicates still fail fast. Never random / hostname hash.
+**请求管道**（已认证请求按序流经）：
+1. **认证**：Microsoft JWT Bearer，保留原始 claim 名（`sub`、`sid`、`sadm`、`unique_name`）；401 统一塑形为信封码 `40006`。支持默认 body/localStorage 刷新令牌模式与可选 `HttpOnly` Cookie + 双提交 CSRF 模式（`Security:Session:CookieMode`）。
+2. **授权与会话校验**：`[RolePermission]` 以规范化路由 `{METHOD}:/{route template}`（如 `GET:/api/v1/sys/position/page`）作为权限码，代码中无魔法权限串；超管（`sadm`）放行。`[RolePermission]` 与登录态通用 `[ActiveSession]` 均校验会话活跃态（强退即时生效，SignalR 连接同步校验）并解析当前用户机构数据范围写入 `IDataScopeContext`（走 `HttpContext.Items` 而非 `AsyncLocal`）。
+3. **数据范围与资源边界**：除业务 `DataEntity` 全局过滤外，用户/机构管理受调用者机构范围约束，角色分配受 `SysRole.IsDelegatable` 与 `IRoleGrantPolicy` 约束，文件管理对非超管执行上传者归属隔离。
+4. **信封、错误与大整数序列化**：`ResultEnvelopeFilter` 包装返回值为 `Result<T>`；业务异常 `AdminException(ErrorCode)` 由 `AdminExceptionFilter` 转为数字码 + `msgKey`（文案只在前端翻译）。MVC 与 SignalR 对 JS 安全整数范围内的 `long` 输出数字，超出范围输出十进制字符串。已鉴权写操作默认由 `OperationLogFilter` 记录审计日志（开放接口等通过 `ISkipOperationLogMetadata` 退出并改记入站日志）。
 
-**Zero-config bootstrap**: default SQLite (relative paths resolved against ContentRoot), CodeFirst auto-DDL via `DatabaseInitializer` (a hosted service), seed data (`ISeedData` implementations run once, idempotently), and a **random super-admin password printed to the console on first startup**. Switch dialect by changing `TenonAdmin:Database` (DbType + connection string); SQLite/MySQL/SqlServer/PostgreSQL supported. Same-process **extra connections** (multi ConfigId): `TenonAdmin:AdditionalDatabases` — see site guide `site/zh/guide/multi-database.md` (en: `site/guide/multi-database.md`); access via `db.AsTenant().GetConnection(configId)`; `IRepository<>` always hits main.
-
-Config lives under the `TenonAdmin` section of `appsettings.json`, bound to `TenonAdminOptions` (see `Core/Options/*`). `appsettings.Development.json` is gitignored (holds credentials) — copy from the `.example`.
-
-Health/OpenAPI: `/health` (liveness), `/health/ready` (DB+cache), and `/openapi/v1.json` (dev-only, the frontend's contract source).
+**数据层与零配置启动**：
+- `SqlSugarScope` 线程安全单例，全局挂载软删（`ISoftDelete` → `IsDelete == false`）与机构数据范围（`IOrgScoped`/`DataEntity`）过滤器。SqlSugar 查询表达式中的布尔条件统一写 `flag == true`，避免在 SQL Server 谓词上下文报错。
+- AOP 自动填充雪花 `Id`、`CreateTime`、`CreateUserId`、`CreateOrgId`（数据范围锚点）、`UpdateTime`、`UpdateUserId`。
+- 雪花 `WorkerId` 来自 `TenonAdmin:Id:WorkerId`；未配置时单机走文件锁、共享库走 `sys_worker_lease` 唯一认领 `0–63` 并持续续租（显式重号启动即失败，租约未确认/丢失/过期时发号器拒绝继续发号；定时任务节点名亦由 `WorkerId` 派生）。
+- 默认零配置运行 SQLite，启动时 `DatabaseInitializer` 在事务内执行 CodeFirst 建表/补列（已有表新增列必须 `IsNullable = true`）、校验表列完整性、幂等播种 `ISeedData<T>`（内核固定 ID `[1, 999]`，消费方 `>= 1000` 且小于 `SnowflakeIdGenerator.CurrentFloor()`），首次启动在控制台打印随机超管密码。支持 SQLite / MySQL / SqlServer / PostgreSQL 及同进程多库 `TenonAdmin:AdditionalDatabases`（显式必填 `DbType`，通过 `db.AsTenant().GetConnection(configId)` 访问，`IRepository<>` 始终走主库）。
+- 探针与契约端点：`/health`（存活）、`/health/ready`（数据库+缓存）、`/openapi/v1.json`（仅 Development 暴露，供双前端生成契约）。
 
 ## Frontend architecture (`web/`)
 
-Vue 3 `<script setup>` + Naive UI + Pinia (persisted) + vue-router + vue-i18n + VueUse. Path alias `@` → `src`.
+Vue 3 `<script setup>` + Naive UI + Pinia（按需持久化）+ vue-router 4 + vue-i18n + VueUse。路径别名 `@` → `src`。Vue 通用写法遵循 [AGENTS.md：Vue 开发规范](../../AGENTS.md#vue-开发规范)。
 
-- **API is contract-generated**: `src/api/schema.d.ts` is generated from the backend's OpenAPI (`npm run gen:api`, backend must be running). `src/api/client.ts` wraps `openapi-fetch` typed against it. Don't hand-edit `schema.d.ts`; regenerate it.
-- **Dynamic routing**: `router/routes.ts` holds static routes (login, error, shell); the real menu tree is fetched from the backend after login and injected as dynamic routes (multi-app portal — user picks/switches an app). `useModule().enterInitial()` in the router guard rebuilds them on hard refresh/deep-link, since dynamic routes live only in memory. `v-auth` directive (`directives/auth.ts`) gates buttons by permission.
-- **Stores**: `auth` (token/session, routesReady), `user` (profile/login state), `app` (theme/prefs). First visit follows system dark/light (VueUse `usePreferredDark`); after a manual toggle, persistence takes over.
-- Login page ships three swappable skins (`views/login/skins/`); theming via `styles/tokens.css` + `theme/`. Design system spec is `web/DESIGN.md`.
-- **Shared components live in `web/COMPONENTS.md`** — read it before writing a page (FormContainer, useConfirm, StatusSwitch, dict suite, ProTable, icons); no component-demo menu by design. Update it when adding a shared component.
+- **契约生成与 `ApiId`**：`src/api/schema.d.ts` 由 `npm run gen:api` 从后端 OpenAPI 生成，禁止手改；`src/api/client.ts` 基于 `openapi-fetch` 封装。后端 `long` 标识统一使用 `ApiId`（`number | string`），禁止 `Number()` / `parseInt()` 强转。
+- **内核自留地 vs 消费方扩展接缝**：`types/api.ts`、`api/index.ts`、`locales/{zh-CN,en-US}.ts` 归上游内核维护；消费方二开一律新建 `types/<模块>.ts`、`api/<域>.ts`（从 `api/index.ts` 导入 `unwrap` / `ApiError` / `pageParams` / `toPage`）与 `locales/ext/<locale>/<模块>.ts`（glob 自动合并）。这些导出原语与 `ext/` glob 属于产品接缝，站内无调用方也不得删除。
+- **动态路由与权限**：`router/routes.ts` 仅含静态路由；登录后拉取后端菜单树注入内存态动态路由（支持多应用门户切换与 `views/**/detail.vue` 约定式详情路由），F5/深链由路由守卫调 `useModule().enterInitial()` 重建。按钮权限用响应式 `v-auth` 指令或 `authStore.hasPerm(...)`。
+- **状态与主题**：Pinia stores 含 `auth`、`user`、`app`、`dict`、`tabs`。首访跟随系统深浅色，手动切换后持久化；登录页内置 5 套可切换皮肤（`aurora`、`split` 默认、`light-brand`、`product`、`spotlight`）；动效变量统一取自 `styles/motion.css`（`standard` / `light` / `off` 三档，尊重 `prefers-reduced-motion`）。设计规范见 `web/DESIGN.md`。
+- **共享组件与图标**：写页面前先查 `web/COMPONENTS.md`（`ProTable`、`FormContainer`、`StatusSwitch`、字典套件、`ImportWizard`、`CronEditor`、`useConfirm` 等）。`gen:icons` 自动生成首屏离线图标子集，新增后端菜单种子图标时同步更新 `web/scripts/icon-manifest.json`。单元测试与源码同目录（`src/**/*.spec.ts`，Vitest），E2E 在 `web/e2e/`（Playwright）。
 
 ## Frontend architecture (`web-react/`)
 
-React 19 + Ant Design (antd 6) + `@ant-design/pro-components` + zustand (persisted) + react-router-dom 7 + react-i18next. Path alias `@` → `src`. A second official template that ports `web/` feature-for-feature against the same backend contract — **a parallel template, not a shared library**. Commands run from `web-react/` (`npm run dev` on **5174**, plus `build`/`lint`/`typecheck`/`gen:api`, each its own script); `dev.bat`/`dev.sh` start it next to `web`.
+React 19 + Ant Design 6 + `@ant-design/pro-components` + zustand（持久化）+ react-router-dom 7 + react-i18next。路径别名 `@` → `src`。对接同一后端契约的第二套官方模板（开发端口固定 **5174**）。
 
-- **Self-contained, zero-shared — the load-bearing constraint**: `web-react/` never imports from `web/`, `web-shared`, or `@shared`. This is a deliberate product decision (fork-and-own: a consumer degits one template), documented with its rationale in `docs/react-template-ledger.md`. **Don't factor common code out of the two templates, don't add a "must bundle both" note anywhere, and expect text/design-tokens to be maintained twice on purpose.**
-- **Contract-generated API** (same shape as `web/`): `src/api/schema.d.ts` from the backend OpenAPI (`npm run gen:api`, its own script); `src/api/client.ts` wraps `openapi-fetch`. Don't hand-edit `schema.d.ts`.
-- **Dynamic routing**: `useRoutes` over routes derived from the backend menu tree; `<RequireAuth>` guards (login / must-change-password / routes-ready); `<Can code="VERB:/path">` gates buttons by permission (antd's answer to `v-auth`).
-- **Stores** (zustand): `user`/`auth`/`app`/`dict`/`tabs`. Selectors must return **primitives or stable references** — a selector returning a new object/closure re-runs every render and loops forever.
-- **antd v6, not v5**: renamed props (`variant` not `bordered`, `styles.body` not `bodyStyle`, `styles.container` for Modal padding, …) are silent under `tsc`. Query the offline CLI before writing a component — `antd info/demo/semantic <C> --version 6.x` — and `antd lint <file>` after.
-- Login ships the same three swappable skins (`views/login/skins/`); the `<DataTable>` wrapper isolates `pro-components` so CRUD pages depend only on it. The driving log for the whole port is `docs/react-template-ledger.md`.
-- **Shared components live in `web-react/COMPONENTS.md`** (self-contained, contracts inline — no per-component README tree) — read it before writing a page; update it when adding a shared component.
+- **自包含零共享（承重约束）**：`web-react/` 绝不从 `web/`、`web-shared` 或 `@shared` 导入任何代码（消费方 degit 单套模板即拥有全部源码，决策见 `docs/react-template-ledger.md`）。不要抽取跨模板共享包，文案与设计令牌有意双份维护。
+- **契约生成与消费方接缝**：与 `web/` 对称——`src/api/schema.d.ts` 由自身 `npm run gen:api` 生成；ID 统一用 `ApiId`（`number | string`）；`types/api.ts`、`api/index.ts`、`locales/{zh-CN,en-US}.ts` 归内核维护，消费方扩展走独立 `types/<模块>.ts`、`api/<域>.ts`、`locales/ext/<locale>/<模块>.ts`（单花括号 `{name}` 插值）。
+- **动态路由与权限**：基于后端菜单树派生路由并经 `useRoutes` 渲染（含 `views/**/detail.tsx` 约定式详情路由与缺失视图占位提示），`<RequireAuth>` 守卫登录态/强制改密/路由就绪；按钮权限用 `<Can code="VERB:/path">` 或 `useHasPerm()`。
+- **Stores（zustand）**：`auth`、`user`、`app`、`dict`、`tabs`、`site`。**Selector 必须返回原始值或稳定引用**——在 selector 内返回新对象或新数组会导致无限重渲染。
+- **Ant Design v6 与表格隔离**：antd v6 相对 v5 有多处属性改名（如 `variant` 替代 `bordered`、`styles.body` 替代 `bodyStyle`、`Select` 搜索收进 `showSearch` 对象），`tsc` 不一定报错，编码前先核对 v6 API。CRUD 页只依赖 `src/components/DataTable/`（`<DataTable>` 与 `<TreeTable>`），隔离底层 `pro-components`。注意 antd ProTable 列默认可搜索，无需搜索的列必须显式写 `search: false`。
+- **登录皮肤、动效与组件索引**：登录页内置 4 套皮肤（`aurora` 默认、`split`、`light-brand`、`spotlight`）；动效令牌见 `styles/motion.css`，缓存页副作用配合 `useCachedPageActive()` 清理；新增菜单种子图标时同步更新 `web-react/scripts/icon-manifest.json`。全部共享组件与 hooks 契约集中维护在 `web-react/COMPONENTS.md`。
 
 ## CI
 
-`backend-ci` 支持手动全量验证：选择包含该入口的 workflow 分支，并传入必填的 `test_sha`（完整 40 位小写提交 SHA）。所有数据库矩阵和模板 smoke 都检出并校验这个提交；SQL Server 四片与 nightly 一样无过滤运行。日志、step summary 及数据库测试 artifact 的 `source-identity.txt` 分别记录 workflow 定义的 SHA 与实际被测源码 SHA，两者可能不同，不能用 Actions 页面的 workflow 提交替代被测提交。手动运行保留现有 check 名与完整矩阵，不触发 nightly 告警。
+GitHub Actions 工作流位于 `.github/workflows/`，必过检查项随触发路径变化（以实际 workflow 与 PR checks 为准）：
 
-GitHub 的 `schedule` 只运行默认分支，因此 nightly 不能替代 dev 的全量验收。入口合入 dev 后，可执行 `gh workflow run backend-ci.yml --ref dev -f test_sha="$(git rev-parse origin/dev)"`；执行前先 fetch 并确认目标 SHA。每个测试步骤清除继承的 `TENON_*`，仅记录变量名，再应用本轮配置；MySQL 测试查询并断言版本为 8、`max_connections=1000`。
+- **`backend-ci.yml`**：改动 `backend/**`、`templates/**`、`scripts/sql/**` 或分片脚本时触发。
+  - `build-test`：`[sqlite, mysql, sqlserver, postgres]` 四库矩阵（`fail-fast: false`，每腿均挂载 Redis 容器使 `RedisCacheTests` 真实执行）。push/PR 上 SQLite/MySQL/PostgreSQL 跑全量，SQL Server 按 `TEST_FILTER` 分 4 片跑方言敏感子集；`schedule`（每日构建，仅默认分支）与手动 `workflow_dispatch`（必填 40 位小写 `test_sha`，例如 `gh workflow run backend-ci.yml --ref dev -f test_sha="$(git rev-parse origin/dev)"`）下 SQL Server 四片跑无过滤全量。`source-identity.txt` 分别记录 workflow 定义 SHA 与实际被测源码 SHA。
+  - `sqlserver-check`：汇总守门，全部矩阵腿通过才绿，防止单分片绿灯掩盖失败或取消分片。
+  - `template-smoke`：执行 `templates/smoke-test.ps1`（隔离 `NUGET_PACKAGES`，校验 `dotnet new tenon-app` 精确版本还原与编译）。
+- **`docker-smoke.yml`**：改动 `backend/**` 或 `web/**` 时运行 **`single`**（单容器建表、播种、签发令牌）与 **`multi`**（Caddy 后双副本 + Redis：跨副本强退即时生效、锁定阈值不翻倍、集群级限流、独立 `WorkerId`、真实客户端 IP）。不可将 `multi` 合并进 `single`。
+- **`contract-drift.yml`**：校验提交的 `web/src/api/schema.d.ts` 与 `web-react/src/api/schema.d.ts` 与全新 `MinimalHost` OpenAPI 完全一致。
+- **`web-ci.yml` / `web-react-ci.yml`**：两套前端各自独立运行 `lint` + 单元测试 + `build`；`web-react-ci` 额外将 Vitest 拆为 3 个 `--shard` 控制内存，并执行 Vite 开发服 SPA 回退与 `/@fs` 越界访问 `403` 安全冒烟。
+- **`frontend-e2e.yml`**：`[web, web-react]` 矩阵各自拉起隔离后端与 Chromium，执行应用切换、RBAC 权限与工作流参与人 Playwright E2E。
+- **`docs.yml`**：`site/` 运行 `lint:prose:selftest` → `lint:prose` → `docs:build`，合入 `main` 时自动部署 GitHub Pages。
+- **`backend-release.yml`**：仅接受 `main` 分支上的 `v*` 标签，通过 `verify` 全套闸门后经 NuGet OIDC Trusted Publishing 推送包并创建 GitHub Release（随后须按 `skills/tenon-release.md` 覆写 CHANGELOG 正文并同步 Gitee 发行版）。
 
-`.github/workflows/backend-ci.yml` runs on pushes/PRs touching `backend/**`, `templates/**`, the workflow itself, or the two sharding scripts (`scripts/test-backend-shard.py`, `scripts/test_backend_shard_test.py`), with build/test, template smoke, and a SQL Server aggregate check:
-- **`build-test`** — build + test on a `[sqlite, mysql, sqlserver, postgres]` matrix (`fail-fast: false`, so one red leg doesn't mask the others). SQL Server has four independent runner/container shards; the other dialects keep one full-suite leg each. MySQL/SqlServer/PostgreSQL/Redis service containers start on *every* leg; `TestDb.cs` derives an isolated DB per test from the DB-type env vars. `TENON_TEST_REDIS` is set on all legs, so the Redis contract tests actually run instead of silently skipping. **On push/PR the SqlServer leg runs only a dialect-sensitive subset** (`TEST_FILTER` in the Test step) — the other three legs run the full suite; see the SqlServer subsection below.
-- **`sqlserver-check`** — retains the required check name `build-test (sqlserver)` and fails unless the entire build/test matrix succeeds, so one passing shard cannot conceal another failing or cancelled shard.
-- **`template-smoke`** — `dotnet new tenon-app` → restore → build, via `templates/smoke-test.ps1` (the same script used for local manual runs). Catches the consumer's very first command breaking while kernel tests are all green.
+### SQL Server 测试性能与分片约定
 
-`docker-smoke.yml` also fires on `backend/**` (and `web/**`), so a backend PR shows two more checks: **`single`** (image comes up, creates tables, seeds, issues a token) and **`multi`** (two replicas behind Caddy — cross-replica force-logout, lockout threshold, cluster-wide rate limit, distinct `WorkerId`, real client IP). Those guarantees only surface with two replicas online, so don't collapse `multi` into `single`.
-
-`backend-release.yml` handles NuGet packaging. Required checks depend on changed paths and triggers; inspect the current workflow files and PR checks.
-
-### The sqlserver leg: dialect-sensitive subset on push/PR, full nightly or manual
-
-The full SqlServer suite ran **40–60 min** (measured 2026-07-20: 2302 / 2466 / 2748 / 3000 / 3124 / 3277 / 3335 / 3514s, all green) vs 3–5 min for the other three legs. It was never hung — just slow — so don't add a short `timeout-minutes` (under ~90 would turn a green leg red), and don't cancel a nightly SqlServer run for "looking stuck".
-
-**Historical diagnosis (2026-07-20; superseded by the measurement below).** `TestDb` gives every test its own database — near-free on SQLite (a file), MySQL (a directory), PostgreSQL (a `template1` copy), brutal on SQL Server. A micro-benchmark against a real SqlServer (network latency 1.5 ms, so not a network artifact) put **85% of the per-database cost in `CodeFirst.InitTables`**: ~20 s/db, of which ~17.6 s is the 23 `CREATE TABLE`/`CREATE INDEX` statements themselves (each auto-committed → its own transaction-log flush), only ~2.4 s is existence-check round-trips, and `CREATE DATABASE`/`DROP` are rounding error. ×~200 databases ≈ the whole leg.
-
-**Historical attempts:** tmpfs on `/var/opt/mssql` and a targeted `ClearPool` were no-ops on the 2026-07-20 instrument. `DBCC CLONEDATABASE` was fragile under repeated cloning of one source. The current SQL Server 2022 CI image was remeasured on 2026-09-08: a compressed `BACKUP` once plus per-test `RESTORE ... WITH MOVE` completed restore work in roughly 0.02–0.05s per database, so the template path is now used for ordinary host tests; CodeFirst-specific tests remain on the original path.
-
-**The original resolution** was to stop rebuilding ~200 SqlServer schemas on every PR. On push/PR the SqlServer leg runs only the SqlServer-*specific* surface (nvarchar Chinese, boolean-predicate global filters, T-SQL DDL/bootstrap, Storageable seed SQL) via `TEST_FILTER` — DB-agnostic business logic is already exercised by the full sqlite/mysql/postgres legs on the same PR. The **full** SqlServer suite runs nightly (the `schedule` trigger), so nothing is permanently uncovered — a test outside the subset regresses into the nightly run, not into a blind spot. Measurement discipline that cost real time to learn: the baseline's own spread (2302–3514s, 1.5×) means **a single CI run cannot resolve anything smaller than a ~50% change** — repeat runs or measure locally.
-
-
-### SQL Server 分片更新（2026-09-08）
-
-上面的 2026-07-20 刷盘结论属于历史测量。当前 `DatabaseInitializer` 已将 CodeFirst 包在事务里；本地 SQL Server 2022 CU26 的 15 条持久化回归基线中，查询优化累计约 423s，事务日志等待仅 461ms，主要成本是反复建隔离库时 SqlSugar 元数据 SQL 的编译。没有修改数据库耐久性、兼容级别或测试隔离。
-
-当前 CI 用 `scripts/test-backend-shard.py` 先按原 `TEST_FILTER` 调用 VSTest 发现方法，再排序轮询分成四片；Theory 的全部数据行留在同一片。push/PR 的原子集不变，nightly 与手动运行无过滤发现，四片并集保持全量；新增方法自动参与分片。每片上传 `discovered.txt`、`selected.txt` 和 TRX，保留七天。脚本校验可运行 `python3 -B scripts/test_backend_shard_test.py`。
-
-同一组 15 条真实 SQL Server 测试，本地基线总耗时 511.6s（测试报告 8m25s），四个独立容器并行总耗时 156.3s，均 15/15 且逐测试名称/结果一致。该单次对比减少约 69% 等待时间；分片不减少总计算量，GitHub runner 排队和整套测试分布仍影响最终 CI 时间，不能把这个比例直接当成 GitHub 全套实测。旧 PR filter 的 151 个方法与 nightly 的 1121 个方法已通过真实 VSTest 重新发现验证分片无遗漏、无重复；这项检查是覆盖清单核对，不是全套测试通过的声明。
+每个集成测试使用独立数据库：SQLite/MySQL/PostgreSQL 建库代价极低，而 SQL Server 上反复执行 20+ 张表的 DDL 与 SqlSugar 元数据 SQL 编译开销显著。当前采用三层组合控制耗时并保持 100% 隔离与耐久性：
+1. `DatabaseInitializer` 将 CodeFirst DDL 包在事务内执行；
+2. `TENON_TEST_SQLSERVER_TEMPLATE=1` 先初始化一次模板库并压缩备份，普通宿主测试通过 `RESTORE ... WITH MOVE`（约 0.02–0.05s/库）克隆独立库，CodeFirst/生产闸门/同库重启专项测试仍走原始建表路径；
+3. `scripts/test-backend-shard.py` 调用 VSTest 发现测试方法并稳定轮询拆成 4 个独立容器分片（同一 `Theory` 留在同片，新增测试自动纳入）。不要给全量 SQL Server 任务设置过短超时（低于 90 分钟可能误杀正常 nightly），单次 CI 波动较大时以本地固定基线或多次运行评估性能变化。

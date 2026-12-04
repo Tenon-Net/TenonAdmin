@@ -24,7 +24,8 @@ builder.Services.AddTenonAdmin(builder.Configuration);
 | 接口 | 默认实现 | 替换场景 |
 |---|---|---|
 | `IPasswordHasher` | `Pbkdf2PasswordHasher` | 换 bcrypt/argon2 |
-| `ICacheProvider` | `MemoryCacheProvider` | 已有 Redis 包可直接用 |
+| `ICacheProvider` | `MemoryCacheProvider` | 多副本共享装 `TenonAdmin.Caching.Redis`（自定义实现须保证 `IncrementAsync` / `GetAndRemoveAsync` 原子性） |
+| `IEmailSender` | `LoggingEmailSender` / `SmtpEmailSender` | 465 隐式 TLS 装 `TenonAdmin.Email.MailKit`（`AddTenonAdminMailKit()` 前置注册），或自定义邮件网关 |
 | `ISmsSender` | `LoggingSmsSender`(码写日志) | 接真实短信厂商(阿里云/腾讯云),按 purpose 映射模板 |
 | `IFileStorage` | `LocalFileStorage` | 换 OSS/S3 |
 | `IAuthService` | `AuthService` | 定制登录流程 |
@@ -41,11 +42,21 @@ Services 层的注册见 `backend/src/TenonAdmin.Services/ServicesSetup.cs`；�
 
 ```csharp
 // 消费者代码：只改登录返回值的组装步骤，其他登录流程不动
+// 注意：把 AuthService 尾随的可选依赖（外部登录、时间源、MFA 策略/挑战、安全配置）一并转发给 base，
+// 否则 DI 不会把它们注入子类，会导致 SSO 绑定或 TOTP 二次认证被当作未启用而直通。
 public class MyAuthService(
     IRepository<SysUser> users, IPasswordHasher hasher, ITokenProvider tokens,
     ISessionService sessions, ILogService logService, ILoginLockService loginLock,
-    ICaptchaService captcha, ISecurityPolicyProvider policy, ISmsOtpService smsOtp)
-    : AuthService(users, hasher, tokens, sessions, logService, loginLock, captcha, policy, smsOtp)
+    ICaptchaService captcha, ISecurityPolicyProvider policy, ISmsOtpService smsOtp,
+    IEnumerable<IExternalAuthProvider>? externalProviders = null,
+    ISysUserExternalService? externalBindings = null,
+    IRbacService? rbac = null,
+    TimeProvider? time = null,
+    IMfaPolicyService? mfaPolicy = null,
+    IMfaChallengeService? mfaChallenge = null,
+    AdminSecurityOptions? security = null)
+    : AuthService(users, hasher, tokens, sessions, logService, loginLock, captcha, policy, smsOtp,
+        externalProviders, externalBindings, rbac, time, mfaPolicy, mfaChallenge, security)
 {
     protected override LoginOutput BuildLoginOutput(SysUser user, TokenPair pair)
     {
@@ -102,7 +113,7 @@ public class CustomDictController : ControllerBase
 可禁用的模块名对应 Controller 上的 `[Module("Name")]` 标注。查看已有的模块名：
 
 ```bash
-rg '\[Module\(' backend/src/TenonAdmin.AspNetCore/Controllers/
+git grep '\[Module\(' backend/src/TenonAdmin.AspNetCore/Controllers/
 ```
 
 ---

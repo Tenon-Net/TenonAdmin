@@ -31,6 +31,8 @@ public class ReconcileJob(IRepository<BizOrder> orders, ILogger<ReconcileJob> lo
 3. **Scoped 生命周期**,可以注入 `IRepository<T>`、你自己的业务服务。执行器每次触发开新 scope。
 4. **异常直接抛。** 执行器负责记 Failed、按任务配置重试、连败到阈值转 Panic 并告警。自己 try/catch 吞掉 = 任务永远「成功」。
 
+高频轮询任务（如每几秒扫一次队列）应设置 `LogMode = JobLogMode.SkipWhenIdle`（或仅保留失败的 `JobLogMode.FailureOnly`），并在本轮无实际业务处理时调用 `context.MarkIdle()`：执行期间仍写临时运行行以保证 `SerialSkip` 与终止信号正常生效，正常结束且空闲时自动清理临时记录避免撑爆 `sys_job_log`；手动「执行一次」仍始终保留日志。
+
 ## 二、注册一行
 
 ```csharp

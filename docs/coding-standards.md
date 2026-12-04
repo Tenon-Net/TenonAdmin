@@ -1,7 +1,7 @@
 # TenonAdmin 代码规范
 
 > 面向后续开发的落地规范。规则均从现有代码提炼，每条尽量给出参照文件，照抄即合规。
-> 配套文档：新建业务见 [`new-business-guide.md`](./new-business-guide.md)。
+> 配套文档：新建业务与扩展流程见 [`skills/new-module.md`](../skills/new-module.md) 与 [`skills/README.md`](../skills/README.md)。
 
 ---
 
@@ -65,7 +65,7 @@ TenonAdmin  元包：只引用 AspNetCore，消费方装它即拉全栈。
 ### 1.5 错误处理
 
 - 业务错误抛 `AdminException(ErrorCode)` 或返回 `ErrorCode`；由 `AdminExceptionFilter` 统一转信封。
-- **`ErrorCode` 是数字枚举，永不带本地化文案**（`Core/ErrorCode.cs`）。新增错误码往枚举里加。
+- **`ErrorCode` 是数字枚举，永不带本地化文案**（`Core/ErrorCode.cs`）。内核新增错误码按分段表往枚举里加并标 `[MsgKey]`；`48xxx`（工作流）与 `49xxx`（第三方集成）由对应卫星包保留；消费方业务自选码从 `60000` 起步（强转 `(ErrorCode)60001`，默认 `msgKey` 为 `error.code.60001`）。
 - 控制器可直接 `return dto`，`ResultEnvelopeFilter` 兜底包 `Result<T>`；内置控制器为了 OpenAPI 契约清晰，显式返回 `Result<T>.Ok(...)`。
 
 ### 1.6 控制器规范
@@ -86,8 +86,8 @@ public class DictController(IDictService svc) : ControllerBase
 ```
 
 - **`[RolePermission]` 无参**：权限码就是 `{METHOD}:/{路由模板}`（如 `GET:/api/v1/sys/dict/type/page`），在角色-菜单界面勾路由即配权。**代码里永远不写 `"sys:user:add"` 之类魔法串**（`Security/RolePermissionAttribute.cs`）。超管 `sadm` claim 直接放行。
-- **`[ActiveSession]`**：任意已登录用户可访问、但无需特定权限的端点用它。
-- **`[OperationLog(...)]`**：需要审计的写操作挂它，`OperationLogFilter` 记录。
+- **`[ActiveSession]`**：任意已登录用户可访问、无需单独按钮权限的端点用它；与 `[RolePermission]` 一样会校验会话活跃态并解析当前用户机构数据范围。
+- **操作日志**：全局 `OperationLogFilter` 默认记录所有已鉴权写操作并自动脱敏敏感字段；`[OperationLog("描述")]` 仅用于自定义标题或让 GET 导出等读操作留痕；开放接口等非用户会话端点通过 `ISkipOperationLogMetadata` 退出。
 - **`[Module("X")]`**：模块化开关，可被配置摘除。
 - 匿名端点显式 `[AllowAnonymous]`（登录/刷新/验证码）。默认拒绝：`MapControllers().RequireAuthorization()` 全局兜底，漏挂 `[RolePermission]` 也不会静默公开。
 
@@ -131,7 +131,7 @@ public virtual async Task<T> GetHotAsync(string k)
 - **键集中在 `Core/CacheKeys.cs`，禁散落魔法串**。前缀 `Cache:KeyPrefix`（默认 `tenon:`）由 provider 统一追加。
 - **缓存值的空集合 ≠ 未缓存**（`ICacheProvider.GetAsync` 返回 `default`），无权限用户也只查一次库。
 - 变更时**既失效缓存也广播事件**（`DictService.InvalidateAsync` → `DictChangedEvent`），供跨节点失效/审计/推送订阅。
-- 一次性票据用 `GetAndRemoveAsync`（验证码），并发计数用 `IncrementAsync`（登录失败）——`MemoryCacheProvider` 用进程内锁保原子，`RedisCacheProvider` 用原生 `GETDEL`/`INCR`+`EXPIRE`。
+- 一次性票据用 `GetAndRemoveAsync`（验证码、MFA/OAuth 票据），并发计数用 `IncrementAsync`（登录失败）——`MemoryCacheProvider` 用进程内锁保原子，`RedisCacheProvider` 用 Lua 计数过期与原生 `GETDEL`；自定义 `ICacheProvider` 必须真正实现这两个原子方法（启动时会做方法覆盖校验，见 `docs/cache-provider-migration.md`）。
 - 默认 `MemoryCacheProvider`（进程内）；多实例共享装 **`TenonAdmin.Caching.Redis`** 可选包（基于 StackExchange.Redis），**业务代码零改动**：
 
   ```csharp
@@ -169,7 +169,7 @@ public virtual async Task<T> GetHotAsync(string k)
 - 版本**集中管理**：增/改依赖在 `backend/Directory.Packages.props` 的 `<PackageVersion>`，**不在各 `.csproj` 写版本号**。
 - 共享构建/NuGet 元数据在 `backend/Directory.Build.props`。
 
-### 1.13 注释规范（后端注释率现 ~29%，保持）
+### 1.13 注释规范
 
 - 公共类型/成员：`/// <summary>` 说清职责与边界；关键取舍引 `§N`/`TN`。
 - 行内注释解释 WHY（并发、事务顺序、边界、跨方言坑），不复述 WHAT。
@@ -177,29 +177,31 @@ public virtual async Task<T> GetHotAsync(string k)
 
 ---
 
-## 2. 前端规范（Vue 3 + Naive UI）
+## 2. 前端规范（`web/` Vue 与 `web-react/` React）
 
 ### 2.1 技术栈与目录
 
-`<script setup>` + Naive UI + Pinia(持久化) + vue-router + vue-i18n + VueUse。路径别名 `@` → `src`。
+仓库内置两套**各自独立、零代码共享**的官方前端模板：`web/`（Vue 3 `<script setup>` + Naive UI + Pinia + vue-router + vue-i18n + VueUse）与 `web-react/`（React 19 + Ant Design 6 + `@ant-design/pro-components` + zustand + react-router-dom 7 + react-i18next），路径别名均为 `@` → `src`。不要在两模板之间抽共享层。
 
-| 目录 | 职责 |
+Vue 通用写法与响应式边界遵循 [AGENTS.md：Vue 开发规范](../AGENTS.md#vue-开发规范)（如模板引用使用 `useTemplateRef`、非深层对象状态优先 `shallowRef`）；组件接入契约分别见 [`web/COMPONENTS.md`](../web/COMPONENTS.md) 与 [`web-react/COMPONENTS.md`](../web-react/COMPONENTS.md)。
+
+| 目录 | 职责（`web/`；`web-react/` 对称） |
 |---|---|
-| `views/` | 页面（按模块/实体分子目录，`views/<模块>/<实体>/index.vue`） |
-| `composables/` | 与 UI 库无关的逻辑单源（`use*`），Naive 消息留在视图层 |
-| `stores/` | Pinia 状态 |
-| `layouts/` | 布局壳（顶栏/侧栏/标签/设置） |
-| `components/` | 可复用组件 |
+| `views/` | 页面（按模块/实体分子目录，`index.vue` / `index.tsx`；详情页 `detail.vue` / `detail.tsx` 约定式自动注册） |
+| `composables/` / `hooks/` | 与 UI 弹窗解耦的可复用逻辑（`use*`） |
+| `stores/` | Pinia（`web/`）或 zustand（`web-react/`，selector 必须返回原始值或稳定引用） |
+| `layouts/` | 布局壳（顶栏/侧栏/标签/设置/水印） |
+| `components/` | 可复用业务组件（用法见各自 `COMPONENTS.md`） |
 | `api/` | `client.ts`(openapi-fetch) + `index.ts`(按域分组) + 生成的 `schema.d.ts` |
-| `router/` | 静态路由 + 动态路由重建 |
-| `theme/`、`styles/` | 主题令牌 |
-| `locales/` | i18n |
-| `directives/` | `v-auth` 等 |
-| `types/` | 手写类型（`menu.ts`）与再导出 |
+| `router/` | 静态路由 + 内存态动态菜单路由 |
+| `theme/`、`styles/` | 主题令牌与 `motion.css` 动效语义变量 |
+| `locales/` | 中英语言包及 `ext/` 消费者扩展合并 |
+| `directives/` / `components/Can` | 按钮权限门（Vue 用 `v-auth`，React 用 `<Can>` / `useHasPerm`） |
+| `types/` | 领域类型与 `ApiId`（`number | string`） |
 
 #### 文件归属：内核自留地 vs 消费者扩展位
 
-消费者是 fork 本仓库、在 `web/` 上长自己的业务的（见文档站 `guide/sync-fork`）。冲突只在**双方都改同一个文件**时发生，所以下面这几个高频改动的内核文件必须保持单向：**上游写，消费者不写**。消费者的东西一律新建文件——新文件永不冲突。
+消费者 fork 或 degit 单套模板后在上面长自己的业务（见文档站 `guide/sync-fork`）。冲突只在**双方都改同一个文件**时发生，所以下面这几个高频改动的内核文件（两套模板完全对称）必须保持单向：**上游写，消费者不写**。消费者的东西一律新建文件：
 
 | 消费者的东西 | 新建 | 不要写进 |
 |---|---|---|
@@ -212,13 +214,14 @@ public virtual async Task<T> GetHotAsync(string k)
 
 `schema.d.ts` 是生成物，消费者那份从第一天起就和上游分叉：冲突时 `git checkout --ours` 后重跑 `gen:api`，不要手动合并，也不要配 `merge=ours`（会吞掉「契约变了」的信号）。
 
-### 2.2 API 契约流
+### 2.2 API 契约流与 `ApiId`
 
 - **`schema.d.ts` 由后端 OpenAPI 生成**（`npm run gen:api`，后端需运行），**禁止手改**，改了重新生成。
+- **64 位整数标识契约**：后端 MVC 与 SignalR 对 JS 安全整数范围内的 `long` 输出数字、超界输出十进制字符串；双前端统一将 ID 类型标为 `ApiId`（`number | string`），**严禁对 ID 使用 `Number()` / `parseInt()`**（会导致超界雪花 ID 精度丢失）。
 - `api/client.ts` 是 `openapi-fetch` 针对 schema 的类型化封装。
 - `api/index.ts` 按域分组导出（`authApi`/`personalApi`/`userApi`/`moduleApi`/`menuApi`…），每个方法 `client.X(...).then(r => unwrap<T>(r))`。**这是内核自留地**：消费者的业务 API 新建 `api/<域>.ts`，从 `api/index.ts` 导入 `unwrap`/`ApiError`/`pageParams`/`toPage` 即可，不要往 `index.ts` 里塞（见 §2.1 的「文件归属」）。
 - **`unwrap`** 统一解信封：2xx 的 `Result<T>`（code≠0 抛 `ApiError`）、非 2xx 的信封/ProblemDetails 都归一到 `ApiError`（带 `code`/`msgKey`）。视图 `catch` 后 `translateError(e)` 展示。参照 `api/index.ts`。
-- 分页返回在 api 层归一为 `{ items, total }` 以适配 `useTable`（后端是 `PagedList<T>{current,size,total,items}`）。查询参数名用 PascalCase（ASP.NET 绑定要求）。
+- 分页返回在 api 层归一为 `{ items, total }` 以适配表格 `fetcher`（后端是 `PagedList<T>{current,size,total,items}`）。查询参数名用 PascalCase（ASP.NET 绑定要求）。
 
 ### 2.3 路由（静态 + 动态菜单注入）
 
@@ -261,19 +264,19 @@ public virtual async Task<T> GetHotAsync(string k)
 - `<script setup lang="ts">`；表格列用 `h()` 渲染函数（`views/system/menu/index.vue` 是完整 CRUD 范例：`NDataTable` + `NModal` 表单 + `NPopconfirm`）。
 - 样式 `scoped`，用 CSS 变量（`var(--gap-card)` 等），不写死颜色/间距。
 
-### 2.10 提交前检查
+### 2.10 提交前检查（在受影响的 `web/` 或 `web-react/` 下运行）
 
 ```bash
 npm run lint        # oxlint（lint:fix 自动修）
-npm run typecheck   # vue-tsc --noEmit
-npm run build       # 类型检查 + 构建
+npm run typecheck   # web: vue-tsc --noEmit；web-react: tsc --noEmit
+npm test            # Vitest 单测（web-react 全量内存紧张时拆 3 片 --shard=1/3..3/3）
+npm run build       # 类型检查 + Vite 生产构建
 ```
 
-### 2.11 注释规范（前端现状偏低，建议补齐）
+### 2.11 注释规范
 
-- 导出的 store/composable/指令加块注释说明用途与边界（现有 `auth.ts`/`useModule.ts`/`namedPage.ts` 是好范例）。
-- `.vue` `<script setup>` 里复杂逻辑（树运算、成环校验、分页归一）加行内注释讲 WHY。
-- 现前端注释率明显低于后端（`.ts` ~8%、`.vue` ~2%），若要对齐后端密度，重点补 `views/` 下的脚本块。
+- 导出的 store、composable/hook 与指令加块注释说明用途与边界（如 `auth.ts`、`useModule.ts`、`namedPage.ts`）。
+- 视图层复杂逻辑（树运算、成环校验、竞态守卫、分页归一）加行内注释解释 WHY，不复述代码。
 
 ---
 

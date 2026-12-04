@@ -45,9 +45,9 @@ cd web && npm run gen:api
 
 ### 规则
 
-- **行类型**（列表展示用）：`{Entity}` 接口，字段与后端实体对齐，`id: number` + 业务字段 + `createTime?: string`
+- **行类型**（列表展示用）：`{Entity}` 接口，字段与后端实体对齐，`id: ApiId`（从 `@/types/api` 导入，`number | string`）+ 业务字段 + `createTime?: string`
 - **输入类型**（新增/编辑用）：`{Entity}Input` 接口，只含业务字段（无 id、无 createTime）
-- 后端 `long`（int64）在前端统一收敛为 `number`
+- 后端 `long`（int64）在 JS 安全整数范围内输出数字、超界输出十进制字符串，前端统一标为 `ApiId`（`number | string`）；**禁止对 ID 调用 `Number()` / `parseInt()`**
 - 可选字段用 `?` + `| null`
 
 ### 实现示例
