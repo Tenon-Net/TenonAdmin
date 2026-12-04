@@ -12,6 +12,13 @@ public interface IRbacService
     /// <summary>设置某角色授予的菜单(全量替换)。之后失效所有挂该角色用户的权限缓存。</summary>
     Task SetRoleMenusAsync(long roleId, IReadOnlyCollection<long> menuIds);
 
+    /// <summary>批量设置多个角色授予的菜单(全量替换语义,单事务执行并统一失效相关用户权限缓存)。</summary>
+    async Task SetRoleMenusBatchAsync(IReadOnlyCollection<SetRoleMenusInput> items)
+    {
+        foreach (var item in items)
+            await SetRoleMenusAsync(item.RoleId, item.MenuIds);
+    }
+
     /// <summary>设置某用户拥有的角色(全量替换)。之后失效该用户的权限缓存。</summary>
     Task SetUserRolesAsync(long userId, IReadOnlyCollection<long> roleIds);
 

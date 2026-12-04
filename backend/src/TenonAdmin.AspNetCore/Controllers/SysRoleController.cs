@@ -100,6 +100,16 @@ public class SysRoleController(IRoleService roleService, IRbacService rbac) : Co
         return Result<bool>.Ok(true);
     }
 
+    /// <summary>批量设置多个角色授予的菜单(矩阵对比视图跨角色单事务提交);成功后失效相关用户权限缓存。</summary>
+    [HttpPut("menus/batch")]
+    [RolePermission]
+    [RequireReauth]
+    public async Task<Result<bool>> SetMenusBatch(SetRoleMenusBatchInput? input)
+    {
+        await rbac.SetRoleMenusBatchAsync(input?.Items ?? []);
+        return Result<bool>.Ok(true);
+    }
+
     /// <summary>设置某角色的数据范围(招牌能力,§6);成功后受影响用户数据范围缓存即时失效。</summary>
     [HttpPut("datascope")]
     [RolePermission]

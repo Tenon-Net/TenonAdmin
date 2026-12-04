@@ -120,6 +120,7 @@ public static class ServicesSetup
         services.TryAddScoped<IPermissionProvider, RbacPermissionProvider>();
         services.TryAddScoped<IRoleGrantPolicy, RoleGrantPolicy>();   // QA36:角色授予的唯一判定出口,RbacService 收口调用
         services.TryAddScoped<IRbacService, RbacService>();
+        services.TryAddScoped<IPermissionInsightService, PermissionInsightService>();
         services.TryAddScoped<IRoleService, RoleService>();   // 角色生命周期 CRUD(授权/数据范围仍走 IRbacService)
 
         // 数据范围解析(§6 招牌能力,T3):合并用户多角色范围,结果按用户缓存

@@ -48,6 +48,52 @@ public class RbacService(
     }
 
     /// <inheritdoc />
+    public virtual async Task SetRoleMenusBatchAsync(IReadOnlyCollection<SetRoleMenusInput> items)
+    {
+        EnsureSuperAdmin();   // QA36:角色菜单授权超管专属
+        if (items is null || items.Count == 0) return;
+
+        // 同角色重复传入时以最后一项为准,保持与前端变更合并语义一致。
+        var normalized = new Dictionary<long, List<long>>();
+        foreach (var item in items)
+        {
+            if (item is null) continue;
+            normalized[item.RoleId] = (item.MenuIds ?? []).Distinct().ToList();
+        }
+        if (normalized.Count == 0) return;
+
+        var roleIds = normalized.Keys.ToList();
+        var existingCount = await roles.AsQueryable().Where(r => roleIds.Contains(r.Id)).CountAsync();
+        AdminException.ThrowIf(existingCount != roleIds.Count, ErrorCode.RoleNotFound);
+
+        var allMenuIds = normalized.Values.SelectMany(v => v).Distinct().ToList();
+        if (allMenuIds.Count > 0)
+        {
+            var existingMenuCount = allMenuIds.Count <= 500
+                ? await roleMenus.Db.Queryable<SysMenu>().Where(m => allMenuIds.Contains(m.Id)).CountAsync()
+                : (await roleMenus.Db.Queryable<SysMenu>().Select(m => m.Id).ToListAsync()).ToHashSet().Intersect(allMenuIds).Count();
+            AdminException.ThrowIf(existingMenuCount != allMenuIds.Count, ErrorCode.MenuNotFound);
+        }
+
+        var insertLinks = normalized
+            .SelectMany(kv => kv.Value.Select(mid => new SysRoleMenu { RoleId = kv.Key, MenuId = mid }))
+            .ToList();
+
+        await ReplaceAsync(
+            deleteExisting: () => roleMenus.Db.Deleteable<SysRoleMenu>().Where(x => roleIds.Contains(x.RoleId)).ExecuteCommandAsync(),
+            insertNew: insertLinks);
+
+        var affectedUsers = (await userRoles.AsQueryable()
+            .Where(x => roleIds.Contains(x.RoleId))
+            .Select(x => x.UserId)
+            .ToListAsync())
+            .Distinct()
+            .ToList();
+        await InvalidatePermissionsAsync(affectedUsers);
+        await cache.IncrementAsync(CacheKeys.PortalGeneration);
+    }
+
+    /// <inheritdoc />
     public virtual async Task SetUserRolesAsync(long userId, IReadOnlyCollection<long> roleIds)
     {
         var user = await users.GetByIdAsync(userId);
@@ -195,7 +241,8 @@ public class RbacService(
         var result = await roleMenus.Db.Ado.UseTranAsync(async () =>
         {
             await deleteExisting();
-            if (insertNew.Count > 0) await roleMenus.Db.Insertable(insertNew).ExecuteCommandAsync();
+            // 分批写入避免多角色大矩阵授权在 SQL Server 上超过 2100 参数上限(200 行 × ~8 列 = ~1600 参数)。
+            if (insertNew.Count > 0) await roleMenus.Db.Insertable(insertNew).PageSize(200).ExecuteCommandAsync();
         });
         if (!result.IsSuccess) throw result.ErrorException;
     }

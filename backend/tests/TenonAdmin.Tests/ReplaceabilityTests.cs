@@ -105,6 +105,7 @@ public class ReplaceabilityTests
         services.AddSingleton<IPasswordHasher, FakeHasher>();
         services.AddScoped<IAuthService, FakeAuthService>();
         services.AddScoped<IFileService, FakeFileService>();
+        services.AddScoped<IPermissionInsightService, FakePermissionInsightService>();
 
         var dbOptions = new AdminDatabaseOptions { DbType = "Sqlite", ConnectionString = "DataSource=:memory:" };
         services.AddSingleton(dbOptions);
@@ -116,6 +117,7 @@ public class ReplaceabilityTests
         await using var scope = sp.CreateAsyncScope();
         Assert.IsType<FakeAuthService>(scope.ServiceProvider.GetRequiredService<IAuthService>());
         Assert.IsType<FakeFileService>(scope.ServiceProvider.GetRequiredService<IFileService>());
+        Assert.IsType<FakePermissionInsightService>(scope.ServiceProvider.GetRequiredService<IPermissionInsightService>());
     }
 
     /// <summary>消费者自己的 IAdminJob(TestHost 的 SampleJob)必须被默认解析器认得,并出现在处理器清单里。</summary>
@@ -435,5 +437,15 @@ public class ReplaceabilityTests
         public Task<ChunkInitOutput> ChunkInitAsync(ChunkInitInput input) => throw new NotSupportedException();
         public Task SaveChunkAsync(ChunkSaveInput input) => throw new NotSupportedException();
         public Task<FileUploadOutput> ChunkCompleteAsync(ChunkCompleteInput input) => throw new NotSupportedException();
+    }
+
+    /// <summary>用户自定义权限洞察服务(证明 IPermissionInsightService TryAdd 可前置替换)</summary>
+    private sealed class FakePermissionInsightService : IPermissionInsightService
+    {
+        public Task<PermissionInsightOverview> GetOverviewAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<PagedList<InsightUserItem>> SearchUsersAsync(InsightUserQueryInput input, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<UserPermissionTrace> InspectUserAsync(long userId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RolePermissionTrace> InspectRoleAsync(long roleId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<MenuPermissionTrace> InspectMenuAsync(long menuId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 }

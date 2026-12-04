@@ -33,6 +33,7 @@ public static class HighSensitivityPermissions
         "DELETE:/api/v1/sys/role/{id}",
         "POST:/api/v1/sys/role/batch-delete",
         "PUT:/api/v1/sys/role/menu",
+        "PUT:/api/v1/sys/role/menus/batch",
         "PUT:/api/v1/sys/role/datascope",
         "PUT:/api/v1/sys/role/users",
 

@@ -12,6 +12,13 @@ public record SetRoleMenusInput
     public IReadOnlyCollection<long> MenuIds { get; init; } = [];
 }
 
+/// <summary>批量角色菜单授权入参(对比矩阵视图跨角色一次事务提交)</summary>
+public record SetRoleMenusBatchInput
+{
+    /// <summary>待全量替换授权的角色条目列表(按 RoleId 去重,后项覆盖前项)</summary>
+    public IReadOnlyCollection<SetRoleMenusInput> Items { get; init; } = [];
+}
+
 /// <summary>角色授权用户入参:把一组用户全量关联到某角色</summary>
 public record SetRoleUsersInput
 {
