@@ -1,0 +1,258 @@
+.role-matrix-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.role-matrix-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--color-bg-container);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg, 12px);
+}
+
+.role-matrix-picker {
+  width: 280px;
+  max-width: 100%;
+}
+
+.role-matrix-count-hint {
+  font-size: var(--font-size-xs, 12px);
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+}
+
+.role-matrix-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--color-border);
+  margin: 0 2px;
+}
+
+.role-matrix-diff-disabled {
+  opacity: 0.5;
+}
+
+.role-matrix-scroll {
+  overflow: auto;
+  max-height: 68vh;
+  background: var(--color-bg-container);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg, 12px);
+}
+
+.role-matrix-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: max-content;
+  min-width: 100%;
+  font-size: var(--font-size-sm, 13px);
+}
+
+.role-matrix-table th,
+.role-matrix-table td {
+  border-bottom: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-border);
+}
+
+.role-matrix-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--color-bg-elevated, var(--color-bg-container));
+}
+
+.role-matrix-sticky {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: var(--color-bg-container);
+  min-width: 300px;
+  max-width: 400px;
+}
+
+.role-matrix-table tr.row-diff .role-matrix-sticky {
+  box-shadow: inset 3px 0 0 var(--color-warning);
+}
+
+.role-matrix-table thead th.role-matrix-corner {
+  z-index: 6;
+  padding: 12px 14px;
+  text-align: left;
+  font-weight: 600;
+}
+
+.role-matrix-col-head {
+  position: relative;
+  min-width: 140px;
+  padding: 8px 10px;
+  text-align: center;
+}
+
+.role-matrix-col-head.role-disabled {
+  opacity: 0.65;
+}
+
+.role-matrix-head-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.role-matrix-head-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.role-matrix-head-link,
+.role-matrix-head-static {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.role-matrix-head-link {
+  cursor: pointer;
+}
+
+.role-matrix-head-link:hover {
+  color: var(--color-primary);
+}
+
+.role-matrix-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
+
+.role-matrix-remove-col {
+  border: none;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 3px;
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--motion-duration-feedback, 0.15s) var(--motion-ease-standard, ease);
+}
+
+.role-matrix-col-head:hover .role-matrix-remove-col,
+.role-matrix-remove-col:focus-visible {
+  opacity: 1;
+}
+
+.role-matrix-remove-col:hover {
+  color: var(--color-danger);
+  background: var(--color-danger-bg);
+}
+
+.role-matrix-head-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.role-matrix-holders {
+  font-size: var(--font-size-xs, 12px);
+  color: var(--color-text-tertiary);
+}
+
+.role-matrix-menu-cell {
+  padding: 7px 10px;
+}
+
+.role-matrix-menu-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.role-matrix-menu-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.role-matrix-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.role-matrix-collapse-spacer {
+  width: 18px;
+  flex-shrink: 0;
+}
+
+.role-matrix-title {
+  font-weight: 500;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+}
+
+.role-matrix-perm {
+  padding-left: 24px;
+  font-size: 11px;
+  line-height: 1.35;
+  font-family: var(--font-family-mono);
+  color: var(--color-text-tertiary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.role-matrix-cell {
+  position: relative;
+  text-align: center;
+  padding: 6px 8px;
+}
+
+.role-matrix-table tr.row-hover td,
+.role-matrix-table td.col-hover,
+.role-matrix-table th.col-hover {
+  background: var(--color-fill);
+}
+
+.role-matrix-cell.cell-checked {
+  background: var(--color-primary-light);
+}
+
+.role-matrix-cell.cell-dirty {
+  box-shadow: inset 0 0 0 1.5px var(--color-primary);
+}
+
+.role-matrix-unsaved {
+  position: sticky;
+  bottom: 12px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  background: var(--color-bg-elevated, var(--color-bg-container));
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--shadow-2);
+}

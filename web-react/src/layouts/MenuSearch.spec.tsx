@@ -141,4 +141,26 @@ describe('MenuSearch 命令面板', () => {
     const mark = list().querySelector('mark')
     expect(mark?.textContent).toBe('工作')
   })
+
+  it('有权限视图菜单时输入 ? 可按关键词或异常检查项直达', () => {
+    const itemsWithInsight: MenuItem[] = [
+      ...ITEMS,
+      { key: '/system/permission-insight', label: '权限视图' },
+    ]
+    render(
+      <AntdApp>
+        <MemoryRouter>
+          <MenuSearch open onClose={onClose} items={itemsWithInsight} />
+        </MemoryRouter>
+      </AntdApp>,
+    )
+    fireEvent.change(input(), { target: { value: '?' } })
+    const presetItems = list().querySelectorAll('.palette-item')
+    expect(presetItems.length).toBe(5)
+
+    fireEvent.change(input(), { target: { value: '? export' } })
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(navigate).toHaveBeenCalledWith('/system/permission-insight?q=export')
+    expect(onClose).toHaveBeenCalled()
+  })
 })

@@ -2,6 +2,7 @@
 // 按钮就是 type=Button 的 SysMenu 行,增删改复用 menuApi.add/update/remove(parentId=当前菜单),后端零改动。
 // React 侧用 props 受控(menu 非空即开)替代 Vue 的 imperative ref;对齐 Vue 侧 components/ButtonManager.vue。
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   App, AutoComplete, Button, Checkbox, Empty, Form, Input, InputNumber, Modal, Select, Space, Switch, Table,
   type TableColumnsType,
@@ -46,11 +47,13 @@ export function ButtonManager({ menu, tree, routes, appPrefix, onClose, onChange
   const { message } = App.useApp()
   const { confirm } = useConfirm()
   const has = useHasPerm()
+  const navigate = useNavigate()
 
   // 与主表对齐:按钮就是 type=Button 的 SysMenu 行,复用菜单 CRUD 路由权限码;服务端 [RolePermission] 兜底。
   const canAdd = has('POST:/api/v1/sys/menu/add')
   const canEdit = has('PUT:/api/v1/sys/menu/{id}')
   const canDelete = has('DELETE:/api/v1/sys/menu/{id}')
+  const canInspect = has('GET:/api/v1/sys/rbac/insight/overview') && has('GET:/api/v1/sys/rbac/insight/menu/{id}')
 
   /** 当前菜单下的按钮子节点(随父页 tree 响应更新)。 */
   const buttons = useMemo<MenuTreeNode[]>(() => {
@@ -196,9 +199,21 @@ export function ButtonManager({ menu, tree, routes, appPrefix, onClose, onChange
       ),
     },
     {
-      title: t('common.operation'), key: 'op', width: 130,
+      title: t('common.operation'), key: 'op', width: 210,
       render: (_, r) => (
         <Space size={2}>
+          {canInspect && (
+            <Button
+              type="link"
+              size="small"
+              onClick={() => {
+                onClose()
+                navigate(`/system/permission-insight?focus=menu:${String(r.id)}`)
+              }}
+            >
+              {t('menu.inspectMenu')}
+            </Button>
+          )}
           {canEdit && <Button type="link" size="small" onClick={() => openEdit(r)}>{t('common.edit')}</Button>}
           {canDelete && (
             <Button type="link" size="small" danger onClick={() =>

@@ -2,7 +2,7 @@
 // 授权用户(UserPicker)。删角色会**物理**删掉用户↔角色关联(不可恢复),故单删/批删都先查一次持有人数当面告知。
 // 纯逻辑抽 grantMenu.ts / roleForm.ts(变异钉),本页接线。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { App, Button, Dropdown, Form, Input, InputNumber, Select, Space, Switch, type MenuProps } from 'antd'
+import { App, Button, Dropdown, Form, Input, InputNumber, Segmented, Select, Space, Switch, type MenuProps } from 'antd'
 import { useTranslation } from 'react-i18next'
 import type { ProColumns } from '@ant-design/pro-components'
 import { DataTable, type DataTableHandle, type PageFetcher } from '@/components/DataTable'
@@ -12,6 +12,8 @@ import { OrgTreeSelect } from '@/components/OrgTreeSelect'
 import { StatusSwitch } from '@/components/StatusSwitch'
 import { UserPicker, type UserPickerHandle } from '@/components/UserPicker'
 import { GrantMenuTable } from './GrantMenuTable'
+import { RolePermissionMatrix } from './components/RolePermissionMatrix'
+import { AppIcon } from '@/components/AppIcon'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useBatchDelete } from '@/hooks/useBatchDelete'
 import { useAuthStore, useHasPerm } from '@/stores/auth'
@@ -37,6 +39,8 @@ export default function RolePage() {
   const { confirm } = useConfirm()
   const has = useHasPerm()
   const isSuperAdmin = useAuthStore((s) => s.isSuperAdmin)
+  const [viewMode, setViewMode] = useState<'list' | 'matrix'>('list')
+  const canMatrixView = has('GET:/api/v1/sys/rbac/insight/overview')
 
   const tableRef = useRef<DataTableHandle>(null)
   const reload = useCallback(() => tableRef.current?.reload(), [])
@@ -219,19 +223,37 @@ export default function RolePage() {
 
   return (
     <>
-      <DataTable<SysRole>
-        ref={tableRef}
-        columns={columns}
-        fetcher={fetchRoles}
-        persistKey="sys-role"
-        rowSelection={{ selectedRowKeys: batch.selectedKeys, onChange: batch.setSelectedKeys }}
-        toolbar={isSuperAdmin ? (
-          <Space>
-            <Can code="POST:/api/v1/sys/role/add"><Button type="primary" onClick={openAdd}>{t('common.add')}</Button></Can>
-            <Can code="POST:/api/v1/sys/role/batch-delete"><Button danger disabled={!batch.hasSelection} onClick={batch.run}>{t('common.batchDelete')}</Button></Can>
-          </Space>
-        ) : undefined}
-      />
+      {canMatrixView && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
+          <Segmented
+            size="small"
+            value={viewMode}
+            onChange={(v) => setViewMode(v as 'list' | 'matrix')}
+            options={[
+              { label: t('role.viewList'), value: 'list', icon: <AppIcon icon="ph:list-dashes-duotone" size={14} /> },
+              { label: t('role.viewMatrix'), value: 'matrix', icon: <AppIcon icon="ph:list-checks-duotone" size={14} /> },
+            ]}
+          />
+        </div>
+      )}
+
+      {viewMode === 'matrix' && canMatrixView ? (
+        <RolePermissionMatrix />
+      ) : (
+        <DataTable<SysRole>
+          ref={tableRef}
+          columns={columns}
+          fetcher={fetchRoles}
+          persistKey="sys-role"
+          rowSelection={{ selectedRowKeys: batch.selectedKeys, onChange: batch.setSelectedKeys }}
+          toolbar={isSuperAdmin ? (
+            <Space>
+              <Can code="POST:/api/v1/sys/role/add"><Button type="primary" onClick={openAdd}>{t('common.add')}</Button></Can>
+              <Can code="POST:/api/v1/sys/role/batch-delete"><Button danger disabled={!batch.hasSelection} onClick={batch.run}>{t('common.batchDelete')}</Button></Can>
+            </Space>
+          ) : undefined}
+        />
+      )}
 
       {/* 新增/编辑 */}
       <FormContainer open={open} onOpenChange={setOpen} title={editingId === null ? t('role.addTitle') : t('role.editTitle')} width={480} confirmText={t('common.save')} onConfirm={save}>

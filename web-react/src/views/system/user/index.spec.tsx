@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import { App as AntdApp } from 'antd'
+import { MemoryRouter } from 'react-router-dom'
 import '@/locales' // t() 要真文案
 import { userApi, roleApi, dictApi, orgApi, positionApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -23,9 +24,11 @@ import UserPage from './index'
 
 function mount() {
   render(
-    <AntdApp>
-      <UserPage />
-    </AntdApp>,
+    <MemoryRouter>
+      <AntdApp>
+        <UserPage />
+      </AntdApp>
+    </MemoryRouter>,
   )
 }
 

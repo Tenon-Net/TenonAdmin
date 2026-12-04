@@ -2,6 +2,7 @@
 // 按钮不进主树,收进 ButtonManager 弹窗单管;无独立启停端点,StatusSwitch 走全量 update。
 // filterTree 浅拷贝故变更后**重拉整树** + syncShell(重建当前应用侧边栏/动态路由)。纯逻辑抽 menuForm.ts(变异钉),本页接线。
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { App, Button, Dropdown, Form, Input, InputNumber, Select, Space, Switch, Tag, AutoComplete, type MenuProps } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { ProColumns } from '@ant-design/pro-components'
@@ -31,6 +32,7 @@ export default function MenuPage() {
   const { message } = App.useApp()
   const { confirm } = useConfirm()
   const has = useHasPerm()
+  const navigate = useNavigate()
 
   const [tree, setTree] = useState<MenuTreeNode[]>([])
   const [modules, setModules] = useState<ModuleRow[]>([])
@@ -222,10 +224,17 @@ export default function MenuPage() {
       title: t('common.operation'), key: 'op', width: 150, fixed: 'right',
       render: (_, r) => {
         const moreItems = ([
+          has('GET:/api/v1/sys/rbac/insight/overview') && has('GET:/api/v1/sys/rbac/insight/menu/{id}')
+            ? { key: 'inspect', label: t('menu.inspectMenu') }
+            : null,
           has('POST:/api/v1/sys/menu/add') ? { key: 'addChild', label: t('menu.addChild') } : null,
           has('DELETE:/api/v1/sys/menu/{id}') ? { key: 'delete', label: t('common.delete'), danger: true } : null,
         ] as MenuProps['items'])!.filter(Boolean)
-        const onMore: MenuProps['onClick'] = ({ key }) => (key === 'addChild' ? openAdd(r.id) : handleDelete(r))
+        const onMore: MenuProps['onClick'] = ({ key }) => {
+          if (key === 'inspect') navigate(`/system/permission-insight?focus=menu:${String(r.id)}`)
+          else if (key === 'addChild') openAdd(r.id)
+          else handleDelete(r)
+        }
         return (
           <Space size={4}>
             {has('PUT:/api/v1/sys/menu/{id}') && <Button type="link" size="small" onClick={() => openEdit(r)}>{t('common.edit')}</Button>}
@@ -238,7 +247,7 @@ export default function MenuPage() {
         )
       },
     },
-  ], [t, has, buttonInfo, openAdd, openEdit, handleDelete, load, syncShell])
+  ], [t, has, buttonInfo, openAdd, openEdit, handleDelete, load, syncShell, navigate])
 
   return (
     <>

@@ -3,8 +3,15 @@ import { Modal, Input, Empty, type InputRef } from 'antd'
 import { SearchOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { flatLeaves, openIfExternal, type MenuItem, type MenuLeaf } from './menuItems'
+import { flatLeaves, openIfExternal, type MenuItem } from './menuItems'
 import './menusearch.css'
+
+type PaletteEntry = {
+  key: string
+  label: string
+  pathText: string
+  to?: string
+}
 
 // 关键词命中切成 前/命中/后 三段,用 <mark> 高亮。React 天然转义文本,免 Vue 版的 v-html + 手写 esc(即那处 XSS 面)。
 function highlight(text: string, kw: string): ReactNode {
@@ -38,11 +45,40 @@ export function MenuSearch({ open, onClose, items }: Props) {
   const [cursor, setCursor] = useState(0)
 
   const leaves = useMemo(() => flatLeaves(items), [items])
-  const results = useMemo<MenuLeaf[]>(() => {
-    const kw = q.trim().toLowerCase()
-    if (!kw) return leaves
-    return leaves.filter((l) => l.label.toLowerCase().includes(kw) || l.key.toLowerCase().includes(kw))
-  }, [leaves, q])
+  const hasInsightPage = useMemo(() => leaves.some((l) => l.key === '/system/permission-insight'), [leaves])
+
+  const results = useMemo<PaletteEntry[]>(() => {
+    const raw = q.trim()
+    if (hasInsightPage && raw.startsWith('?')) {
+      const term = raw.slice(1).trim()
+      const presets: PaletteEntry[] = [
+        { key: 'preset:unusedRoles', label: t('settings.searchPresetUnused'), pathText: '/system/permission-insight', to: '/system/permission-insight?finding=unusedRoles' },
+        { key: 'preset:orphanMenus', label: t('settings.searchPresetOrphan'), pathText: '/system/permission-insight', to: '/system/permission-insight?finding=orphanMenus' },
+        { key: 'preset:overlapUsers', label: t('settings.searchPresetOverlap'), pathText: '/system/permission-insight', to: '/system/permission-insight?finding=overlapUsers' },
+        { key: 'preset:noRoleUsers', label: t('settings.searchPresetNoRole'), pathText: '/system/permission-insight', to: '/system/permission-insight?finding=noRoleUsers' },
+        { key: 'preset:highSensitivity', label: t('settings.searchPresetHighSens'), pathText: '/system/permission-insight', to: '/system/permission-insight?finding=highSensitivity' },
+      ]
+      if (!term) return presets
+      return [
+        {
+          key: `insight:q:${term}`,
+          label: t('settings.searchInsightTitle', { query: term }),
+          pathText: t('settings.searchInsightHint'),
+          to: `/system/permission-insight?q=${encodeURIComponent(term)}`,
+        },
+        ...presets.filter((p) => p.label.toLowerCase().includes(term.toLowerCase())),
+      ]
+    }
+
+    const kw = raw.toLowerCase()
+    const base: PaletteEntry[] = leaves.map((l) => ({
+      key: l.key,
+      label: l.label,
+      pathText: l.breadcrumb.join(' / '),
+    }))
+    if (!kw) return base
+    return base.filter((l) => l.label.toLowerCase().includes(kw) || l.key.toLowerCase().includes(kw))
+  }, [leaves, hasInsightPage, q, t])
 
   // 结果集变化(改关键词)→ 高亮光标回首项。
   useEffect(() => setCursor(0), [results])
@@ -56,8 +92,11 @@ export function MenuSearch({ open, onClose, items }: Props) {
     }
   }, [open])
 
-  function go(item?: MenuLeaf) {
-    if (item && !openIfExternal(item.key)) navigate(item.key)
+  function go(item?: PaletteEntry) {
+    if (item) {
+      if (item.to) navigate(item.to)
+      else if (!openIfExternal(item.key)) navigate(item.key)
+    }
     onClose()
   }
 
@@ -74,7 +113,8 @@ export function MenuSearch({ open, onClose, items }: Props) {
     }
   }
 
-  const kw = q.trim()
+  const rawQ = q.trim()
+  const kw = rawQ.startsWith('?') ? rawQ.slice(1).trim() : rawQ
 
   return (
     <Modal
@@ -111,7 +151,7 @@ export function MenuSearch({ open, onClose, items }: Props) {
                 onMouseEnter={() => setCursor(i)}
               >
                 <span className="palette-title">{highlight(item.label, kw)}</span>
-                <span className="palette-path">{item.breadcrumb.join(' / ')}</span>
+                <span className="palette-path">{item.pathText}</span>
               </div>
             ))}
           </div>

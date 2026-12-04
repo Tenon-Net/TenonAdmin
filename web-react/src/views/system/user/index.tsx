@@ -3,6 +3,7 @@
 // 表单两列栅格 + 机构/职位/主管控件对齐 Vue 用户页;仅头像仍是 Form 外受控 state(save 时并回)。
 // 导入导出(G7):ImportWizard 四步向导 + ExportColumnsModal 选列导出(带当前筛选)。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { App, Avatar, Button, Card, Col, Dropdown, Form, Input, Modal, Row, Select, Space, Switch, Tag, Tree, type MenuProps } from 'antd'
 import type { TreeDataNode } from 'antd'
 import { useTranslation } from 'react-i18next'
@@ -38,6 +39,7 @@ export default function UserPage() {
   const { message } = App.useApp()
   const { confirm } = useConfirm()
   const has = useHasPerm()
+  const navigate = useNavigate()
 
   const tableRef = useRef<DataTableHandle>(null)
   const reload = useCallback(() => tableRef.current?.reload(), [])
@@ -308,13 +310,17 @@ export default function UserPage() {
         title: t('common.operation'), key: 'op', search: false, hideInSetting: true, width: 160, fixed: 'right',
         render: (_, r) => {
           const moreItems = ([
+            has('GET:/api/v1/sys/rbac/insight/overview') && has('GET:/api/v1/sys/rbac/insight/user/{id}')
+              ? { key: 'insight', label: t('user.permissionInsight') }
+              : null,
             canReset(r, has) ? { key: 'resetPassword', label: t('user.resetPassword') } : null,
             r.totpEnabled && has('POST:/api/v1/sys/mfa/clear')
               ? { key: 'clearMfa', label: t('user.clearMfa') }
               : null,
           ] as MenuProps['items'])!.filter(Boolean)
           const onMore: MenuProps['onClick'] = ({ key }) => {
-            if (key === 'resetPassword') openReset(r)
+            if (key === 'insight') navigate(`/system/permission-insight?focus=user:${String(r.id)}`)
+            else if (key === 'resetPassword') openReset(r)
             else if (key === 'clearMfa') void clearUserMfa(r)
           }
           return (
@@ -331,7 +337,7 @@ export default function UserPage() {
         },
       },
     ],
-    [t, has, reload, openEdit, openReset, handleDelete, clearUserMfa],
+    [t, has, reload, openEdit, openReset, handleDelete, clearUserMfa, navigate],
   )
 
   return (

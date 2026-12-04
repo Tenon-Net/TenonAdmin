@@ -734,3 +734,155 @@ export interface JobDashboard {
   upcoming: JobUpcomingItem[]
   nodes: JobNodeItem[]
 }
+
+/** 权限洞察可交互跳转实体 */
+export interface InsightEntityRef {
+  kind: 'user' | 'role' | 'menu' | string
+  id: ApiId
+  label: string
+  subLabel?: string | null
+  disabled: boolean
+}
+
+/** 结构化权限诊断卡片 */
+export interface InsightDiagnosticCard {
+  code: string
+  severity: 'info' | 'warning' | 'danger' | 'success' | string
+  count: number
+  relatedEntities: InsightEntityRef[]
+}
+
+export interface InsightModuleNode {
+  id: ApiId
+  code: string
+  title: string
+  icon?: string | null
+  sort: number
+  enabled: boolean
+}
+
+export interface InsightMenuNode {
+  id: ApiId
+  parentId: ApiId
+  moduleId?: ApiId | null
+  type: number
+  title: string
+  permission: string
+  path?: string | null
+  icon?: string | null
+  sort: number
+  enabled: boolean
+  visible: boolean
+  isHighSensitivity: boolean
+  grantingRoleCount: number
+}
+
+export interface InsightOrgNode {
+  id: ApiId
+  parentId: ApiId
+  name: string
+  code: string
+  sort: number
+  enabled: boolean
+}
+
+export interface InsightRoleSummary {
+  id: ApiId
+  name: string
+  code: string
+  sort: number
+  enabled: boolean
+  isDelegatable?: boolean | null
+  remark?: string | null
+  scopeType?: DataScopeType | null
+  customOrgIds: ApiId[]
+  menuIds: ApiId[]
+  exclusiveMenuCount: number
+  holderCount: number
+  activeHolderCount: number
+}
+
+export interface InsightHealthSummary {
+  unusedRoleIds: ApiId[]
+  orphanMenuIds: ApiId[]
+  buttonsWithoutPermissionIds: ApiId[]
+  usersWithoutRoleCount: number
+  overlapUsersCount: number
+  highSensitivityMenuIds: ApiId[]
+  superAdminCount: number
+}
+
+export interface PermissionInsightOverview {
+  modules: InsightModuleNode[]
+  menus: InsightMenuNode[]
+  orgs: InsightOrgNode[]
+  roles: InsightRoleSummary[]
+  health: InsightHealthSummary
+}
+
+export interface InsightUserItem {
+  id: ApiId
+  account: string
+  name: string
+  orgId?: ApiId | null
+  orgName?: string | null
+  enabled: boolean
+  isSuperAdmin: boolean
+  activeRoleIds: ApiId[]
+  disabledRoleIds: ApiId[]
+}
+
+export interface InsightUserRoleDetail {
+  roleId: ApiId
+  name: string
+  code: string
+  enabled: boolean
+  isDelegatable?: boolean | null
+  scopeType?: DataScopeType | null
+  customOrgIds: ApiId[]
+  grantedMenuIds: ApiId[]
+  exclusiveMenuIds: ApiId[]
+}
+
+export interface InsightOrgScopeHit {
+  orgId: ApiId
+  sourceRoleIds: ApiId[]
+  ruleKinds: string[]
+}
+
+export interface UserPermissionTrace {
+  user: InsightUserItem
+  roles: InsightUserRoleDetail[]
+  effectiveMenuIds: ApiId[]
+  assignedMenuIds: ApiId[]
+  isScopeUnrestricted: boolean
+  includeSelf: boolean
+  visibleOrgIds: ApiId[]
+  orgHits: InsightOrgScopeHit[]
+  diagnostics: InsightDiagnosticCard[]
+}
+
+export interface RolePermissionTrace {
+  role: InsightRoleSummary
+  exclusiveMenuIds: ApiId[]
+  holders: InsightUserItem[]
+  totalHolderCount: number
+  hiddenHolderCount: number
+  diagnostics: InsightDiagnosticCard[]
+}
+
+export interface MenuPermissionTrace {
+  menu: InsightMenuNode
+  breadcrumb: string[]
+  grantingRoles: InsightRoleSummary[]
+  holders: InsightUserItem[]
+  totalActiveHolderCount: number
+  hiddenHolderCount: number
+  superAdminCount: number
+  diagnostics: InsightDiagnosticCard[]
+}
+
+export interface SetRoleMenusBatchItem {
+  roleId: ApiId
+  menuIds: ApiId[]
+}

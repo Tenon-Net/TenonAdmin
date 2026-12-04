@@ -8,9 +8,10 @@ import { menuApi, moduleApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { MenuType, type MenuTreeNode } from '@/types/menu'
 
-const { confirmMock, enterMock } = vi.hoisted(() => ({ confirmMock: vi.fn(), enterMock: vi.fn() }))
+const { confirmMock, enterMock, navigateMock } = vi.hoisted(() => ({ confirmMock: vi.fn(), enterMock: vi.fn(), navigateMock: vi.fn() }))
 vi.mock('@/hooks/useConfirm', () => ({ useConfirm: () => ({ confirm: confirmMock, run: vi.fn(), ask: vi.fn() }) }))
 vi.mock('@/composables/useModule', () => ({ enter: enterMock })) // syncShell 走它
+vi.mock('react-router-dom', async (orig) => ({ ...(await orig<typeof import('react-router-dom')>()), useNavigate: () => navigateMock }))
 
 // mock TreeTable(撞 pro-components 墙,只测接线)+ ButtonManager(捕 menu prop 验打开)+ IconPicker(表单子件)。
 let captured: { columns?: ProColumns<MenuTreeNode>[]; data?: MenuTreeNode[]; expandedRowKeys?: number[]; toolbar?: ReactNode } = {}
@@ -40,7 +41,7 @@ const callRender = (c: ProColumns<MenuTreeNode>, r: MenuTreeNode): AnyEl => (c.r
 
 beforeEach(() => {
   captured = {}; bmProps = {}
-  confirmMock.mockReset(); enterMock.mockReset()
+  confirmMock.mockReset(); enterMock.mockReset(); navigateMock.mockReset()
   confirmMock.mockImplementation(async (o: { action: () => Promise<unknown> }) => { await o.action(); return true })
   enterMock.mockResolvedValue({ chooser: false, moduleId: 10 })
   vi.spyOn(menuApi, 'tree').mockResolvedValue(TREE)
@@ -118,7 +119,9 @@ describe('MenuPage 接线', () => {
     await waitFor(() => expect(captured.columns).toBeTruthy())
     const cell = callRender(col('op'), TREE[0].children[1]) // 角色 id3
     const dropdown = cell.props.children[1] as AnyEl
-    expect(dropdown.props.menu.items.map((i: { key: string }) => i.key)).toEqual(['addChild', 'delete'])
+    expect(dropdown.props.menu.items.map((i: { key: string }) => i.key)).toEqual(['inspect', 'addChild', 'delete'])
+    dropdown.props.menu.onClick({ key: 'inspect' })
+    expect(navigateMock).toHaveBeenCalledWith('/system/permission-insight?focus=menu:3')
     dropdown.props.menu.onClick({ key: 'delete' })
     await waitFor(() => expect(menuApi.remove).toHaveBeenCalledWith(3))
     await waitFor(() => expect(vi.mocked(menuApi.tree).mock.calls.length).toBeGreaterThan(1)) // 重拉

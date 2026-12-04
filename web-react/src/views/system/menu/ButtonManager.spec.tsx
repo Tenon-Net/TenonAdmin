@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { App as AntdApp } from 'antd'
+import { MemoryRouter } from 'react-router-dom'
 import '@/locales'
 import { menuApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -30,7 +31,13 @@ const ROUTES: PermissionRouteItem[] = [
 const onChanged = vi.fn()
 const onClose = vi.fn()
 const renderBM = (appPrefix?: string) =>
-  render(<AntdApp><ButtonManager menu={{ id: 2, title: '用户' }} tree={TREE} routes={ROUTES} appPrefix={appPrefix} onClose={onClose} onChanged={onChanged} /></AntdApp>)
+  render(
+    <MemoryRouter>
+      <AntdApp>
+        <ButtonManager menu={{ id: 2, title: '用户' }} tree={TREE} routes={ROUTES} appPrefix={appPrefix} onClose={onClose} onChanged={onChanged} />
+      </AntdApp>
+    </MemoryRouter>,
+  )
 
 beforeEach(() => {
   confirmMock.mockReset()
