@@ -31,7 +31,9 @@ public class PermissionInsightService(
         var allMenus = await menus.AsQueryable().OrderBy(m => m.Sort).OrderBy(m => m.Id).ToListAsync();
         var allOrgs = await orgs.AsQueryable().OrderBy(o => o.Sort).OrderBy(o => o.Id).ToListAsync();
         var allRoles = await roles.AsQueryable().OrderBy(r => r.Sort).OrderBy(r => r.Id).ToListAsync();
-        var allRoleMenus = await roleMenus.AsQueryable().ToListAsync();
+        var allRoleMenus = await roleMenus.AsQueryable()
+            .Select(rm => new RoleMenuPair { RoleId = rm.RoleId, MenuId = rm.MenuId })
+            .ToListAsync();
         var allRoleScopes = await roleScopes.AsQueryable().ToListAsync();
 
         // 仅统计未软删用户（SysUser 带全局 ISoftDelete 过滤器），避免回收站里的历史用户虚增持有数。
@@ -50,9 +52,13 @@ public class PermissionInsightService(
         var validMenuIds = allMenus.Select(m => m.Id).ToHashSet();
         var enabledRoleIds = allRoles.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();
 
-        var allUserRoles = (await userRoles.AsQueryable().ToListAsync())
-            .Where(ur => validUserIds.Contains(ur.UserId) && validRoleIds.Contains(ur.RoleId))
-            .ToList();
+        var allUserRoles = activeUserRows.Count == 0
+            ? []
+            : (await userRoles.AsQueryable()
+                .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
+                .ToListAsync())
+                .Where(ur => validUserIds.Contains(ur.UserId) && validRoleIds.Contains(ur.RoleId))
+                .ToList();
 
         var highSensCodes = await ResolveHighSensitivityCodesAsync(cancellationToken);
         var menuById = allMenus.ToDictionary(m => m.Id);
@@ -185,11 +191,32 @@ public class PermissionInsightService(
         {
             // "noRole" / "overlap" 或超大角色持有集合走一次轻量投影并在内存精确分页，避免 4 方言 IN 列表超限或子查询差异。
             var candidateRows = await query.OrderBy(u => u.Id).ToListAsync();
+            if (candidateRows.Count == 0)
+                return EmptyPage(input);
+
             var roleSetFilter = roleHolders is { Count: > 500 } ? roleHolders.ToHashSet() : null;
-            var allLinks = (await userRoles.AsQueryable().ToListAsync())
-                .Where(ur => validRoleIds.Contains(ur.RoleId))
-                .ToList();
-            var activeRoleCountByUser = allLinks
+            List<UserRolePair> candidateLinks;
+            if (candidateRows.Count <= 500)
+            {
+                var candidateIds = candidateRows.Select(u => u.Id).ToList();
+                candidateLinks = (await userRoles.AsQueryable()
+                    .Where(ur => candidateIds.Contains(ur.UserId))
+                    .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
+                    .ToListAsync())
+                    .Where(ur => validRoleIds.Contains(ur.RoleId))
+                    .ToList();
+            }
+            else
+            {
+                var candidateIdSet = candidateRows.Select(u => u.Id).ToHashSet();
+                candidateLinks = (await userRoles.AsQueryable()
+                    .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
+                    .ToListAsync())
+                    .Where(ur => candidateIdSet.Contains(ur.UserId) && validRoleIds.Contains(ur.RoleId))
+                    .ToList();
+            }
+
+            var activeRoleCountByUser = candidateLinks
                 .Where(ur => enabledRoleIds.Contains(ur.RoleId))
                 .GroupBy(ur => ur.UserId)
                 .ToDictionary(g => g.Key, g => g.Select(x => x.RoleId).Distinct().Count());
@@ -227,7 +254,9 @@ public class PermissionInsightService(
         var allRoles = await roles.AsQueryable().OrderBy(r => r.Sort).OrderBy(r => r.Id).ToListAsync();
         var allMenus = await menus.AsQueryable().ToListAsync();
         var allOrgs = await orgs.AsQueryable().ToListAsync();
-        var allRoleMenus = await roleMenus.AsQueryable().ToListAsync();
+        var allRoleMenus = await roleMenus.AsQueryable()
+            .Select(rm => new RoleMenuPair { RoleId = rm.RoleId, MenuId = rm.MenuId })
+            .ToListAsync();
         var allRoleScopes = await roleScopes.AsQueryable().ToListAsync();
 
         var userLinks = await userRoles.AsQueryable().Where(ur => ur.UserId == userId).ToListAsync();
@@ -325,7 +354,9 @@ public class PermissionInsightService(
 
         var allRoles = await roles.AsQueryable().OrderBy(r => r.Sort).OrderBy(r => r.Id).ToListAsync();
         var allMenus = await menus.AsQueryable().ToListAsync();
-        var allRoleMenus = await roleMenus.AsQueryable().ToListAsync();
+        var allRoleMenus = await roleMenus.AsQueryable()
+            .Select(rm => new RoleMenuPair { RoleId = rm.RoleId, MenuId = rm.MenuId })
+            .ToListAsync();
         var roleScope = await roleScopes.GetFirstAsync(x => x.RoleId == roleId);
 
         var validMenuIds = allMenus.Select(m => m.Id).ToHashSet();
@@ -383,29 +414,57 @@ public class PermissionInsightService(
         var allModules = await modules.AsQueryable().ToListAsync();
         var allMenus = await menus.AsQueryable().ToListAsync();
         var allRoles = await roles.AsQueryable().OrderBy(r => r.Sort).OrderBy(r => r.Id).ToListAsync();
-        var allRoleMenus = await roleMenus.AsQueryable().ToListAsync();
-        var allRoleScopes = await roleScopes.AsQueryable().ToListAsync();
-        var allUsers = await users.AsQueryable()
-            .Select(u => new UserRowProj
-            {
-                Id = u.Id,
-                Account = u.Account,
-                Name = u.Name,
-                OrgId = u.OrgId,
-                Enabled = u.Enabled,
-                IsSuperAdmin = u.IsSuperAdmin,
-            })
+        var allRoleMenus = await roleMenus.AsQueryable()
+            .Select(rm => new RoleMenuPair { RoleId = rm.RoleId, MenuId = rm.MenuId })
             .ToListAsync();
+        var allRoleScopes = await roleScopes.AsQueryable().ToListAsync();
 
-        var validUserIds = allUsers.Select(u => u.Id).ToHashSet();
         var validRoleIds = allRoles.Select(r => r.Id).ToHashSet();
         var validMenuIds = allMenus.Select(m => m.Id).ToHashSet();
         var enabledRoleIds = allRoles.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();
         var disabledRoleIds = allRoles.Where(r => !r.Enabled).Select(r => r.Id).ToHashSet();
-        var enabledUserIds = allUsers.Where(u => u.Enabled).Select(u => u.Id).ToHashSet();
 
-        var allLinks = (await userRoles.AsQueryable().ToListAsync())
-            .Where(ur => validUserIds.Contains(ur.UserId) && validRoleIds.Contains(ur.RoleId))
+        var grantingRoleIds = allRoleMenus
+            .Where(rm => rm.MenuId == menuId && validRoleIds.Contains(rm.RoleId))
+            .Select(rm => rm.RoleId)
+            .ToHashSet();
+
+        // 仅按授予该菜单的角色筛选用户关联与用户投影，避免菜单反查全表加载全库用户。
+        var superAdminCount = await users.AsQueryable()
+            .Where(u => u.Enabled == true && u.IsSuperAdmin == true)
+            .CountAsync();
+
+        List<UserRolePair> grantingLinks;
+        if (grantingRoleIds.Count == 0)
+        {
+            grantingLinks = [];
+        }
+        else if (grantingRoleIds.Count <= 500)
+        {
+            var grantingRoleIdList = grantingRoleIds.ToList();
+            grantingLinks = await userRoles.AsQueryable()
+                .Where(ur => grantingRoleIdList.Contains(ur.RoleId))
+                .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
+                .ToListAsync();
+        }
+        else
+        {
+            grantingLinks = (await userRoles.AsQueryable()
+                .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
+                .ToListAsync())
+                .Where(ur => grantingRoleIds.Contains(ur.RoleId))
+                .ToList();
+        }
+
+        var holderUserIds = grantingLinks.Select(x => x.UserId).Distinct().ToList();
+        var holderRows = holderUserIds.Count == 0
+            ? []
+            : await LoadUsersByIdsAsync(holderUserIds);
+
+        var validUserIds = holderRows.Select(u => u.Id).ToHashSet();
+        var enabledUserIds = holderRows.Where(u => u.Enabled).Select(u => u.Id).ToHashSet();
+        var allLinks = grantingLinks
+            .Where(ur => validUserIds.Contains(ur.UserId))
             .ToList();
 
         var highSensCodes = await ResolveHighSensitivityCodesAsync(cancellationToken);
@@ -414,11 +473,6 @@ public class PermissionInsightService(
         var roleMenuLookup = BuildRoleMenuLookup(allRoleMenus, validMenuIds);
         var roleScopeLookup = allRoleScopes.ToDictionary(s => s.RoleId);
         var menuGrantingRoles = BuildMenuActiveGrantingCount(allRoles, roleMenuLookup, enabledActionMenuIds);
-
-        var grantingRoleIds = allRoleMenus
-            .Where(rm => rm.MenuId == menuId && validRoleIds.Contains(rm.RoleId))
-            .Select(rm => rm.RoleId)
-            .ToHashSet();
 
         var roleHolderStats = allLinks
             .GroupBy(ur => ur.RoleId)
@@ -454,7 +508,7 @@ public class PermissionInsightService(
                 .ToHashSet()
             : [];
 
-        var activeHoldersAll = allUsers.Where(u => effectiveHolderIds.Contains(u.Id)).OrderBy(u => u.Id).ToList();
+        var activeHoldersAll = holderRows.Where(u => effectiveHolderIds.Contains(u.Id)).OrderBy(u => u.Id).ToList();
         var scopedHolders = FilterInScope(activeHoldersAll).ToList();
         var hiddenHolderCount = activeHoldersAll.Count - scopedHolders.Count;
         var visibleRows = scopedHolders.Take(HolderDisplayLimit).ToList();
@@ -463,7 +517,6 @@ public class PermissionInsightService(
         var rootModuleId = RootModuleId(target.Id, menuById);
         var node = ToInsightMenuNode(target, rootModuleId, highSensCodes, activeGrantingRoleIds.Count);
         var breadcrumb = BuildMenuBreadcrumb(target, menuById, allModules.ToDictionary(m => m.Id));
-        var superAdminCount = allUsers.Count(u => u.Enabled && u.IsSuperAdmin);
         var diagnostics = BuildMenuDiagnostics(node, grantingRoles, activeHoldersAll.Count, hiddenHolderCount, superAdminCount);
 
         return new MenuPermissionTrace
@@ -869,7 +922,7 @@ public class PermissionInsightService(
         return cards;
     }
 
-    private static Dictionary<long, List<long>> BuildRoleMenuLookup(IEnumerable<SysRoleMenu> links, IReadOnlySet<long> validMenuIds) =>
+    private static Dictionary<long, List<long>> BuildRoleMenuLookup(IEnumerable<RoleMenuPair> links, IReadOnlySet<long> validMenuIds) =>
         links.Where(rm => validMenuIds.Contains(rm.MenuId))
             .GroupBy(rm => rm.RoleId)
             .ToDictionary(g => g.Key, g => g.Select(x => x.MenuId).Distinct().OrderBy(id => id).ToList());
@@ -1021,5 +1074,17 @@ public class PermissionInsightService(
         public long? OrgId { get; init; }
         public bool Enabled { get; init; }
         public bool IsSuperAdmin { get; init; }
+    }
+
+    private sealed class UserRolePair
+    {
+        public long UserId { get; init; }
+        public long RoleId { get; init; }
+    }
+
+    private sealed class RoleMenuPair
+    {
+        public long RoleId { get; init; }
+        public long MenuId { get; init; }
     }
 }
