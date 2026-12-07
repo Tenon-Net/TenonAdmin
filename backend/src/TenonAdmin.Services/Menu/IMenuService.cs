@@ -26,6 +26,9 @@ public interface IMenuService
     /// <summary>管理端:新增菜单,返回新 Id。<c>ModuleId</c> 仅顶级目录有效。</summary>
     Task<long> CreateAsync(MenuInput input);
 
+    /// <summary>管理端:批量新增菜单/按钮（单事务提交，返回新 Id 列表）。</summary>
+    Task<IReadOnlyList<long>> CreateBatchAsync(MenuBatchCreateInput input);
+
     /// <summary>管理端:更新菜单;不存在抛 <c>MenuNotFound</c>。</summary>
     Task UpdateAsync(long id, MenuInput input);
 

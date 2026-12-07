@@ -1,5 +1,10 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using TenonAdmin.Core;
+using TenonAdmin.Services;
+using TenonAdmin.SqlSugar;
 
 namespace TenonAdmin.Tests;
 
@@ -158,5 +163,148 @@ public class MenuCrudTests
         // 再提回顶级并带模块 → ModuleId 应保留
         await c.PutJson($"/api/v1/sys/menu/{top}", new { parentId = 0, type = 1, title = "顶级", permission = "", sort = 94, enabled = true, moduleId = 1, visible = true });
         Assert.Equal(1, Find(await TreeData(c), top)!.Value.GetProperty("moduleId").GetInt64());
+    }
+
+    [Fact]
+    public async Task BatchAdd_creates_buttons_under_parent_and_clears_moduleId()
+    {
+        using var f = new AdminAppFactory();
+        var c = await SuperAdminClient(f);
+
+        var pageId = await AddMenu(c, new { parentId = 0, type = 2, title = "业务页面", permission = "", sort = 96, enabled = true, moduleId = 1, visible = true });
+        var resp = await c.PostJson("/api/v1/sys/menu/batch-add", new
+        {
+            items = new object[]
+            {
+                new { parentId = pageId, type = 3, title = "查询", permission = "GET:/api/v1/biz/orders", sort = 1, enabled = true, moduleId = 1, visible = true },
+                new { parentId = pageId, type = 3, title = "新增", permission = "POST:/api/v1/biz/orders", sort = 2, enabled = true, moduleId = 1, visible = true },
+            },
+        });
+        var env = await resp.ReadEnvelope();
+        Assert.Equal(0, env.GetProperty("code").GetInt32());
+
+        var ids = env.GetProperty("data").EnumerateArray().Select(x => x.GetInt64()).ToList();
+        Assert.Equal(2, ids.Count);
+
+        var tree = await TreeData(c);
+        foreach (var id in ids)
+        {
+            var btn = Find(tree, id)!.Value;
+            Assert.Equal(pageId, btn.GetProperty("parentId").GetInt64());
+            Assert.Equal(JsonValueKind.Null, btn.GetProperty("moduleId").ValueKind);
+        }
+    }
+
+    [Fact]
+    public async Task BatchAdd_with_invalid_parent_rejects_whole_batch_atomically()
+    {
+        using var f = new AdminAppFactory();
+        var c = await SuperAdminClient(f);
+
+        var pageId = await AddMenu(c, new { parentId = 0, type = 2, title = "事务边界页", permission = "", sort = 97, enabled = true, visible = true });
+        var resp = await c.PostJson("/api/v1/sys/menu/batch-add", new
+        {
+            items = new object[]
+            {
+                new { parentId = pageId, type = 3, title = "有效项", permission = "GET:/api/v1/biz/atomic", sort = 1, enabled = true, visible = true },
+                new { parentId = 999999999L, type = 3, title = "无效父项", permission = "POST:/api/v1/biz/atomic", sort = 2, enabled = true, visible = true },
+            },
+        });
+        var env = await resp.ReadEnvelope();
+        Assert.Equal(42017, env.GetProperty("code").GetInt32());   // MenuInvalidParent
+
+        var page = Find(await TreeData(c), pageId)!.Value;
+        Assert.Empty(page.GetProperty("children").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task BatchAdd_with_empty_items_returns_empty_list()
+    {
+        using var f = new AdminAppFactory();
+        var c = await SuperAdminClient(f);
+
+        var resp = await c.PostJson("/api/v1/sys/menu/batch-add", new { items = Array.Empty<object>() });
+        var env = await resp.ReadEnvelope();
+        Assert.Equal(0, env.GetProperty("code").GetInt32());
+        Assert.Empty(env.GetProperty("data").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task BatchAdd_honors_overridden_EnsureParentValidAsync()
+    {
+        using var f = new AdminAppFactory
+        {
+            Overrides = services => services.Replace(ServiceDescriptor.Scoped<IMenuService, RejectCustomParentMenuService>()),
+        };
+        var c = await SuperAdminClient(f);
+
+        var pageId = await AddMenu(c, new { parentId = 0, type = 2, title = "自定义页面", permission = "", sort = 98, enabled = true, visible = true });
+        var resp = await c.PostJson("/api/v1/sys/menu/batch-add", new
+        {
+            items = new object[]
+            {
+                new { parentId = pageId, type = 3, title = "被拒绝项", permission = "GET:/api/v1/biz/custom", sort = 1, enabled = true, visible = true },
+            },
+        });
+        var env = await resp.ReadEnvelope();
+        Assert.Equal((int)ErrorCode.MenuInvalidParent, env.GetProperty("code").GetInt32());
+        Assert.Empty(Find(await TreeData(c), pageId)!.Value.GetProperty("children").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task BatchAdd_honors_overridden_EnsureParentValidAsync_for_root_nodes()
+    {
+        using var f = new AdminAppFactory
+        {
+            Overrides = services => services.Replace(ServiceDescriptor.Scoped<IMenuService, RejectRootParentMenuService>()),
+        };
+        var c = await SuperAdminClient(f);
+
+        var resp = await c.PostJson("/api/v1/sys/menu/batch-add", new
+        {
+            items = new object[]
+            {
+                new { parentId = 0, type = 2, title = "被拒绝根页面", permission = "", sort = 99, enabled = true, visible = true },
+            },
+        });
+        var env = await resp.ReadEnvelope();
+        Assert.Equal((int)ErrorCode.MenuInvalidParent, env.GetProperty("code").GetInt32());
+        Assert.DoesNotContain((await TreeData(c)).EnumerateArray(), x => x.GetProperty("title").GetString() == "被拒绝根页面");
+    }
+
+    private sealed class RejectCustomParentMenuService(
+        IRepository<SysUserRole> userRoles,
+        IRepository<SysRoleMenu> roleMenus,
+        IRepository<SysMenu> menus,
+        IRepository<SysModule> modules,
+        IRbacService rbac,
+        ICacheProvider cache,
+        AdminCacheOptions cacheOptions)
+        : MenuService(userRoles, roleMenus, menus, modules, rbac, cache, cacheOptions)
+    {
+        protected override async Task EnsureParentValidAsync(long? selfId, long parentId)
+        {
+            await base.EnsureParentValidAsync(selfId, parentId);
+            if (parentId > 999)
+                throw new AdminException(ErrorCode.MenuInvalidParent);
+        }
+    }
+
+    private sealed class RejectRootParentMenuService(
+        IRepository<SysUserRole> userRoles,
+        IRepository<SysRoleMenu> roleMenus,
+        IRepository<SysMenu> menus,
+        IRepository<SysModule> modules,
+        IRbacService rbac,
+        ICacheProvider cache,
+        AdminCacheOptions cacheOptions)
+        : MenuService(userRoles, roleMenus, menus, modules, rbac, cache, cacheOptions)
+    {
+        protected override async Task EnsureParentValidAsync(long? selfId, long parentId)
+        {
+            if (parentId == 0)
+                throw new AdminException(ErrorCode.MenuInvalidParent);
+            await base.EnsureParentValidAsync(selfId, parentId);
+        }
     }
 }

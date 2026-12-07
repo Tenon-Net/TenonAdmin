@@ -80,3 +80,9 @@ public record MenuInput
     public string? Icon { get; init; }
     public bool Visible { get; init; } = true;
 }
+
+/// <summary>批量新增菜单/按钮入参（单事务提交，供路由表一键批量导入按钮权限）。</summary>
+public record MenuBatchCreateInput
+{
+    public required IReadOnlyList<MenuInput> Items { get; init; }
+}

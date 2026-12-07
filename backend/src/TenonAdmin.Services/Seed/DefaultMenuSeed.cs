@@ -136,6 +136,7 @@ internal sealed class DefaultMenuSeed : ISeedData<SysMenu>
         new SysMenu { Id = 44, ParentId = 40, Type = MenuType.Button, Title = "菜单-删除", Permission = "DELETE:/api/v1/sys/menu/{id}", Sort = 18, Enabled = true },
         // 路由清单:菜单表单里"权限码"下拉的数据源(不给它就只能手敲权限码,错一个字符即静默 403)。
         new SysMenu { Id = 107, ParentId = 40, Type = MenuType.Button, Title = "菜单-路由清单", Permission = "GET:/api/v1/sys/menu/routes", Sort = 19, Enabled = true },
+        new SysMenu { Id = 165, ParentId = 40, Type = MenuType.Button, Title = "菜单-批量新增", Permission = "POST:/api/v1/sys/menu/batch-add", Sort = 20, Enabled = true },
 
         // 模块管理页(M2:ModuleController CRUD)。
         new SysMenu { Id = 45, ParentId = 20, Type = MenuType.Menu, Title = "模块管理", Permission = "", Path = "/system/module", Component = "system/module/index", Icon = "ph:squares-four-duotone", Sort = 4, Enabled = true, Visible = true },

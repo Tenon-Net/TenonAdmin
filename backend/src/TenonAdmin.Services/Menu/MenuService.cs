@@ -143,6 +143,28 @@ public class MenuService(
     }
 
     /// <inheritdoc />
+    public virtual async Task<IReadOnlyList<long>> CreateBatchAsync(MenuBatchCreateInput input)
+    {
+        if (input.Items is null || input.Items.Count == 0)
+            return [];
+
+        // 在事务写入前通过虚方法逐个校验 ParentId（含顶级 0），保留消费方覆写 EnsureParentValidAsync 的契约。
+        foreach (var pid in input.Items.Select(x => x.ParentId).Distinct())
+            await EnsureParentValidAsync(null, pid);
+
+        var entities = input.Items.Select(item => ApplyInput(new SysMenu(), item)).ToList();
+        var result = await menus.Db.Ado.UseTranAsync(async () =>
+        {
+            foreach (var entity in entities)
+                await menus.InsertAsync(entity);
+        });
+        if (!result.IsSuccess) throw result.ErrorException;
+
+        await BumpPortalAsync();
+        return entities.Select(e => e.Id).ToList();
+    }
+
+    /// <inheritdoc />
     public virtual async Task UpdateAsync(long id, MenuInput input)
     {
         var entity = await menus.GetByIdAsync(id);

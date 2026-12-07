@@ -62,6 +62,16 @@ public class MenuController(IMenuService menuService) : ControllerBase
         return Result<long>.Ok(id);
     }
 
+    /// <summary>批量新增菜单/按钮（单事务提交，返回新 Id 列表）</summary>
+    [HttpPost("batch-add")]
+    [RolePermission]
+    [OperationLog("批量新增菜单")]
+    public async Task<Result<IReadOnlyList<long>>> BatchAdd(MenuBatchCreateInput input)
+    {
+        var ids = await menuService.CreateBatchAsync(input);
+        return Result<IReadOnlyList<long>>.Ok(ids);
+    }
+
     /// <summary>更新菜单</summary>
     [HttpPut("{id}")]
     [RolePermission]

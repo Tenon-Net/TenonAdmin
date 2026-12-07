@@ -2443,6 +2443,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sys/menu/batch-add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量新增菜单/按钮（单事务提交，返回新 Id 列表） */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MenuBatchCreateInput"];
+                    "text/json": components["schemas"]["MenuBatchCreateInput"];
+                    "application/*+json": components["schemas"]["MenuBatchCreateInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfIReadOnlyListOflong"];
+                        "application/json": components["schemas"]["ResultOfIReadOnlyListOflong"];
+                        "text/json": components["schemas"]["ResultOfIReadOnlyListOflong"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sys/menu/{id}": {
         parameters: {
             query?: never;
@@ -10586,6 +10630,10 @@ export interface components {
             /** @description 是否超管;前端据此在 profile 接口故障时仍能正确 fail-open v-auth。 */
             isSuperAdmin?: boolean;
         };
+        /** @description 批量新增菜单/按钮入参（单事务提交，供路由表一键批量导入按钮权限）。 */
+        MenuBatchCreateInput: {
+            items: components["schemas"]["MenuInput"][];
+        };
         /**
          * @description 菜单新增/编辑入参。long? MenuInput.ModuleId<b>仅顶级目录(ParentId==0)有效</b>,
          *     服务端对子节点强制置空——模块归属由树上溯根目录解析(见 `MenuService`),子节点不冗余存。
@@ -12279,6 +12327,28 @@ export interface components {
             message?: null | string;
             /** @description 业务数据载荷 */
             data?: null | components["schemas"]["ExternalProviderItem"][];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
+        ResultOfIReadOnlyListOflong: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            /** @description 业务数据载荷 */
+            data?: null | (number | string)[];
         };
         /**
          * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
