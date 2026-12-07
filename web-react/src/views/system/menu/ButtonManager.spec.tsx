@@ -44,6 +44,7 @@ beforeEach(() => {
   confirmMock.mockImplementation(async (o: { action: () => Promise<unknown> }) => { await o.action(); return true })
   onChanged.mockReset(); onClose.mockReset()
   vi.spyOn(menuApi, 'add').mockResolvedValue(88)
+  vi.spyOn(menuApi, 'batchAdd').mockResolvedValue([88])
   vi.spyOn(menuApi, 'update').mockResolvedValue(true)
   vi.spyOn(menuApi, 'remove').mockResolvedValue(true)
   useAuthStore.setState({ isSuperAdmin: true, permissionsLoaded: true, permissionCodes: [] })
@@ -77,7 +78,7 @@ describe('ButtonManager', () => {
     expect(onChanged).toHaveBeenCalled()
   })
 
-  it('批量添加:列未用路由 + 默认标题,勾选保存 → 逐个 add(code + type按钮 + parentId)', async () => {
+  it('批量添加:列未用路由 + 默认标题,勾选保存 → 有 batch-add 权限走 batchAdd 单事务创建', async () => {
     renderBM() // 无 appPrefix → 不软过滤
     await screen.findByText('GET:/api/v1/sys/user')
     fireEvent.click(screen.getByText('从路由批量添加'))
@@ -88,9 +89,11 @@ describe('ButtonManager', () => {
     const rowCheckboxes = screen.getAllByRole('checkbox')
     fireEvent.click(rowCheckboxes[0])
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ })) // antd 两汉字按钮插空格:'保存'→'保 存'
-    await waitFor(() => expect(menuApi.add).toHaveBeenCalledWith(expect.objectContaining({
-      parentId: 2, type: MenuType.Button, permission: 'DELETE:/api/v1/sys/user/1', title: '删除', moduleId: null,
-    })))
+    await waitFor(() => expect(menuApi.batchAdd).toHaveBeenCalledWith([
+      expect.objectContaining({
+        parentId: 2, type: MenuType.Button, permission: 'DELETE:/api/v1/sys/user/1', title: '删除', moduleId: null,
+      }),
+    ]))
     expect(onChanged).toHaveBeenCalled()
   })
 
@@ -116,7 +119,8 @@ describe('ButtonManager', () => {
     })))
   })
 
-  it('批量中途失败:已成功的从待建列表剔除 + onChanged,重试不重复', async () => {
+  it('仅有单条 add 权限且批量中途失败:已成功的从待建列表剔除 + onChanged,重试不重复', async () => {
+    useAuthStore.setState({ isSuperAdmin: false, permissionsLoaded: true, permissionCodes: ['POST:/api/v1/sys/menu/add'] })
     vi.mocked(menuApi.add).mockResolvedValueOnce(88).mockRejectedValueOnce(new Error('dup')) // 第 2 条失败
     renderBM() // 无 appPrefix → 未用路由 = [DELETE sys/user/1, POST biz/order]
     await screen.findByText('GET:/api/v1/sys/user')

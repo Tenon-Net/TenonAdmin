@@ -13,6 +13,8 @@ import { FormContainer } from '@/components/FormContainer'
 import { IconPicker } from '@/components/IconPicker'
 import { StatusSwitch } from '@/components/StatusSwitch'
 import { ButtonManager } from './ButtonManager'
+import { UnmountedRoutesImportModal } from './UnmountedRoutesImportModal'
+import { SeedExportModal } from './SeedExportModal'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useAuthStore, useHasPerm } from '@/stores/auth'
 import { enter } from '@/composables/useModule'
@@ -26,6 +28,7 @@ import type { PermissionRouteItem } from '@/types/api'
 import {
   ALL_MODULES, UNASSIGNED, blankMenu, buildButtonInfo, menuRowToInput, stripButtons, subtreeIds,
 } from './menuForm'
+import { findUnmountedRoutes } from './menuSeedTools'
 
 export default function MenuPage() {
   const { t } = useTranslation()
@@ -168,6 +171,14 @@ export default function MenuPage() {
   const [buttonMgr, setButtonMgr] = useState<{ id: ApiId; title: string } | null>(null)
   const onButtonsChanged = useCallback(() => { void load(); syncShell() }, [load, syncShell])
 
+  // ── 未挂载路由批量导入 & ISeedData 导出 ──
+  const [importOpen, setImportOpen] = useState(false)
+  const [seedOpen, setSeedOpen] = useState(false)
+  const [seedRootNode, setSeedRootNode] = useState<{ id: ApiId; title: string } | null>(null)
+  const unmountedCount = useMemo(() => findUnmountedRoutes(routes, tree).length, [routes, tree])
+  const canImportUnmounted = has('GET:/api/v1/sys/menu/routes') &&
+    (has('POST:/api/v1/sys/menu/batch-add') || has('POST:/api/v1/sys/menu/add'))
+
   const handleDelete = useCallback((r: MenuTreeNode) => {
     confirm({ content: t('menu.deleteConfirm', { title: r.title }), action: () => menuApi.remove(r.id), successMsg: t('menu.deleted') }).then(
       (ok) => { if (ok) { void load(); syncShell() } },
@@ -227,11 +238,16 @@ export default function MenuPage() {
           has('GET:/api/v1/sys/rbac/insight/overview') && has('GET:/api/v1/sys/rbac/insight/menu/{id}')
             ? { key: 'inspect', label: t('menu.inspectMenu') }
             : null,
+          has('POST:/api/v1/sys/menu/add') ? { key: 'exportSeed', label: t('menu.exportSubtreeSeed') } : null,
           has('POST:/api/v1/sys/menu/add') ? { key: 'addChild', label: t('menu.addChild') } : null,
           has('DELETE:/api/v1/sys/menu/{id}') ? { key: 'delete', label: t('common.delete'), danger: true } : null,
         ] as MenuProps['items'])!.filter(Boolean)
         const onMore: MenuProps['onClick'] = ({ key }) => {
           if (key === 'inspect') navigate(`/system/permission-insight?focus=menu:${String(r.id)}`)
+          else if (key === 'exportSeed') {
+            setSeedRootNode({ id: r.id, title: r.title })
+            setSeedOpen(true)
+          }
           else if (key === 'addChild') openAdd(r.id)
           else handleDelete(r)
         }
@@ -263,6 +279,19 @@ export default function MenuPage() {
             <Select value={moduleFilter} onChange={setModuleFilter} options={filterOptions} style={{ width: 200 }} placeholder={t('menu.module')} />
             <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} allowClear placeholder={t('menu.searchPlaceholder')} style={{ width: 220 }} />
             <Button onClick={toggleExpandAll}>{allExpanded ? t('common.collapseAll') : t('common.expandAll')}</Button>
+            {canImportUnmounted && (
+              <Button icon={<AppIcon icon="ph:plug-charging" size={16} />} onClick={() => setImportOpen(true)}>
+                {t('menu.importUnmounted')}{unmountedCount > 0 ? ` (${unmountedCount})` : ''}
+              </Button>
+            )}
+            <Can code="POST:/api/v1/sys/menu/add">
+              <Button
+                icon={<AppIcon icon="ph:code" size={16} />}
+                onClick={() => { setSeedRootNode(null); setSeedOpen(true) }}
+              >
+                {t('menu.exportSeed')}
+              </Button>
+            </Can>
             <Can code="POST:/api/v1/sys/menu/add">
               <Button type="primary" onClick={() => openAdd(0)}>{t('common.add')}</Button>
             </Can>
@@ -335,6 +364,23 @@ export default function MenuPage() {
         appPrefix={currentAppPrefix}
         onClose={() => setButtonMgr(null)}
         onChanged={onButtonsChanged}
+      />
+      <UnmountedRoutesImportModal
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        tree={tree}
+        routes={routes}
+        onImported={onButtonsChanged}
+      />
+      <SeedExportModal
+        open={seedOpen}
+        onClose={() => setSeedOpen(false)}
+        tree={tree}
+        modules={modules}
+        moduleFilter={moduleFilter}
+        allModulesSentinel={ALL_MODULES}
+        unassignedSentinel={UNASSIGNED}
+        rootNode={seedRootNode}
       />
     </>
   )

@@ -5,8 +5,10 @@ import { App as AntdApp } from 'antd'
 import type { ProColumns } from '@ant-design/pro-components'
 import '@/locales'
 import { menuApi, moduleApi } from '@/api'
+import { CachedPageActiveProvider } from '@/layouts/CachedPageActive'
 import { useAuthStore } from '@/stores/auth'
 import { MenuType, type MenuTreeNode } from '@/types/menu'
+import { SeedExportModal } from './SeedExportModal'
 
 const { confirmMock, enterMock, navigateMock } = vi.hoisted(() => ({ confirmMock: vi.fn(), enterMock: vi.fn(), navigateMock: vi.fn() }))
 vi.mock('@/hooks/useConfirm', () => ({ useConfirm: () => ({ confirm: confirmMock, run: vi.fn(), ask: vi.fn() }) }))
@@ -119,7 +121,7 @@ describe('MenuPage 接线', () => {
     await waitFor(() => expect(captured.columns).toBeTruthy())
     const cell = callRender(col('op'), TREE[0].children[1]) // 角色 id3
     const dropdown = cell.props.children[1] as AnyEl
-    expect(dropdown.props.menu.items.map((i: { key: string }) => i.key)).toEqual(['inspect', 'addChild', 'delete'])
+    expect(dropdown.props.menu.items.map((i: { key: string }) => i.key)).toEqual(['inspect', 'exportSeed', 'addChild', 'delete'])
     dropdown.props.menu.onClick({ key: 'inspect' })
     expect(navigateMock).toHaveBeenCalledWith('/system/permission-insight?focus=menu:3')
     dropdown.props.menu.onClick({ key: 'delete' })
@@ -136,5 +138,47 @@ describe('MenuPage 接线', () => {
     expect(cell.props.children[0]).toBeFalsy() // 编辑钮
     expect(cell.props.children[1]).toBeFalsy() // 更多下拉
     expect(callRender(col('buttons'), TREE[0].children[0])).toBeNull() // 无 add 权限 → 无配置权限入口
+  })
+
+  it('缓存页失活时自动关闭 Seed 导出弹窗，避免切页后浮层残留', async () => {
+    mount()
+    await waitFor(() => expect(captured.data?.length).toBe(1))
+    fireEvent.click(screen.getByRole('button', { name: /导出 Seed 代码/ }))
+    expect(await screen.findByText('导出 ISeedData<SysMenu> C# 种子代码')).toBeTruthy()
+
+    const onClose = vi.fn()
+    const view = render(
+      <AntdApp>
+        <CachedPageActiveProvider active>
+          <SeedExportModal
+            open
+            onClose={onClose}
+            tree={TREE}
+            modules={[{ id: 10, code: 'sys', title: '系统应用', apiPrefix: 'sys', sort: 0, enabled: true }]}
+            moduleFilter={10}
+            allModulesSentinel={-1}
+            unassignedSentinel={0}
+          />
+        </CachedPageActiveProvider>
+      </AntdApp>,
+    )
+    expect(onClose).not.toHaveBeenCalled()
+
+    view.rerender(
+      <AntdApp>
+        <CachedPageActiveProvider active={false}>
+          <SeedExportModal
+            open
+            onClose={onClose}
+            tree={TREE}
+            modules={[{ id: 10, code: 'sys', title: '系统应用', apiPrefix: 'sys', sort: 0, enabled: true }]}
+            moduleFilter={10}
+            allModulesSentinel={-1}
+            unassignedSentinel={0}
+          />
+        </CachedPageActiveProvider>
+      </AntdApp>,
+    )
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   })
 })

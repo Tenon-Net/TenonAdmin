@@ -17,7 +17,8 @@ import { menuApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { MenuType, type MenuInput, type MenuTreeNode } from '@/types/menu'
 import type { ApiId, PermissionRouteItem } from '@/types/api'
-import { belongsToApp, blankMenu, defaultTitleKey, menuRowToInput, routeSeg } from './menuForm'
+import { belongsToApp, blankMenu, menuRowToInput, routeSeg } from './menuForm'
+import { suggestButtonTitleKey } from './menuSeedTools'
 
 export interface ButtonManagerProps {
   /** 非 null 即打开列表弹窗;{id,title} 为目标菜单。 */
@@ -134,16 +135,16 @@ export function ButtonManager({ menu, tree, routes, appPrefix, onClose, onChange
   const [batchRows, setBatchRows] = useState<BatchRow[]>([])
   const [batchKeyword, setBatchKeyword] = useState('')
 
-  const btnTitle = (method: string) => {
-    const key = defaultTitleKey(method)
-    return key ? t(key) : method
+  const btnTitle = (route: PermissionRouteItem) => {
+    const key = suggestButtonTitleKey(route)
+    return key ? t(key) : route.method
   }
   const openBatch = () => {
     setBatchKeyword('')
     setShowAllRoutes(false) // 批量默认只列本应用路由
     // 只列当前菜单还没建过的路由,避免重复。
     setBatchRows(
-      routes.filter((r) => !usedCodes.has(r.code)).map((r) => ({ code: r.code, method: r.method, path: r.path, title: btnTitle(r.method), checked: false })),
+      routes.filter((r) => !usedCodes.has(r.code)).map((r) => ({ code: r.code, method: r.method, path: r.path, title: btnTitle(r), checked: false })),
     )
     setBatchOpen(true)
   }
@@ -163,9 +164,23 @@ export function ButtonManager({ menu, tree, routes, appPrefix, onClose, onChange
   const saveBatch = async () => {
     const picked = batchRows.filter((r) => r.checked)
     if (!picked.length) return false // 未选任何路由,别关弹窗
+    const items: MenuInput[] = picked.map((r) => ({
+      parentId: menu?.id ?? 0, type: MenuType.Button, title: r.title.trim() || r.method,
+      permission: r.code, sort: 0, enabled: true, moduleId: null, path: '', component: '', icon: '', visible: true,
+    }))
+    if (has('POST:/api/v1/sys/menu/batch-add')) {
+      try {
+        await menuApi.batchAdd(items)
+        message.success(t('menu.saved'))
+        onChanged()
+      } catch (e) {
+        message.error(translateError(e))
+        return false
+      }
+      return
+    }
     const saved: string[] = []
     try {
-      // ponytail: 逐个 add,量级大到卡顿再考虑后端批量端点
       for (const r of picked) {
         await menuApi.add({
           parentId: menu?.id ?? 0, type: MenuType.Button, title: r.title.trim() || r.method,
