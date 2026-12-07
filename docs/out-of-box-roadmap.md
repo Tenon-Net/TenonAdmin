@@ -48,13 +48,17 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 ## 三、生产就绪卫星包（保持核心四包零新增依赖）
 
-1. **`TenonAdmin.Storage.S3` 对象存储卫星包（最紧迫的生产缺口）**
-   - **痛点**：`IFileStorage` 早已预留 `TenonAdmin.Storage.*` 扩展位，但目前仅提供本地磁盘实现 `LocalFileStorage`；多副本容器化部署时本地文件无法跨实例共享。
-   - **方案**：实现一套标准 **S3 兼容协议**卫星包，即可同时覆盖阿里云 OSS、腾讯云 COS、华为云 OBS、AWS S3、Cloudflare R2 与私有化 MinIO（支持分片上传与预签名访问 URL）。
-2. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**
+### 已落地基础（`dev`）
+
+1. **`TenonAdmin.Storage.S3` 对象存储卫星包**
+   - 纯 BCL `HttpClient` + AWS SigV4 实现（零第三方运行时依赖，保持核心四包纯净），提供 `IFileStorage`（`S3FileStorage`，自动切换单文件 `PUT` 与流式分片上传并在分片失败时 `Abort` 清理、下载保持流式读取、`KeyPrefix` 与路径穿越防护、Path-Style / Virtual-Hosted-Style 双寻址）与 `IS3FilePresigner`（支持 `PublicEndpoint` 的预签名 GET/PUT URL）；通过 `AddTenonAdminS3Storage(configuration)` 在 `TenonAdmin:Upload:Provider=S3` 时无缝接管本地磁盘实现，已配齐 AWS SigV4 官方向量、DI 可替换性与回环 `FakeS3Server`（含 `FileService` + `FileGcService`）集成测试。
+
+### 待补齐能力
+
+1. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**
    - **痛点**：内置监控页仅覆盖单机进程/磁盘瞬时指标，生产排查分布式链路与慢查询仍需接入外部观测栈。
    - **方案**：内核基于 .NET 原生 `ActivitySource` / `Meter` 埋入请求、SqlSugar 慢 SQL、定时任务执行、工作流节点与集成出站耗时，通过可选卫星包一键导出 OTLP 到 Prometheus / Grafana / Jaeger。
-3. **飞书外部登录与群机器人告警 / 真实短信卫星包**
+2. **飞书外部登录与群机器人告警 / 真实短信卫星包**
    - 外部登录在企微、钉钉、微信、GitHub 之外补齐 **`TenonAdmin.Auth.Feishu`**；
    - 提供轻量 Webhook 告警实现（企微/钉钉/飞书群机器人，接入定时任务 `Panic` 告警与集成 `IDeliveryAlertSink`），以及阿里云/腾讯云 `ISmsSender` 可选包。
 
@@ -84,11 +88,11 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 ### 推荐优先级（Next Top 5）
 
-1. **`TenonAdmin.Storage.S3` 卫星包**：补齐多副本生产部署的最后一块基础设施短板。
-2. **未挂载路由一键导入按钮 + 导出 `ISeedData` 代码**：大幅降低消费方配置权限的出错率与手工成本。
-3. **角色复制 + 临时授权（有效期）/ 敏感字段脱敏**：在已上线的「权限视图 + 对比矩阵」基础上补全权限全生命周期运维。
-4. **前端 `RegionCascader` + `CopyText` / `SensitiveText`**：补齐剩余两个通用业务展示/地址输入组件。
-5. **`dotnet new tenon-app` 多卫星包开关 / 全栈脚手架**：压缩新用户的首次上手时间。
+1. **未挂载路由一键导入按钮 + 导出 `ISeedData` 代码**：大幅降低消费方配置权限的出错率与手工成本。
+2. **角色复制 + 临时授权（有效期）/ 敏感字段脱敏**：在已上线的「权限视图 + 对比矩阵」基础上补全权限全生命周期运维。
+3. **前端 `RegionCascader` + `CopyText` / `SensitiveText`**：补齐剩余两个通用业务展示/地址输入组件。
+4. **`dotnet new tenon-app` 多卫星包开关 / 全栈脚手架**：补齐 `--workflow` / `--excel` / `--redis` / `--s3` 与前端模板联动，压缩新用户的首次上手时间。
+5. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**：打通生产链路/慢 SQL 标准化导出。
 
 ### 继续坚持不做的边界（避免复杂度回潮）
 

@@ -18,6 +18,7 @@
     <Project Path="src/TenonAdmin.Integration/TenonAdmin.Integration.csproj" />
     <Project Path="src/TenonAdmin.Services/TenonAdmin.Services.csproj" />
     <Project Path="src/TenonAdmin.SqlSugar/TenonAdmin.SqlSugar.csproj" />
+    <Project Path="src/TenonAdmin.Storage.S3/TenonAdmin.Storage.S3.csproj" />
     <Project Path="src/TenonAdmin.Workflow/TenonAdmin.Workflow.csproj" />
     <Project Path="src/TenonAdmin/TenonAdmin.csproj" />
   </Folder>

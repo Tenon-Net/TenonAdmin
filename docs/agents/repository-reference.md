@@ -66,6 +66,7 @@ TenonAdmin             元包：仅引用 AspNetCore，消费方安装此包拉�
 
 **可选卫星包**（按需安装，保持核心四包仅依赖 `SqlSugarCore` + `Microsoft.*`）：
 - `TenonAdmin.Caching.Redis`：`AddTenonAdminRedisCache(config)`（多副本部署必装；未配 `Provider=Redis` 时为空操作）。
+- `TenonAdmin.Storage.S3`：`AddTenonAdminS3Storage(config)`（S3 兼容对象存储 `IFileStorage` + `IS3FilePresigner`，纯 BCL `HttpClient` + AWS SigV4；未配 `TenonAdmin:Upload:Provider=S3` 时为空操作）。
 - `TenonAdmin.Excel`：`AddTenonAdminExcel()`（MiniExcel + OpenXml 导入导出编解码；未装时抛 `46001`）。
 - `TenonAdmin.Email.MailKit`：`AddTenonAdminMailKit()`（复用 `TenonAdmin:Email`，补齐 465 端口 `SslOnConnect` 隐式 TLS）。
 - `TenonAdmin.Auth.{WeCom,DingTalk,GitHub,WeChat}`：`AddTenonAdmin*Auth(config)`（外部登录 Provider；通用 OIDC 已内置于 `AspNetCore`）。
