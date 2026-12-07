@@ -35,12 +35,15 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 ## 二、「前 10 分钟」工程脚手架与二开提效
 
+### 已落地基础（`dev`）
+
 1. **未挂载后端路由一键批量导入按钮 + 导出 `ISeedData<SysMenu>` 代码**
-   - **痛点**：目前 `MenuController` 已暴露 `[HttpGet("routes")]` 供 `ButtonManager` 单条下拉挑选，但消费方每写完一组业务 Controller，仍需逐个打开弹窗录入新增/编辑/删除等标准按钮；多环境交付时也仍需手写 `ISeedData<SysMenu>`。
-   - **方案**：
-     - 菜单管理页支持对比 `GET:/api/v1/sys/menu/routes` 与现有菜单表，按路由前缀筛选「尚未挂载的受保护端点」一键批量生成按钮节点；
-     - 菜单页增加**「导出为 `ISeedData<SysMenu>` C# 代码」**动作（自动使用 `>= 1000` 消费方号段），打通「界面配置 → 拷贝进 Git 随版本发布」的闭环。
-2. **全栈脚手架选项补齐**
+   - 新增单事务批量建菜单端点 `POST /api/v1/sys/menu/batch-add`（`IMenuService.CreateBatchAsync` + 种子按钮 `Id = 165`），双前端菜单管理页内置「导入未挂载路由」弹窗，自动对比 `GET:/api/v1/sys/menu/routes` 与现有菜单树并按前缀分组、智能推荐挂载页面与按钮名称；
+   - 双前端同步提供「导出 Seed 代码 / 导出子树 Seed」，生成 `>= 1000` 消费者保留号段的可编译 `ISeedData<SysMenu>` C# 代码（支持一键复制或下载 `.cs`）。
+
+### 待补齐能力
+
+1. **全栈脚手架选项补齐**
    - **痛点**：目前 `templates/content/tenon-app/.template.config/template.json` 仅生成后端且仅有 `--integration` 开关，前端模板仍需手工拉取与裁剪。
    - **方案**：为 `dotnet new tenon-app` 补齐 `--workflow`、`--excel`、`--redis`、`--s3` 等参数；配套轻量前端脚手架按所选模板（`web/` Vue 或 `web-react/` React）与卫星包生成开箱即跑的项目骨架。
 
@@ -88,11 +91,11 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 ### 推荐优先级（Next Top 5）
 
-1. **未挂载路由一键导入按钮 + 导出 `ISeedData` 代码**：大幅降低消费方配置权限的出错率与手工成本。
-2. **角色复制 + 临时授权（有效期）/ 敏感字段脱敏**：在已上线的「权限视图 + 对比矩阵」基础上补全权限全生命周期运维。
-3. **前端 `RegionCascader` + `CopyText` / `SensitiveText`**：补齐剩余两个通用业务展示/地址输入组件。
-4. **`dotnet new tenon-app` 多卫星包开关 / 全栈脚手架**：补齐 `--workflow` / `--excel` / `--redis` / `--s3` 与前端模板联动，压缩新用户的首次上手时间。
-5. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**：打通生产链路/慢 SQL 标准化导出。
+1. **角色复制 + 临时授权（有效期）/ 敏感字段脱敏**：在已上线的「权限视图 + 对比矩阵」基础上补全权限全生命周期运维。
+2. **前端 `RegionCascader` + `CopyText` / `SensitiveText`**：补齐剩余两个通用业务展示/地址输入组件。
+3. **`dotnet new tenon-app` 多卫星包开关 / 全栈脚手架**：补齐 `--workflow` / `--excel` / `--redis` / `--s3` 与前端模板联动，压缩新用户的首次上手时间。
+4. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**：打通生产链路/慢 SQL 标准化导出。
+5. **飞书外部登录（`TenonAdmin.Auth.Feishu`）与群机器人告警 / 短信卫星包**：补齐国内协同通知与外部身份生态。
 
 ### 继续坚持不做的边界（避免复杂度回潮）
 
