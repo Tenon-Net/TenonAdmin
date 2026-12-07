@@ -97,11 +97,13 @@ Beyond `ProTable` and `IconPicker` (split into standalone npm packages), the `we
 | `ApiSelect` | `src/components/ApiSelect` | Reusable remote-search dropdown base with debouncing, loading state, and race-condition handling |
 | `UserSelect` | `src/components/UserSelect` | User picker built on `ApiSelect`, supporting department filtering and displaying `Name (Account)` |
 | `FileUpload` | `src/components/FileUpload` | File uploader that attaches auth headers automatically; enabling `chunked` adds chunked upload, resume, and instant upload |
+| `ImageUpload` | `src/components/ImageUpload` | Image card wall and circular avatar uploader with built-in zero-dependency Canvas cropping, lightbox preview, and drag/button reordering |
 | `PasswordStrength` | `src/components/PasswordStrength` | Password strength meter and dynamic policy rule checklist loaded from active backend password policy |
 | `ImportWizard` | `src/components/ImportWizard` | Four-step Excel import wizard (upload, column mapping, inline error-fix preview, submit results) |
 | `ExportColumnsModal` | `src/components/ExportColumnsModal` | Custom export column picker modal that triggers downloads using current `ProTable` filters |
 | `DetailPage` | `src/components/DetailPage` | Standard detail-page shell providing back button, title bar, action slot, and body slot |
 | `MarkdownEditor` / `MarkdownView` | `src/components/MarkdownEditor` | Markdown editor and read-only renderer that automatically follow light/dark theme |
+| `RichTextEditor` / `RichTextView` | `src/components/RichTextEditor` | Offline TipTap 3 WYSIWYG rich-text editor and read-only viewer with built-in image upload and XSS sanitization |
 | `Chart` | `src/components/Chart` | ECharts wrappers (`BaseChart`, `LineChart`, `PieChart`) with automatic theme-color and container-resize support |
 | `CodeBlock` | `src/components/CodeBlock` | Read-only syntax-highlighted code and JSON viewer with built-in copy button and word wrap |
 | `CronEditor` | `src/components/CronEditor` | Visual 6-field Cron expression editor with upcoming trigger-time preview |

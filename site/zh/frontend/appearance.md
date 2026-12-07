@@ -97,11 +97,13 @@ import AppIcon from '@/components/AppIcon.vue'
 | `ApiSelect` | `src/components/ApiSelect` | 通用远程搜索下拉基座，内置防抖、加载态和竞态处理 |
 | `UserSelect` | `src/components/UserSelect` | 基于 `ApiSelect` 的人员选择器，支持按部门过滤，展示格式为「姓名（账号）」 |
 | `FileUpload` | `src/components/FileUpload` | 文件上传组件，自动携带认证头，开启 `chunked` 后支持分片上传、断点续传与秒传 |
+| `ImageUpload` | `src/components/ImageUpload` | 图片卡片墙与圆形头像上传，内置零依赖 Canvas 裁剪、灯箱预览及拖拽/按钮排序 |
 | `PasswordStrength` | `src/components/PasswordStrength` | 密码强度条与动态密码策略规则清单，自动读取后端生效的密码策略 |
 | `ImportWizard` | `src/components/ImportWizard` | 四步 Excel 导入向导（上传、列映射、在线改错预览、提交结果） |
 | `ExportColumnsModal` | `src/components/ExportColumnsModal` | 自定义导出列选择弹窗，配合 `ProTable` 当前筛选条件触发下载 |
 | `DetailPage` | `src/components/DetailPage` | 详情页统一外壳，提供返回按钮、标题栏、操作区和主体插槽 |
 | `MarkdownEditor` / `MarkdownView` | `src/components/MarkdownEditor` | Markdown 富文本编辑器与只读渲染器，自动跟随明暗主题 |
+| `RichTextEditor` / `RichTextView` | `src/components/RichTextEditor` | 基于 TipTap 3 的离线所见即所得富文本编辑器与只读展示器，内置图片上传和 XSS 消毒 |
 | `Chart` | `src/components/Chart` | 基于 ECharts 的图表封装（含 `BaseChart`、`LineChart`、`PieChart`），自动适配主题色与容器缩放 |
 | `CodeBlock` | `src/components/CodeBlock` | 代码与 JSON 只读高亮展示，内置复制按钮和自动换行 |
 | `CronEditor` | `src/components/CronEditor` | 6 段 Cron 表达式可视化编辑器，支持未来触发时间预览 |

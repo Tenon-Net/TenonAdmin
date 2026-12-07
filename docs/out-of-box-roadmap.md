@@ -1,7 +1,7 @@
 # TenonAdmin 开箱即用能力扩展建议
 
-> 更新日期：2026-12-04
-> 定位：基于当前内核与卫星包底座（`v0.8.1` + `dev` 已落地的权限视图与对比矩阵），面向外部团队直接落地真实后台系统的功能盘点，保持既有分层与可替换性契约。
+> 更新日期：2026-12-07
+> 定位：基于当前内核与卫星包底座（`v0.8.1` + `dev` 已落地的权限视图、对比矩阵及 `ImageUpload` / `RichTextEditor` 业务组件），面向外部团队直接落地真实后台系统的功能盘点，保持既有分层与可替换性契约。
 
 TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设施底座（JWT / Cookie+CSRF 双会话、TOTP 二次认证、路由即权限码、多机构数据范围、多应用门户、分片上传、SignalR 实时推送、集群定时任务、**权限视图双向反查与角色对比矩阵**，以及 Redis、Excel、MailKit、OAuth、AI 原生工作流、第三方集成等卫星包）。
 
@@ -62,15 +62,20 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 ## 四、双前端高频业务组件（对照 `web/COMPONENTS.md` 与 `web-react/COMPONENTS.md`）
 
-目前系统管理类组件（`ProTable`/`DataTable`、`TreeTable`、`FormContainer`、`ImportWizard`、`CronEditor`、`MarkdownEditor` 等）已很完备，消费方开发实际业务页面时最常缺少以下 4 个通用组件：
+目前系统管理类组件（`ProTable`/`DataTable`、`TreeTable`、`FormContainer`、`ImportWizard`、`CronEditor`、`MarkdownEditor` 等）已很完备，双前端通用业务组件近期落地与剩余缺口如下：
 
-1. **所见即所得富文本编辑器（`RichTextEditor`）**
-   - 适用于商品详情、公告富文本、CMS 与合同说明；内置图片上传走 `fileApi.upload` 获取签名直链，配合前端 XSS 净化（Vue / React 可同选 TipTap 生态，保持各自独立封装）。
-2. **图片卡片墙与裁剪组件（`ImageUpload` / `AvatarCropper`）**
-   - 基于现有 `FileUpload` 封装单图/多图网格上传、比例裁剪（头像/封面图）、灯箱预览与排序。
-3. **省市区行政区划级联（`RegionCascader`）**
+### 已落地基础（`dev`）
+
+1. **所见即所得富文本编辑器（`RichTextEditor` / `RichTextView`）**
+   - 双前端各自基于 TipTap 3 独立封装（纯离线、零 CDN 依赖），适用于商品详情、CMS 与合同说明；工具栏/粘贴/拖拽上传图片统一走 `fileApi.upload` 插入后端签名直链 `viewUrl`（禁用 inline base64 与 SVG），编辑器内通过 `SafeImage` 与粘贴 HTML 消毒及安全链接协议校验阻断 XSS，展示端统一经过真浏览器验证的 DOMPurify + 白名单 DOM 树 fail-closed 消毒，并完成无障碍焦点治理、单测及纳入 CI 的 Playwright 真浏览器 E2E 覆盖（通知公告沿用 `MarkdownEditor`）。
+2. **图片卡片墙与裁剪组件（`ImageUpload` / `ImageCropModal`）**
+   - 双前端基于零第三方依赖 HTML5 Canvas 独立实现单图/多图卡片墙上传（拒绝 SVG）、拖拽/键盘/滑块/滚轮缩放旋转裁剪（兼容窄屏响应式尺寸、视口缩放即时重钳制与 KeepAlive 切页清理）、灯箱前后翻页预览及按钮/拖拽排序，并已在个人资料与用户管理表单的圆形头像上传中落地，完成无障碍焦点治理、单测及纳入 CI 的 Playwright 真浏览器 E2E 覆盖。
+
+### 待补齐能力
+
+1. **省市区行政区划级联（`RegionCascader`）**
    - 国内 B 端地址表单刚需，采用按需加载的离线 JSON 行政区划数据，兼顾气隙内网环境。
-4. **单号复制与脱敏展示组件（`CopyText` / `SensitiveText`）**
+2. **单号复制与脱敏展示组件（`CopyText` / `SensitiveText`）**
    - 用于订单号、外部单号、应用密钥、手机号等高频表格列与详情页即插即用。
 
 ---
@@ -82,7 +87,7 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 1. **`TenonAdmin.Storage.S3` 卫星包**：补齐多副本生产部署的最后一块基础设施短板。
 2. **未挂载路由一键导入按钮 + 导出 `ISeedData` 代码**：大幅降低消费方配置权限的出错率与手工成本。
 3. **角色复制 + 临时授权（有效期）/ 敏感字段脱敏**：在已上线的「权限视图 + 对比矩阵」基础上补全权限全生命周期运维。
-4. **前端 `ImageUpload`（含裁剪）+ `RichTextEditor`**：覆盖 80% 业务表单高频缺口。
+4. **前端 `RegionCascader` + `CopyText` / `SensitiveText`**：补齐剩余两个通用业务展示/地址输入组件。
 5. **`dotnet new tenon-app` 多卫星包开关 / 全栈脚手架**：压缩新用户的首次上手时间。
 
 ### 继续坚持不做的边界（避免复杂度回潮）

@@ -110,6 +110,7 @@ import { AppIcon } from '@/components/AppIcon'
 | `UserSelect` | `components/UserSelect.tsx` | User dropdown built on `ApiSelect`, supporting `orgId` filtering and displaying `Name (Account)`. |
 | `UserPicker` | `components/UserPicker.tsx` | Three-column user picker modal (org tree on the left, user list in the middle, selected users on the right); open via `ref.current.open(ids)` with initial selection support. |
 | `FileUpload` | `components/FileUpload.tsx` | Wraps Ant Design `Upload` with both direct uploads and `chunked` multipart uploads (resumable uploads and instant deduplication), attaching auth headers and unified error feedback automatically. |
+| `ImageUpload` | `components/ImageUpload` | Image card wall and circular avatar uploader with a zero-dependency Canvas crop modal, lightbox preview, and drag/button reordering; wired into personal profile and user form avatars. |
 | `PasswordStrength` | `components/PasswordStrength.tsx` | Password strength bar and dynamic rule checklist that fetches backend password policy and displays weak/medium/strong feedback in real time. |
 
 ### Rich Content, Import/Export, and Specialized Components
@@ -117,6 +118,7 @@ import { AppIcon } from '@/components/AppIcon'
 | Component | Path | Use Cases and Key Usage |
 |---|---|---|
 | `MarkdownEditor` / `MarkdownView` | `components/MarkdownEditor.tsx`, `components/MarkdownView.tsx` | Markdown editing and read-only rendering for announcements and docs; follows light/dark themes, disables external-network extensions, and enables XSS sanitization at entry. |
+| `RichTextEditor` / `RichTextView` | `components/RichTextEditor` | Offline TipTap 3 WYSIWYG rich-text editor and read-only viewer supporting picker/paste/drop signed-URL image uploads, safe link validation, and XSS sanitization. |
 | `Chart` | `components/Chart.tsx` | Lightweight ECharts wrapper that recreates chart instances automatically on light/dark or accent changes; chart types are registered on demand in `src/lib/echarts.ts`. |
 | `CodeBlock` | `components/CodeBlock.tsx` | Read-only syntax highlighting and one-click copy for code and JSON, styled for both light and dark modes (`styles/code.css`). |
 | `AppIcon` / `IconPicker` | `components/AppIcon.tsx`, `components/IconPicker.tsx` | Site-wide offline icon rendering and menu icon picker modal. |

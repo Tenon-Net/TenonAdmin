@@ -110,6 +110,7 @@ import { AppIcon } from '@/components/AppIcon'
 | `UserSelect` | `components/UserSelect.tsx` | 基于 `ApiSelect` 的下拉选人组件，支持按 `orgId` 过滤，展示「姓名（账号）」。 |
 | `UserPicker` | `components/UserPicker.tsx` | 三栏人员选择弹窗（左机构树、中用户列表、右已选列表），通过 `ref.current.open(ids)` 打开并支持回显。 |
 | `FileUpload` | `components/FileUpload.tsx` | 封装 Ant Design `Upload`，支持普通直传和 `chunked` 分片上传（断点续传、秒传），自动附带认证头并统一处理错误提示。 |
+| `ImageUpload` | `components/ImageUpload` | 图片卡片墙与圆形头像上传组件，内置零依赖 Canvas 裁剪弹窗、灯箱翻页预览与拖拽/按钮排序，个人资料与用户表单头像已接入。 |
 | `PasswordStrength` | `components/PasswordStrength.tsx` | 密码强度条与动态规则清单，自动拉取后端密码策略并实时反馈弱、中、强档位。 |
 
 ### 富内容、导入导出与专用组件
@@ -117,6 +118,7 @@ import { AppIcon } from '@/components/AppIcon'
 | 组件 | 路径 | 适用场景与关键用法 |
 |---|---|---|
 | `MarkdownEditor` / `MarkdownView` | `components/MarkdownEditor.tsx`、`components/MarkdownView.tsx` | 公告与文档 Markdown 编辑和只读渲染，自动跟随明暗主题，已关闭外网扩展并在入口挂载 XSS 过滤。 |
+| `RichTextEditor` / `RichTextView` | `components/RichTextEditor` | 基于 TipTap 3 的离线所见即所得富文本编辑与只读展示组件，支持选图/粘贴/拖拽上传签名直链图片、安全链接校验与 XSS 消毒。 |
 | `Chart` | `components/Chart.tsx` | ECharts 轻量封装，自动响应明暗主题与主色变化重建图表实例；图种按需注册在 `src/lib/echarts.ts`。 |
 | `CodeBlock` | `components/CodeBlock.tsx` | 代码与 JSON 只读高亮展示及一键复制，配色跟随明暗主题（`styles/code.css`）。 |
 | `AppIcon` / `IconPicker` | `components/AppIcon.tsx`、`components/IconPicker.tsx` | 全站离线图标渲染与菜单图标选择弹窗。 |

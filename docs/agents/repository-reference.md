@@ -100,7 +100,7 @@ Vue 3 `<script setup>` + Naive UI + Pinia（按需持久化）+ vue-router 4 + v
 - **内核自留地 vs 消费方扩展接缝**：`types/api.ts`、`api/index.ts`、`locales/{zh-CN,en-US}.ts` 归上游内核维护；消费方二开一律新建 `types/<模块>.ts`、`api/<域>.ts`（从 `api/index.ts` 导入 `unwrap` / `ApiError` / `pageParams` / `toPage`）与 `locales/ext/<locale>/<模块>.ts`（glob 自动合并）。这些导出原语与 `ext/` glob 属于产品接缝，站内无调用方也不得删除。
 - **动态路由与权限**：`router/routes.ts` 仅含静态路由；登录后拉取后端菜单树注入内存态动态路由（支持多应用门户切换与 `views/**/detail.vue` 约定式详情路由），F5/深链由路由守卫调 `useModule().enterInitial()` 重建。按钮权限用响应式 `v-auth` 指令或 `authStore.hasPerm(...)`。
 - **状态与主题**：Pinia stores 含 `auth`、`user`、`app`、`dict`、`tabs`。首访跟随系统深浅色，手动切换后持久化；登录页内置 5 套可切换皮肤（`aurora`、`split` 默认、`light-brand`、`product`、`spotlight`）；动效变量统一取自 `styles/motion.css`（`standard` / `light` / `off` 三档，尊重 `prefers-reduced-motion`）。设计规范见 `web/DESIGN.md`。
-- **共享组件与图标**：写页面前先查 `web/COMPONENTS.md`（`ProTable`、`FormContainer`、`StatusSwitch`、字典套件、`ImportWizard`、`CronEditor`、`useConfirm` 等）。`gen:icons` 自动生成首屏离线图标子集，新增后端菜单种子图标时同步更新 `web/scripts/icon-manifest.json`。单元测试与源码同目录（`src/**/*.spec.ts`，Vitest），E2E 在 `web/e2e/`（Playwright）。
+- **共享组件与图标**：写页面前先查 `web/COMPONENTS.md`（`ProTable`、`FormContainer`、`StatusSwitch`、字典套件、`ImageUpload`、`RichTextEditor`、`ImportWizard`、`CronEditor`、`useConfirm` 等）。`gen:icons` 自动生成首屏离线图标子集，新增后端菜单种子图标时同步更新 `web/scripts/icon-manifest.json`。单元测试与源码同目录（`src/**/*.spec.ts`，Vitest），E2E 在 `web/e2e/`（Playwright）。
 
 ## Frontend architecture (`web-react/`)
 
@@ -124,7 +124,7 @@ GitHub Actions 工作流位于 `.github/workflows/`，必过检查项随触发�
 - **`docker-smoke.yml`**：改动 `backend/**` 或 `web/**` 时运行 **`single`**（单容器建表、播种、签发令牌）与 **`multi`**（Caddy 后双副本 + Redis：跨副本强退即时生效、锁定阈值不翻倍、集群级限流、独立 `WorkerId`、真实客户端 IP）。不可将 `multi` 合并进 `single`。
 - **`contract-drift.yml`**：校验提交的 `web/src/api/schema.d.ts` 与 `web-react/src/api/schema.d.ts` 与全新 `MinimalHost` OpenAPI 完全一致。
 - **`web-ci.yml` / `web-react-ci.yml`**：两套前端各自独立运行 `lint` + 单元测试 + `build`；`web-react-ci` 额外将 Vitest 拆为 3 个 `--shard` 控制内存，并执行 Vite 开发服 SPA 回退与 `/@fs` 越界访问 `403` 安全冒烟。
-- **`frontend-e2e.yml`**：`[web, web-react]` 矩阵各自拉起隔离后端与 Chromium，执行应用切换、RBAC 权限与工作流参与人 Playwright E2E。
+- **`frontend-e2e.yml`**：`[web, web-react]` 矩阵各自拉起隔离后端与 Chromium，执行应用切换、RBAC 权限、工作流参与人及业务组件（`ImageUpload` / `RichTextEditor`）Playwright E2E。
 - **`docs.yml`**：`site/` 运行 `lint:prose:selftest` → `lint:prose` → `docs:build`，合入 `main` 时自动部署 GitHub Pages。
 - **`backend-release.yml`**：仅接受 `main` 分支上的 `v*` 标签，通过 `verify` 全套闸门后经 NuGet OIDC Trusted Publishing 推送包并创建 GitHub Release（随后须按 `skills/tenon-release.md` 覆写 CHANGELOG 正文并同步 Gitee 发行版）。
 
