@@ -53,6 +53,8 @@ jobs:
       - run: npx playwright test e2e/module-switch.spec.ts e2e/rbac-permission.spec.ts
       - name: Approval participants and round progress
         run: npx playwright test e2e/workflow-participants.spec.ts
+      - name: Business components (ImageUpload & RichTextEditor)
+        run: npx playwright test e2e/business-components.spec.ts
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
