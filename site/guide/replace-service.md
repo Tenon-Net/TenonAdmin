@@ -58,7 +58,7 @@ Common full-interface replacement points:
 | --- | --- | --- |
 | `IPasswordHasher` | `Pbkdf2PasswordHasher` | Switch to Argon2 or BCrypt |
 | `ICacheProvider` | `MemoryCacheProvider` | Switch to Redis (the `TenonAdmin.Caching.Redis` package uses this exact mechanism) |
-| `IFileStorage` | `LocalFileStorage` | Store files in Alibaba Cloud OSS, AWS S3, MinIO, or other object storage |
+| `IFileStorage` | `LocalFileStorage` | Store files in Alibaba Cloud OSS, AWS S3, MinIO, or other object storage (for S3-compatible stores, install `TenonAdmin.Storage.S3`—see [Object Storage (S3 / OSS / MinIO)](/guide/object-storage)) |
 | `ISmsSender` | `LoggingSmsSender` | Integrate a production SMS provider for verification codes |
 | `IEmailSender` | `LoggingEmailSender` / `SmtpEmailSender` | Integrate a custom email gateway (for implicit TLS on port 465, the `TenonAdmin.Email.MailKit` package uses this exact mechanism) |
 | `IAuthService` | `AuthService` | Take full control over login and token issuance |

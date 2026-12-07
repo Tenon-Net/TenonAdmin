@@ -89,10 +89,10 @@ The Snowflake ID generator distinguishes nodes with `TenonAdmin:Id:WorkerId` (`0
 
 ### 3. Use Shared File Storage
 
-Both the default `LocalFileStorage` and the chunked-upload temporary directory `ChunkStorage` write to local disk. In a multi-replica deployment, all backend replicas must mount the same shared writable volume (for example a shared Compose named volume or a Kubernetes `ReadWriteMany` PersistentVolume); otherwise download or chunk-merge requests that land on a different replica fail with missing-file or missing-chunk errors.
+Both the default `LocalFileStorage` and the chunked-upload temporary directory `ChunkStorage` write to local disk. In a multi-replica deployment, either switch file persistence to object storage (for example with `TenonAdmin.Storage.S3`; see [Object Storage (S3 / OSS / MinIO)](/guide/object-storage)) or mount the same shared writable volume across all replicas (such as a shared Compose named volume or a Kubernetes `ReadWriteMany` PersistentVolume), so download requests landing on any replica can find uploaded files.
 
 ::: warning Chunk Storage Still Matters with Object Storage
-Even after replacing `IFileStorage` with Alibaba Cloud OSS, AWS S3, or MinIO, large chunked uploads still stage chunks in `ChunkStorage` before merging. If chunked uploads are enabled, either mount shared writable storage for `ChunkStorage` or configure sticky sessions on the load balancer for upload traffic.
+Even after enabling `TenonAdmin.Storage.S3` or replacing `IFileStorage` with Alibaba Cloud OSS, AWS S3, or MinIO, large chunked uploads still stage chunks in `ChunkStorage` before merging. If chunked uploads are enabled, either mount shared writable storage for `ChunkStorage` or configure sticky sessions on the load balancer for upload traffic.
 :::
 
 ### 4. Configure Trusted Proxies & Isolate Backend Ports

@@ -89,10 +89,10 @@ bash scripts/smoke-multi-replica.sh http://localhost:8080
 
 ### 3. 使用共享文件存储
 
-默认的本地文件存储 `LocalFileStorage` 和分片上传临时目录 `ChunkStorage` 都读写本地磁盘。多副本部署时，所有后端副本必须挂载同一个共享可写存储（例如 Compose 共享具名卷，或 Kubernetes 的 `ReadWriteMany` 持久卷），否则下载请求或分片合并请求落到另一台副本时，会出现文件不存在或分片缺失错误。
+默认的本地文件存储 `LocalFileStorage` 和分片上传临时目录 `ChunkStorage` 都读写本地磁盘。多副本部署时，要么把正式文件存储切换到对象存储（例如安装可选包 `TenonAdmin.Storage.S3`，配置方式见[对象存储（S3 / OSS / MinIO）](/zh/guide/object-storage)），要么让所有后端副本挂载同一个共享可写存储（例如 Compose 共享具名卷，或 Kubernetes 的 `ReadWriteMany` 持久卷），否则下载请求落到另一台副本时会找不到文件。
 
 ::: warning 替换对象存储时仍需注意分片临时目录
-即使你把 `IFileStorage` 替换为阿里云 OSS、AWS S3 或 MinIO，大文件分片上传在合并前仍会使用 `ChunkStorage`。如果业务开启了分片上传，仍需为 `ChunkStorage` 配置共享可写目录，或由负载均衡为上传会话配置黏性路由。
+即使你已启用 `TenonAdmin.Storage.S3` 或自行把 `IFileStorage` 替换为阿里云 OSS、AWS S3、MinIO，大文件分片上传在合并前仍会使用 `ChunkStorage`。如果业务开启了分片上传，仍需为 `ChunkStorage` 配置共享可写目录，或由负载均衡为上传会话配置黏性路由。
 :::
 
 ### 4. 配置反向代理信任与端口隔离

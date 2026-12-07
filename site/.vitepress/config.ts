@@ -25,6 +25,7 @@ const enGuideSidebar = [
     text: 'Common Capabilities',
     items: [
       { text: 'Excel Import & Export', link: '/guide/import-export' },
+      { text: 'Object Storage (S3 / OSS / MinIO)', link: '/guide/object-storage' },
       { text: 'Scheduled Jobs', link: '/guide/scheduled-jobs' },
       { text: 'Approval Workflows', link: '/guide/workflow' },
       { text: 'System Integration: Quick Start', link: '/guide/integration' },
@@ -232,6 +233,7 @@ const zhGuideSidebar = [
     text: '常用业务能力',
     items: [
       { text: 'Excel 导入与导出', link: '/zh/guide/import-export' },
+      { text: '对象存储（S3 / OSS / MinIO）', link: '/zh/guide/object-storage' },
       { text: '定时任务', link: '/zh/guide/scheduled-jobs' },
       { text: '审批工作流', link: '/zh/guide/workflow' },
       { text: '系统集成：快速上手', link: '/zh/guide/integration' },
