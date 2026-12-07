@@ -1,0 +1,223 @@
+.tenon-rte {
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-container);
+  color: var(--color-text-primary);
+  overflow: hidden;
+  transition: border-color var(--motion-duration-feedback) var(--motion-ease-standard);
+}
+
+.tenon-rte:focus-within:not(.is-disabled) {
+  border-color: var(--color-primary);
+}
+
+.tenon-rte.is-disabled {
+  opacity: 0.72;
+  background: var(--color-fill);
+}
+
+.tenon-rte__sr-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
+}
+
+.tenon-rte__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-fill);
+}
+
+.tenon-rte__divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--color-border-strong);
+}
+
+.tenon-rte__btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.tenon-rte__btn:hover:not(:disabled) {
+  background: var(--color-fill-hover);
+  color: var(--color-text-primary);
+}
+
+.tenon-rte__btn.is-active {
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+}
+
+:root[data-theme="dark"] .tenon-rte__btn.is-active {
+  color: var(--color-primary-hover);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+
+.tenon-rte__btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.tenon-rte__link-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: 250px;
+}
+
+.tenon-rte__link-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}
+
+.tenon-rte__content .tiptap {
+  min-height: inherit;
+  padding: 12px 14px;
+  outline: none;
+  font-size: var(--font-size-base);
+  line-height: 1.7;
+}
+
+.tenon-rte__content .tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--color-text-tertiary);
+  pointer-events: none;
+  height: 0;
+}
+
+.tenon-rte__footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 12px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg-container);
+}
+
+.tenon-rte__counter {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.tenon-rte__counter.is-limit {
+  color: var(--color-danger);
+}
+
+.tenon-rte-prose,
+.tenon-rte__content .tiptap {
+  font-size: var(--font-size-base);
+  line-height: 1.7;
+  color: var(--color-text-primary);
+  word-break: break-word;
+}
+
+.tenon-rte-prose h1,
+.tenon-rte-prose h2,
+.tenon-rte-prose h3,
+.tenon-rte__content .tiptap h1,
+.tenon-rte__content .tiptap h2,
+.tenon-rte__content .tiptap h3 {
+  margin: 0.85em 0 0.45em;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.35;
+  color: var(--color-text-primary);
+}
+
+.tenon-rte-prose h1,
+.tenon-rte__content .tiptap h1 { font-size: 1.5em; }
+.tenon-rte-prose h2,
+.tenon-rte__content .tiptap h2 { font-size: 1.25em; }
+.tenon-rte-prose h3,
+.tenon-rte__content .tiptap h3 { font-size: 1.1em; }
+
+.tenon-rte-prose p,
+.tenon-rte__content .tiptap p {
+  margin: 0.45em 0;
+}
+
+.tenon-rte-prose p:first-child { margin-top: 0; }
+.tenon-rte-prose p:last-child { margin-bottom: 0; }
+
+.tenon-rte-prose ul,
+.tenon-rte-prose ol,
+.tenon-rte__content .tiptap ul,
+.tenon-rte__content .tiptap ol {
+  margin: 0.5em 0;
+  padding-left: 1.5em;
+}
+
+.tenon-rte-prose blockquote,
+.tenon-rte__content .tiptap blockquote {
+  margin: 0.6em 0;
+  padding: 0.35em 0.9em;
+  border-left: 3px solid var(--color-primary);
+  background: var(--color-fill);
+  color: var(--color-text-secondary);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.tenon-rte-prose code,
+.tenon-rte__content .tiptap code {
+  padding: 0.12em 0.38em;
+  border-radius: 4px;
+  font-family: var(--font-family-mono);
+  font-size: 0.88em;
+  background: var(--color-fill);
+}
+
+.tenon-rte-prose pre,
+.tenon-rte__content .tiptap pre {
+  margin: 0.65em 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-fill);
+  overflow-x: auto;
+}
+
+.tenon-rte-prose pre code,
+.tenon-rte__content .tiptap pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.tenon-rte-prose a,
+.tenon-rte__content .tiptap a {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
+.tenon-rte-prose img,
+.tenon-rte__content .tiptap img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.6em 0;
+  border-radius: var(--radius-sm);
+}
+
+.tenon-rte-prose hr,
+.tenon-rte__content .tiptap hr {
+  margin: 0.9em 0;
+  border: none;
+  border-top: 1px solid var(--color-border);
+}

@@ -4,14 +4,14 @@
 // 导入导出(G7):ImportWizard 四步向导 + ExportColumnsModal 选列导出(带当前筛选)。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { App, Avatar, Button, Card, Col, Dropdown, Form, Input, Modal, Row, Select, Space, Switch, Tag, Tree, type MenuProps } from 'antd'
+import { App, Button, Card, Col, Dropdown, Form, Input, Modal, Row, Select, Space, Switch, Tag, Tree, type MenuProps } from 'antd'
 import type { TreeDataNode } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { DataTable, type DataTableHandle, type PageFetcher } from '@/components/DataTable'
 import type { ProColumns } from '@ant-design/pro-components'
 import { Can } from '@/components/Can'
 import { FormContainer } from '@/components/FormContainer'
-import { FileUpload } from '@/components/FileUpload'
+import { ImageUpload } from '@/components/ImageUpload'
 import { StatusSwitch } from '@/components/StatusSwitch'
 import { DictSelect } from '@/components/DictSelect'
 import { DictTag } from '@/components/DictTag'
@@ -177,7 +177,6 @@ export default function UserPage() {
   const [editingId, setEditingId] = useState<ApiId | null>(null)
   // 头像现有上传控件,升级为受控 state(开弹窗同步、上传写回、save 并入 full)。存 viewUrl 签名直链,不存 id/storagePath。
   const [avatar, setAvatar] = useState<string | null>(null)
-  const [avatarUploading, setAvatarUploading] = useState(false)
   const watchedName = Form.useWatch('name', form) // 头像占位字母跟随姓名
 
   const openAdd = () => {
@@ -496,23 +495,16 @@ export default function UserPage() {
               </Col>
             )}
             <Col span={24}>
-              {/* 头像:非表单字段,受控 state。预览用 Avatar(有图显图、无图显姓名首字母);上传走共享 FileUpload。 */}
+              {/* 头像:受控 state，接入带圆形裁剪的 ImageUpload，存 viewUrl 签名直链。 */}
               <Form.Item label={t('user.avatar')}>
-                <Space>
-                  <Avatar shape="circle" size={48} src={avatar || undefined}>
-                    {watchedName?.trim()?.[0]?.toUpperCase()}
-                  </Avatar>
-                  <FileUpload
-                    accept="image/*"
-                    showUploadList={false}
-                    onLoadingChange={setAvatarUploading}
-                    onUploaded={(o) => setAvatar(o.viewUrl ?? null)}
-                  >
-                    <Button size="small" loading={avatarUploading}>
-                      {avatarUploading ? t('user.avatarUploading') : t('user.avatar')}
-                    </Button>
-                  </FileUpload>
-                </Space>
+                <ImageUpload
+                  value={avatar}
+                  onChange={(v) => setAvatar(typeof v === 'string' ? v : null)}
+                  shape="circle"
+                  size={56}
+                  crop
+                  placeholderText={watchedName?.trim()?.[0]?.toUpperCase() || '?'}
+                />
               </Form.Item>
             </Col>
           </Row>

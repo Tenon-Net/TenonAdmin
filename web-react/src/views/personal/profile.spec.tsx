@@ -8,7 +8,7 @@ import type { UserProfile } from '@/types/api'
 
 // gender/avatar 控件依赖字典/上传,stub 掉;值由 setFieldsValue 灌进表单 store,validateFields 照样带上。
 vi.mock('@/components/DictSelect', () => ({ DictSelect: () => <div data-testid="dict" /> }))
-vi.mock('@/components/FileUpload', () => ({ FileUpload: (p: { children?: unknown }) => <div data-testid="upload">{p.children as never}</div> }))
+vi.mock('@/components/ImageUpload', () => ({ ImageUpload: () => <div data-testid="upload" /> }))
 
 import ProfilePage from './profile'
 

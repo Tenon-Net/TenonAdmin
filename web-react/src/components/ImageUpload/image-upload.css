@@ -1,0 +1,250 @@
+.tenon-image-upload {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.tenon-image-upload__sr-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
+}
+
+.tenon-image-upload__avatar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.tenon-image-upload__avatar-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform var(--motion-duration-feedback) var(--motion-ease-standard);
+}
+
+.tenon-image-upload__avatar-btn:disabled {
+  cursor: default;
+}
+
+.tenon-image-upload__avatar-btn.is-clickable:hover {
+  transform: scale(1.03);
+}
+
+.tenon-image-upload__avatar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.tenon-image-upload__wall {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+.tenon-image-upload__card {
+  position: relative;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-fill);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.tenon-image-upload__card.is-drag-over {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary-light);
+}
+
+.tenon-image-upload__thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tenon-image-upload__overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  background: var(--color-mask);
+  opacity: 0;
+  transition: opacity var(--motion-duration-feedback) var(--motion-ease-standard);
+}
+
+.tenon-image-upload__card:hover .tenon-image-upload__overlay,
+.tenon-image-upload__card:focus-within .tenon-image-upload__overlay {
+  opacity: 1;
+}
+
+.tenon-image-upload__overlay-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.tenon-image-upload__overlay-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.tenon-image-upload__overlay-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.tenon-image-upload__overlay-btn.is-danger:hover:not(:disabled) {
+  background: var(--color-danger);
+}
+
+.tenon-image-upload__tile {
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--color-border-strong);
+  background: var(--color-bg-container);
+  color: var(--color-text-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color var(--motion-duration-feedback) var(--motion-ease-standard), color var(--motion-duration-feedback) var(--motion-ease-standard);
+}
+
+.tenon-image-upload__tile:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.tenon-image-upload__tile:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.tenon-image-upload__tile-text {
+  font-size: var(--font-size-xs);
+  line-height: 1.2;
+  text-align: center;
+}
+
+.tenon-image-upload__tile-count {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+}
+
+.tenon-crop__body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.tenon-crop__stage {
+  position: relative;
+  width: 320px;
+  height: 320px;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: #14161c;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.tenon-crop__stage:focus-visible {
+  box-shadow: 0 0 0 2px var(--color-primary);
+}
+
+.tenon-crop__stage.is-dragging {
+  cursor: grabbing;
+}
+
+.tenon-crop__source {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  max-width: none;
+  max-height: none;
+  transform-origin: center center;
+  pointer-events: none;
+}
+
+.tenon-crop__mask {
+  position: absolute;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.56);
+  pointer-events: none;
+}
+
+.tenon-crop__mask.is-round {
+  border-radius: 50%;
+}
+
+.tenon-crop__grid {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to right, rgba(255, 255, 255, 0.22) 1px, transparent 1px) 33.33% 0 / 33.33% 100%,
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.22) 1px, transparent 1px) 0 33.33% / 100% 33.33%;
+}
+
+.tenon-crop__hint {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.tenon-crop__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  width: 100%;
+}
+
+.tenon-crop__label {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.tenon-crop__slider {
+  flex: 1;
+  min-width: 0;
+}
+
+.tenon-lightbox__body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-12);
+}
+
+.tenon-lightbox__img {
+  max-width: 78vw;
+  max-height: 75vh;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}

@@ -2,11 +2,10 @@
 // 提交是全量替换(后端 UpdateProfileInput),整表单一把梭。手机/邮箱直改不做二次验证(内核无短信/邮件通道,操作日志留痕)。
 // 载入/保存字段映射纯逻辑抽 personalForms.ts(变异钉)。
 import { useEffect, useState } from 'react'
-import { App, Avatar, Button, Card, Form, Input, Spin } from 'antd'
+import { App, Button, Card, Form, Input, Spin } from 'antd'
 import { useTranslation } from 'react-i18next'
-import { AppIcon } from '@/components/AppIcon'
 import { DictSelect } from '@/components/DictSelect'
-import { FileUpload } from '@/components/FileUpload'
+import { ImageUpload } from '@/components/ImageUpload'
 import { personalApi } from '@/api'
 import { useUserStore } from '@/stores/user'
 import { translateError } from '@/utils/error'
@@ -16,12 +15,10 @@ export default function ProfilePage() {
   const { t } = useTranslation()
   const { message } = App.useApp()
   const [form] = Form.useForm<ProfileEditable>()
-  const avatar = Form.useWatch('avatar', form)
   const name = Form.useWatch('name', form) ?? ''
   const [ro, setRo] = useState({ account: '', org: '—', position: '—' }) // 只读展示字段,不入表单
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [avatarUploading, setAvatarUploading] = useState(false)
 
   useEffect(() => {
     personalApi
@@ -60,26 +57,8 @@ export default function ProfilePage() {
     <Card title={t('profile.title')} style={{ maxWidth: 560 }}>
       <Spin spinning={loading}>
         <Form form={form} labelCol={{ flex: '0 0 80px' }} labelAlign="left">
-          <Form.Item label={t('profile.avatar')}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <Avatar size={48} src={avatar || undefined} style={{ flexShrink: 0 }}>
-                {initial(name)}
-              </Avatar>
-              <FileUpload
-                accept="image/*"
-                showUploadList={false}
-                onLoadingChange={setAvatarUploading}
-                onUploaded={(o) => form.setFieldValue('avatar', o.viewUrl ?? null)}
-              >
-                <Button size="small" loading={avatarUploading} disabled={avatarUploading} icon={<AppIcon icon="ph:upload-simple" size={14} />}>
-                  {avatarUploading ? t('profile.avatarUploading') : t('profile.avatar')}
-                </Button>
-              </FileUpload>
-            </div>
-          </Form.Item>
-          {/* avatar 隐藏注册项:FileUpload 经 setFieldValue 写入,validateFields 才会带上(防 C9 漏字段) */}
-          <Form.Item name="avatar" hidden>
-            <Input />
+          <Form.Item name="avatar" label={t('profile.avatar')}>
+            <ImageUpload shape="circle" size={56} crop placeholderText={initial(name)} />
           </Form.Item>
           <Form.Item label={t('profile.account')}>
             <Input value={ro.account} disabled />
