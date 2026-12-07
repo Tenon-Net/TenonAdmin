@@ -19,6 +19,7 @@ import { menuApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { MenuType, type MenuInput, type MenuTreeNode } from '@/types/menu'
 import type { ApiId, PermissionRouteItem } from '@/types/api'
+import { suggestButtonTitleKey } from '../menuSeedTools'
 
 // tree/routes 由父页传入并保持响应:父页 CRUD 后 load() 刷新 tree,本弹窗的 buttons 计算属性随之更新,
 // 无需自己再发一次整树请求。
@@ -191,14 +192,9 @@ const filteredBatchRows = computed(() => {
   })
 })
 
-/** HTTP 方法 → 默认标题(可就地改)。 */
-function defaultTitle(method: string): string {
-  const m = method.toUpperCase()
-  if (m === 'GET') return t('menu.btnQuery')
-  if (m === 'POST') return t('menu.btnCreate')
-  if (m === 'PUT' || m === 'PATCH') return t('menu.btnUpdate')
-  if (m === 'DELETE') return t('menu.btnDelete')
-  return method
+function defaultTitle(route: PermissionRouteItem): string {
+  const key = suggestButtonTitleKey(route)
+  return key ? t(key) : route.method
 }
 function openBatch() {
   batchKeyword.value = ''
@@ -206,7 +202,7 @@ function openBatch() {
   // 只列当前菜单还没建过的路由,避免重复。
   batchRows.value = props.routes
     .filter((r) => !usedCodes.value.has(r.code))
-    .map((r) => ({ code: r.code, method: r.method, path: r.path, title: defaultTitle(r.method), checked: false }))
+    .map((r) => ({ code: r.code, method: r.method, path: r.path, title: defaultTitle(r), checked: false }))
   batchShow.value = true
 }
 const batchChecked = computed(() => batchRows.value.filter((r) => r.checked))
@@ -215,13 +211,28 @@ async function saveBatch() {
   if (!picked.length) return false // 未选任何路由,别关弹窗
   batchSaving.value = true
   try {
-    // ponytail: 逐个 add,量级大到卡顿再考虑后端批量端点
-    for (const r of picked) {
-      await menuApi.add({
-        parentId: menuId.value ?? 0, type: MenuType.Button, title: r.title.trim() || r.method,
-        permission: r.code, sort: 0, enabled: true, moduleId: null,
-        path: '', component: '', icon: '', visible: true,
-      })
+    const items: MenuInput[] = picked.map((r) => ({
+      parentId: menuId.value ?? 0, type: MenuType.Button, title: r.title.trim() || r.method,
+      permission: r.code, sort: 0, enabled: true, moduleId: null,
+      path: '', component: '', icon: '', visible: true,
+    }))
+    if (auth.hasPerm('POST:/api/v1/sys/menu/batch-add')) {
+      await menuApi.batchAdd(items)
+    } else {
+      const savedCodes: string[] = []
+      try {
+        for (const item of items) {
+          await menuApi.add(item)
+          savedCodes.push(item.permission)
+        }
+      } catch (e) {
+        if (savedCodes.length) {
+          batchRows.value = batchRows.value.filter((r) => !savedCodes.includes(r.code))
+          emit('changed')
+        }
+        message.error(translateError(e))
+        return false
+      }
     }
     message.success(t('menu.saved'))
     emit('changed')

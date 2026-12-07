@@ -848,6 +848,8 @@ export const menuApi = {
   /** 可授权路由清单(后端 EndpointDataSource 实时算出,含消费方自建控制器);喂菜单表单「权限码」下拉,免手敲。 */
   routes: () => client.GET('/api/v1/sys/menu/routes', {}).then((r) => unwrap<PermissionRouteItem[]>(r)),
   add: (body: MenuInput) => client.POST('/api/v1/sys/menu/add', { body }).then((r) => unwrap<ApiId>(r)),
+  batchAdd: (items: MenuInput[]) =>
+    client.POST('/api/v1/sys/menu/batch-add', { body: { items } }).then((r) => unwrap<ApiId[]>(r)),
   update: (id: ApiId, body: MenuInput) =>
     client.PUT('/api/v1/sys/menu/{id}', { params: { path: { id } }, body }).then((r) => unwrap<boolean>(r)),
   remove: (id: ApiId) =>
