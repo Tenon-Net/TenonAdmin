@@ -4,7 +4,7 @@
 // 手机/邮箱直接改不做二次验证——内核无短信/邮件通道,管理员本可在用户管理任改,操作日志留痕(后端注释同款理由)。
 import { onMounted, reactive, shallowRef, useTemplateRef } from 'vue'
 import {
-  NCard, NForm, NFormItem, NInput, NButton, NSpin, NAvatar, useMessage,
+  NCard, NForm, NFormItem, NInput, NButton, NSpin, useMessage,
   type FormInst, type FormRules,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
@@ -12,8 +12,7 @@ import { personalApi } from '@/api'
 import { useUserStore } from '@/stores/user'
 import { translateError } from '@/utils/error'
 import DictSelect from '@/components/DictSelect/index.vue'
-import FileUpload from '@/components/FileUpload/index.vue'
-import AppIcon from '@/components/AppIcon.vue'
+import ImageUpload from '@/components/ImageUpload/index.vue'
 
 const { t } = useI18n()
 const message = useMessage()
@@ -21,7 +20,6 @@ const user = useUserStore()
 
 const loading = shallowRef(true)
 const saving = shallowRef(false)
-const avatarUploading = shallowRef(false)
 const formRef = useTemplateRef<FormInst | null>('formRef')
 const model = reactive({
   account: '',
@@ -98,23 +96,13 @@ async function save() {
     <n-spin :show="loading">
       <n-form ref="formRef" :model="model" :rules="rules" label-placement="left" :label-width="80">
         <n-form-item :label="t('profile.avatar')">
-          <div class="avatar-field">
-            <n-avatar round :size="48" style="flex-shrink: 0" :src="model.avatar || undefined">
-              <template #fallback>{{ initial(model.name) }}</template>
-              <template v-if="!model.avatar">{{ initial(model.name) }}</template>
-            </n-avatar>
-            <FileUpload
-              accept="image/*"
-              :show-file-list="false"
-              @loading-change="(v) => (avatarUploading = v)"
-              @uploaded="(o) => (model.avatar = o.viewUrl ?? null)"
-            >
-              <n-button size="small" :loading="avatarUploading" :disabled="avatarUploading">
-                <template #icon><AppIcon icon="ph:upload-simple" :size="14" /></template>
-                {{ avatarUploading ? t('profile.avatarUploading') : t('profile.avatar') }}
-              </n-button>
-            </FileUpload>
-          </div>
+          <ImageUpload
+            v-model:value="model.avatar"
+            shape="circle"
+            :size="56"
+            crop
+            :placeholder-text="initial(model.name)"
+          />
         </n-form-item>
         <n-form-item :label="t('profile.account')">
           <n-input :value="model.account" disabled />
@@ -147,11 +135,3 @@ async function save() {
     </n-spin>
   </n-card>
 </template>
-
-<style scoped>
-.avatar-field {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-</style>

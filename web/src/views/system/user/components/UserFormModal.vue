@@ -4,16 +4,15 @@
 // 新增留空口令时后端生成随机强口令,经 emit('passwordGenerated') 交回父页用同一结果弹层展示(明文仅此一次)。
 import { reactive, shallowRef, useTemplateRef } from 'vue'
 import {
-  NButton, NAvatar, NInput, NForm, NFormItemGi, NGrid, NSelect, NSwitch,
+  NInput, NForm, NFormItemGi, NGrid, NSelect, NSwitch,
   useMessage, type FormInst, type FormRules,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import AppIcon from '@/components/AppIcon.vue'
 import PasswordStrength from '@/components/PasswordStrength/index.vue'
 import FormContainer from '@/components/FormContainer/index.vue'
 import OrgTreeSelect from '@/components/OrgTreeSelect/index.vue'
 import DictSelect from '@/components/DictSelect/index.vue'
-import FileUpload from '@/components/FileUpload/index.vue'
+import ImageUpload from '@/components/ImageUpload/index.vue'
 import { userApi } from '@/api'
 import { translateError } from '@/utils/error'
 import type { AddUserInput, ApiId, UpdateUserInput, UserItem } from '@/types/api'
@@ -67,7 +66,6 @@ const blank = (): UserForm => ({
   enabled: true, forceTotp: false, totpEnabled: false, roleIds: [],
 })
 const form = reactive<UserForm>(blank())
-const avatarUploading = shallowRef(false) // 头像上传中:给上传按钮加 spinner,别让用户对着空白干等
 
 function openAdd() {
   editingId.value = null
@@ -189,23 +187,13 @@ async function save() {
           <n-switch :value="form.totpEnabled" disabled />
         </n-form-item-gi>
         <n-form-item-gi :span="2" :label="t('user.avatar')">
-          <div class="avatar-field">
-            <n-avatar round :size="48" style="flex-shrink: 0" :src="form.avatar || undefined">
-              <template #fallback>{{ initial(form.name) }}</template>
-              <template v-if="!form.avatar">{{ initial(form.name) }}</template>
-            </n-avatar>
-            <FileUpload
-              accept="image/*"
-              :show-file-list="false"
-              @loading-change="(v) => (avatarUploading = v)"
-              @uploaded="(o) => (form.avatar = o.viewUrl ?? null)"
-            >
-              <n-button size="small" :loading="avatarUploading" :disabled="avatarUploading">
-                <template #icon><AppIcon icon="ph:upload-simple" :size="14" /></template>
-                {{ avatarUploading ? t('user.avatarUploading') : t('user.avatar') }}
-              </n-button>
-            </FileUpload>
-          </div>
+          <ImageUpload
+            v-model:value="form.avatar"
+            shape="circle"
+            :size="56"
+            crop
+            :placeholder-text="initial(form.name)"
+          />
         </n-form-item-gi>
       </n-grid>
     </n-form>
@@ -217,11 +205,5 @@ async function save() {
 .pw-field {
   flex: 1;
   min-width: 0;
-}
-/* 头像:当前预览 + 上传按钮横排 */
-.avatar-field {
-  display: flex;
-  align-items: center;
-  gap: 12px;
 }
 </style>
