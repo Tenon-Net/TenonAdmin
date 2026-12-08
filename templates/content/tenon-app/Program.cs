@@ -1,7 +1,24 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TenonAdmin.AspNetCore;
+#if (redis)
+using TenonAdmin.Caching.Redis;
+#endif
+#if (mailkit)
+using TenonAdmin.Email.MailKit;
+#endif
+#if (excel)
+using TenonAdmin.Excel;
+#endif
 #if (integration)
 using TenonAdmin.Integration;
+#endif
+#if (s3)
+using TenonAdmin.Storage.S3;
+#endif
+#if (workflow)
+using TenonAdmin.Workflow;
+#endif
+#if (integration)
 using TenonApp.Integrations;
 #endif
 using TenonApp.Modules;
@@ -10,6 +27,31 @@ using TenonApp.Modules;
 // 加业务模块:复制 Modules/SampleDoc* 四件套改名,并在下方追加一行 TryAddScoped。
 var builder = WebApplication.CreateBuilder(args);
 
+#if (redis)
+// 可选卫星包 Redis 缓存(须在 AddTenonAdmin 之前调用才赢 TryAdd;Provider != Redis 时保持内存缓存默认)。
+builder.Services.AddTenonAdminRedisCache(builder.Configuration);
+
+#endif
+#if (s3)
+// 可选卫星包 S3 兼容对象存储(须在 AddTenonAdmin 之前调用;Provider != S3 时保留本地磁盘存储)。
+builder.Services.AddTenonAdminS3Storage(builder.Configuration);
+
+#endif
+#if (excel)
+// 可选卫星包 Excel 导入导出(须在 AddTenonAdmin 之前调用才赢 TryAdd)。
+builder.Services.AddTenonAdminExcel();
+
+#endif
+#if (mailkit)
+// 可选卫星包 MailKit SMTP 通道(须在 AddTenonAdmin 之前调用;Host 留空时仅写开发日志)。
+builder.Services.AddTenonAdminMailKit();
+
+#endif
+#if (workflow)
+// 可选卫星包审批工作流(还须在下方 AddTenonAdmin 回调中调用 UseWorkflow 挂载实体与控制器)。
+builder.Services.AddTenonAdminWorkflow(builder.Configuration);
+
+#endif
 #if (integration)
 // 第三方接入模块(TryAdd 注册;要替换其中任一内置服务,在这一行之前注册同一接口)。
 builder.Services.AddTenonAdminIntegration(builder.Configuration);
@@ -19,6 +61,9 @@ builder.Services.AddTenonAdminIntegration(builder.Configuration);
 builder.Services.AddTenonAdmin(builder.Configuration, o =>
 {
     o.ApplicationAssemblies.Add(typeof(Program).Assembly);
+#if (workflow)
+    o.UseWorkflow();      // 工作流 wf_* 表、管理/审批端点、内置审批人与后台调度
+#endif
 #if (integration)
     o.UseIntegration();   // 第三方接入的表、管理与开放端点、菜单和后台任务
 #endif

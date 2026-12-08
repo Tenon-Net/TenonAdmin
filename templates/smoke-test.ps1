@@ -30,6 +30,10 @@ $sanitized = $name -replace '-', '_'
 $out  = Join-Path $work $name
 $itgName = 'probe-itg'
 $itgOut  = Join-Path $work $itgName
+$fullName = 'probe-full'
+$fullOut  = Join-Path $work $fullName
+$reactName = 'probe-react'
+$reactOut  = Join-Path $work $reactName
 $ver  = $Version
 $base = "http://localhost:$Port"
 New-Item -ItemType Directory -Force -Path $feed | Out-Null
@@ -170,9 +174,11 @@ try {
             throw "FAILED: generated project does not reference the packed version $ver. The template default was not stamped at pack time. csproj says: $(($csproj | Select-String 'PackageReference.*TenonAdmin' -AllMatches).Matches.Value -join ', ')"
         }
 
-        # The integration module is opt-in: the default scaffold must not carry its package or its samples.
-        if ($csproj -match 'TenonAdmin\.Integration' -or (Test-Path (Join-Path $out 'Integrations'))) {
-            throw 'FAILED: the default scaffold references TenonAdmin.Integration or contains Integrations/; the module must stay opt-in (--integration).'
+        # All optional modules stay opt-in: the default scaffold must not carry satellite packages or generated helpers.
+        if ($csproj -match 'TenonAdmin\.(Workflow|Excel|Caching\.Redis|Storage\.S3|Email\.MailKit|Integration)' -or
+            (Test-Path (Join-Path $out 'Integrations')) -or
+            (Test-Path (Join-Path $out 'init-frontend.mjs'))) {
+            throw 'FAILED: the default scaffold references optional satellite packages or contains Integrations/ or init-frontend.mjs; all optional modules must stay opt-in.'
         }
 
         # The generated Dockerfile is never built here (no docker in CI for this job), so a hyphenated
@@ -199,7 +205,12 @@ try {
         # -warnaserror:NU1603 is the general net: restore must find the exact version, never float to it.
         Write-Host "== build generated project without restoring again (exact version required)"
         dotnet build $out -c Release --no-restore -warnaserror:NU1603; Check 'build'
-        Test-GeneratedHost $out $name $null
+        Test-GeneratedHost $out $name {
+            $wfStatus = Get-HttpStatus "$base/api/v1/workflow/definition/page"
+            if ($wfStatus -ne 404) {
+                throw "FAILED: default scaffold exposed workflow route /api/v1/workflow/definition/page ($wfStatus), expected 404."
+            }
+        }
 
         # --integration adds a second package (TenonAdmin.Integration) that the default scaffold never touches,
         # plus consumer code compiled against it. Same bar: exact packed version, build, and a live host whose
@@ -248,7 +259,87 @@ try {
             else { $env:TenonAdmin__Seed__AdminPassword = $oldAdminPassword }
         }
 
-        Write-Host "`n[OK] smoke passed: generated tenon-app (default and --integration) compiles and runs against the real kernel."
+        # Full combination: all optional backend satellites + Vue frontend initializer.
+        Write-Host "== scaffold tenon-app full combo -> $fullOut"
+        dotnet new tenon-app -n $fullName -o $fullOut --workflow --excel --redis --s3 --mailkit --integration --frontend vue
+        Check 'dotnet new (full combo) + automatic restore'
+        $fullCsproj = Get-Content (Join-Path $fullOut "$fullName.csproj") -Raw
+        foreach ($pkg in @(
+            'TenonAdmin',
+            'TenonAdmin.Workflow',
+            'TenonAdmin.Excel',
+            'TenonAdmin.Caching.Redis',
+            'TenonAdmin.Storage.S3',
+            'TenonAdmin.Email.MailKit',
+            'TenonAdmin.Integration'
+        )) {
+            if ($fullCsproj -notmatch [regex]::Escape("Include=`"$pkg`" Version=`"$ver`"")) {
+                throw "FAILED: full scaffold does not reference $pkg Version=`"$ver`"."
+            }
+        }
+        if ($fullCsproj -notmatch 'DefaultItemExcludes') {
+            throw 'FAILED: --frontend vue scaffold did not exclude ./web/** via DefaultItemExcludes.'
+        }
+        if (-not (Test-Path (Join-Path $fullOut 'Integrations/SampleDocSyncAdapter.cs')) -or
+            -not (Test-Path (Join-Path $fullOut 'init-frontend.mjs'))) {
+            throw 'FAILED: full scaffold did not generate Integrations/ and init-frontend.mjs.'
+        }
+        if (Get-Command node -ErrorAction SilentlyContinue) {
+            $vueDryRun = (node (Join-Path $fullOut 'init-frontend.mjs') --dry-run) -join "`n"
+            Check 'node init-frontend.mjs --dry-run (vue)'
+            if ($vueDryRun -notmatch '"templateDir"\s*:\s*"web"' -or $vueDryRun -notmatch '"devPort"\s*:\s*5175') {
+                throw "FAILED: Vue init-frontend.mjs --dry-run returned unexpected output:`n$vueDryRun"
+            }
+        }
+        Write-Host "== build full combo project without restoring again (exact version required)"
+        dotnet build $fullOut -c Release --no-restore -warnaserror:NU1603; Check 'build (full)'
+        $oldAdminPassword = $env:TenonAdmin__Seed__AdminPassword
+        $env:TenonAdmin__Seed__AdminPassword = 'TemplateSmoke@123'
+        try {
+            Test-GeneratedHost $fullOut $fullName {
+                $readyStatus = Get-HttpStatus "$base/health/ready"
+                if ($readyStatus -ne 200) {
+                    throw "FAILED: full scaffold /health/ready returned $readyStatus, expected 200."
+                }
+                $openStatus = Get-HttpStatus "$base/api/open/v1/sample-docs"
+                if ($openStatus -ne 401) {
+                    throw "FAILED: full scaffold GET /api/open/v1/sample-docs returned $openStatus, expected 401."
+                }
+                $login = Invoke-Json 'Post' "$base/api/v1/auth/login" @{ account = 'superAdmin'; password = 'TemplateSmoke@123' }
+                $auth = @{ Authorization = "Bearer $($login.data.accessToken)" }
+                $wfPage = Invoke-RestMethod -Method Get -Uri "$base/api/v1/workflow/definition/page" -Headers $auth -TimeoutSec 10
+                if ($wfPage.code -ne 0) {
+                    throw "FAILED: full scaffold /api/v1/workflow/definition/page returned code $($wfPage.code), expected 0."
+                }
+                $xlsxResp = Invoke-WebRequest -Method Get -Uri "$base/api/v1/sys/user/import/template" -Headers $auth -UseBasicParsing -TimeoutSec 10
+                $contentType = [string]$xlsxResp.Headers['Content-Type']
+                if ($xlsxResp.StatusCode -ne 200 -or $contentType -notmatch 'spreadsheetml') {
+                    throw "FAILED: full scaffold Excel import template returned HTTP $($xlsxResp.StatusCode) ($contentType)."
+                }
+            }
+        }
+        finally {
+            if ($null -eq $oldAdminPassword) { Remove-Item Env:TenonAdmin__Seed__AdminPassword -ErrorAction SilentlyContinue }
+            else { $env:TenonAdmin__Seed__AdminPassword = $oldAdminPassword }
+        }
+
+        # Verify --frontend react script variant without extra NuGet restore.
+        Write-Host "== scaffold tenon-app --frontend react -> $reactOut"
+        dotnet new tenon-app -n $reactName -o $reactOut --frontend react --skipRestore
+        Check 'dotnet new --frontend react'
+        $reactCsproj = Get-Content (Join-Path $reactOut "$reactName.csproj") -Raw
+        if ($reactCsproj -notmatch 'DefaultItemExcludes' -or -not (Test-Path (Join-Path $reactOut 'init-frontend.mjs'))) {
+            throw 'FAILED: --frontend react scaffold missed DefaultItemExcludes or init-frontend.mjs.'
+        }
+        if (Get-Command node -ErrorAction SilentlyContinue) {
+            $reactDryRun = (node (Join-Path $reactOut 'init-frontend.mjs') --dry-run) -join "`n"
+            Check 'node init-frontend.mjs --dry-run (react)'
+            if ($reactDryRun -notmatch '"templateDir"\s*:\s*"web-react"' -or $reactDryRun -notmatch '"devPort"\s*:\s*5174') {
+                throw "FAILED: React init-frontend.mjs --dry-run returned unexpected output:`n$reactDryRun"
+            }
+        }
+
+        Write-Host "`n[OK] smoke passed: generated tenon-app (default, --integration, full combo, and --frontend react) compiles and runs against the real kernel."
     }
     finally {
         dotnet new uninstall TenonAdmin.Templates 2>$null | Out-Null

@@ -34,6 +34,26 @@ dotnet run
 
 实体在本程序集内,`AddTenonAdmin(..., o => o.ApplicationAssemblies.Add(...))` 已登记 → 自动建表、控制器自动挂路由。**权限码 = 规范化路由**(如 `GET:/api/v1/sample/doc`),普通用户经角色-菜单授权;超管放行。
 
-## 第三方接入(可选)
+## 可选卫星包与前端联动
 
-生成时加 `--integration`:项目多引用 `TenonAdmin.Integration`,`Program.cs` 接好模块,`Integrations/` 下是开放接口、普通第三方调用和事务内可靠投递的示例,哪些代码要按对方协议改、三个流程怎么跑通,见 `Integrations/README.md`。已经生成的项目要补上,按文档站[第三方接入](https://tenon.52moyu.net/zh/guide/integration)的两步接线即可。
+`dotnet new tenon-app` 支持在创建时按需拼接官方卫星包与前端模板（生成后也可随时参照对应文档手动补装）：
+
+- `--workflow`：审批工作流引擎（`TenonAdmin.Workflow`，已调用 `AddTenonAdminWorkflow` 与 `o.UseWorkflow()`）
+- `--excel`：Excel 导入导出与模板生成（`TenonAdmin.Excel`，已调用 `AddTenonAdminExcel()`）
+- `--redis`：Redis 分布式缓存（`TenonAdmin.Caching.Redis`，默认 `Provider=Memory`，在 `appsettings.json` 切换 `Redis` 后生效）
+- `--s3`：S3 兼容对象存储（`TenonAdmin.Storage.S3`，默认 `Provider=Local`，切至 `S3` 并通过环境变量注入 AK/SK 后生效）
+- `--mailkit`：MailKit 邮件发送通道（`TenonAdmin.Email.MailKit`，`Host` 留空时仅写日志）
+- `--integration`：第三方系统接入（`TenonAdmin.Integration` + `Integrations/` 开放接口/出站调用/可靠投递示例，见 `Integrations/README.md`）
+- `--frontend vue|react`：生成 `init-frontend.mjs` 一键拉取版本匹配的 Vue 3 (`web/`) 或 React 19 (`web-react/`) 前端项目（`TenonApp.csproj` 已自动排除 `./web/**`）
+
+<!--#if (hasFrontend) -->
+### 初始化配套前端
+
+当前项目已生成 `init-frontend.mjs`，可拉取与后端同版本的配套前端模板到 `./web`：
+
+```bash
+node init-frontend.mjs                 # 默认从 GitHub 拉取与本模板同版本的包对应标签
+node init-frontend.mjs --mirror gitee  # 国内网络可切 Gitee 镜像
+node init-frontend.mjs --from /path/to/TenonAdmin  # 离线内网直接从本地仓库复制
+```
+<!--#endif -->

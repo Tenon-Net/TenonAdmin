@@ -18,7 +18,7 @@
 - **ID 类型 `ApiId`**：后端 `long` 在 JS 安全整数范围内输出数字、超界输出十进制字符串；前端统一标为 `ApiId`（`number | string`），**禁止对 ID 调用 `Number()` / `parseInt()`**。
 - **种子数据**（可选预置）：实现泛型 `ISeedData<T>`，固定 Id 必须 **`>= 1000`**（`TenonSeedIds.ConsumerMin`；`[1, 999]` 归内核且禁删），上限小于启动时动态雪花地板。在 `Program.cs` 用 `TryAddEnumerable(ServiceDescriptor.Transient<ISeedData, XxxSeed>())` 注册——内核不扫描程序集找种子，忘注册＝静默不执行。
 - **错误只返回数字码**，不返回文案；前端按 `msgKey` 做 i18n。
-- **替换或安装可选包**：在 `AddTenonAdmin()` **之前**注册同接口实现或调用可选包扩展（`AddTenonAdminRedisCache`、`AddTenonAdminExcel`、`AddTenonAdminMailKit`、`AddTenonAdmin*Auth`）；`TenonAdmin.Workflow` 与 `TenonAdmin.Integration` 还须在 `AddTenonAdmin` 配置回调内调用 `o.UseWorkflow()` / `o.UseIntegration()`。不要 fork 内核。
+- **替换或安装可选包**：在 `AddTenonAdmin()` **之前**注册同接口实现或调用可选包扩展（`AddTenonAdminRedisCache`、`AddTenonAdminS3Storage`、`AddTenonAdminExcel`、`AddTenonAdminMailKit`、`AddTenonAdmin*Auth`、`AddTenonAdminWorkflow`、`AddTenonAdminIntegration`）；`TenonAdmin.Workflow` 与 `TenonAdmin.Integration` 还须在 `AddTenonAdmin` 配置回调内调用 `o.UseWorkflow()` / `o.UseIntegration()`。`dotnet new tenon-app` 可用 `--workflow` / `--excel` / `--redis` / `--s3` / `--mailkit` / `--integration` 与 `--frontend vue|react` 一次性接线，不要 fork 内核。
 - **部署与多副本**：配置都在 `appsettings.json` 的 `TenonAdmin` 节；生产必配 `Jwt:SecretKey`。未显式配置 `Id:WorkerId` 时自动经文件锁或 `sys_worker_lease` 认领唯一槽位（显式重号启动即拒）；多副本部署**必须**接入 `TenonAdmin.Caching.Redis`，否则跨副本强退、权限失效与集群限流不共享。
 
 ## 第三方接入（引用了 TenonAdmin.Integration 时）

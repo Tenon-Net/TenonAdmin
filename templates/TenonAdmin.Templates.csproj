@@ -8,7 +8,7 @@
     <PackageType>Template</PackageType>
     <PackageId>TenonAdmin.Templates</PackageId>
     <Title>TenonAdmin 项目模板</Title>
-    <Description>TenonAdmin 脚手架:dotnet new tenon-app 一键生成可运行的消费方后台 host(预接线一个机构隔离示例业务模块)。</Description>
+    <Description>TenonAdmin 脚手架:dotnet new tenon-app 一键生成可运行的消费方后台 host(支持 --workflow / --excel / --redis / --s3 / --mailkit / --integration 与 --frontend vue|react 联动)。</Description>
     <Version>0.1.0</Version>
     <Authors>huguodong</Authors>
     <Company>Tenon-Net</Company>
@@ -42,7 +42,7 @@
     <!-- template.json 单独走 StampTemplateVersion 生成的版本(见下),故从原样搬运里排除。
          PackagePath 里的 content 是两层:ContentTargetFolders(content)再叠上项目内的相对路径(content/tenon-app/...)。
          少写一层,盖过版本的 template.json 就落到另一个空模板根下 —— dotnet new 照样"成功",但一个文件都不生成。 -->
-    <Content Include="content\**\*" Exclude="content\**\bin\**;content\**\obj\**;content\**\.template.config\template.json" />
+    <Content Include="content\**\*" Exclude="content\**\bin\**;content\**\obj\**;content\**\.omc\**;content\**\.omx\**;content\**\.template.config\template.json" />
     <Content Include="$(_TemplateJsonStamped)" PackagePath="content\content\tenon-app\.template.config\template.json" />
     <!-- 图标 + 说明页放包根(PackagePath="\"),供 nuget.org 页面用;Pack=true 打进包但不参与 dotnet new。 -->
     <None Include="$(MSBuildThisFileDirectory)..\backend\tenon-icon.png" Pack="true" PackagePath="\" Visible="false" />

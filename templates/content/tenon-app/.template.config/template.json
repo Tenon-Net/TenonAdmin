@@ -34,12 +34,75 @@
       "datatype": "bool",
       "defaultValue": "false",
       "description": "为 true 时接入第三方接入模块(TenonAdmin.Integration),并生成 Integrations/ 示例:开放接口、普通第三方调用与事务内可靠投递。"
+    },
+    "workflow": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "为 true 时接入工作流引擎(TenonAdmin.Workflow),自动登记 wf_* 实体建表、端点、内置审批人与后台调度。"
+    },
+    "excel": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "为 true 时接入 Excel 导入导出卫星包(TenonAdmin.Excel),启用 MiniExcel 与 OpenXML 模板导出能力。"
+    },
+    "redis": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "为 true 时接入 Redis 分布式缓存(TenonAdmin.Caching.Redis);未配置 TenonAdmin:Cache:Provider=Redis 时仍按内存缓存零配置运行。"
+    },
+    "s3": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "为 true 时接入 S3 兼容对象存储(TenonAdmin.Storage.S3);未配置 TenonAdmin:Upload:Provider=S3 时仍保留本地磁盘默认存储。"
+    },
+    "mailkit": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "为 true 时接入 MailKit 邮件发送通道(TenonAdmin.Email.MailKit),支持 STARTTLS 与 465 隐式 TLS。"
+    },
+    "frontend": {
+      "type": "parameter",
+      "datatype": "choice",
+      "defaultValue": "none",
+      "choices": [
+        {
+          "choice": "none",
+          "description": "仅生成后端宿主"
+        },
+        {
+          "choice": "vue",
+          "description": "生成前端联动初始化脚本(web/: Vue 3 + Naive UI)"
+        },
+        {
+          "choice": "react",
+          "description": "生成前端联动初始化脚本(web-react/: React 19 + Ant Design)"
+        }
+      ],
+      "description": "可选前端模板联动。选 vue 或 react 时生成 init-frontend.mjs 供一键拉取与版本对齐。"
+    },
+    "hasFrontend": {
+      "type": "computed",
+      "value": "(frontend != 'none')"
+    },
+    "isVue": {
+      "type": "computed",
+      "value": "(frontend == 'vue')"
+    },
+    "isReact": {
+      "type": "computed",
+      "value": "(frontend == 'react')"
     }
   },
   "sources": [
     {
       "modifiers": [
-        { "condition": "(!integration)", "exclude": [ "Integrations/**" ] }
+        { "condition": "(!integration)", "exclude": [ "Integrations/**" ] },
+        { "condition": "(!hasFrontend)", "exclude": [ "init-frontend.mjs" ] }
       ]
     }
   ],

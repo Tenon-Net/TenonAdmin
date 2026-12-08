@@ -45,12 +45,13 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
    - 双前端同步提供「导出 Seed 代码 / 导出子树 Seed」，支持 `preserve` / `renumber` 双策略与对齐后端 `SnowflakeIdGenerator.EPOCH` 的动态雪花地板越界阻断、子树未含非内置父节点自动晋升为根并继承 `ModuleId`、C# 保留关键字 `@` 转义及一键复制或下载 `.cs`。
 2. **文档站 `site/` 中英文能力同步**
    - 已将权限视图与角色对比矩阵（`/guide/permission-insight`）、未挂载路由导入与 Seed 代码导出（`guide/business-module`）、`ImageUpload` / `RichTextEditor` 接入要点（`frontend/appearance`、`frontend-react/appearance`）与导航入口同步至双语文档站。
+3. **`dotnet new tenon-app` 多卫星包开关与前端模板联动**
+   - 模板包补充 `--workflow`、`--excel`、`--redis`、`--s3`、`--mailkit` 卫星包条件接线（精准版本钉住、遵循 `AddTenonAdmin` 之前注册及 `o.UseWorkflow()` / `o.UseIntegration()` 契约，且 `Redis`/`S3`/`MailKit` 保留开发期零配置回退）；
+   - 新增 `--frontend vue|react` 生成独立前端初始化脚本 `init-frontend.mjs`（按包版本对齐上游标签，支持 GitHub `degit`、Gitee 镜像克隆与 `--from` 本地离线复制，并在 `.csproj` 通过 `DefaultItemExcludes` 排除 `./web/**`），同步更新 `templates/smoke-test.ps1` 覆盖全量卫星包组合构建、Workflow/Excel 实请求与 Vue/React 前端脚本探针。
 
 ### 待补齐能力
 
-1. **全栈脚手架选项补齐**
-   - **痛点**：目前 `templates/content/tenon-app/.template.config/template.json` 仅生成后端且仅有 `--integration` 开关，前端模板仍需手工拉取与裁剪。
-   - **方案**：为 `dotnet new tenon-app` 补齐 `--workflow`、`--excel`、`--redis`、`--s3` 等参数；配套轻量前端脚手架按所选模板（`web/` Vue 或 `web-react/` React）与卫星包生成开箱即跑的项目骨架。
+- 核心开箱脚手架能力已就绪；长尾定制仍按业务模块独立演进。
 
 ---
 
@@ -93,11 +94,10 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 ## 五、下一步落地优先级与边界克制
 
-### 推荐优先级（Next Top 3）
+### 推荐优先级（Next Top 2）
 
-1. **`dotnet new tenon-app` 多卫星包开关 / 全栈脚手架**：补齐 `--workflow` / `--excel` / `--redis` / `--s3` 与前端模板联动，压缩新用户的首次上手时间。
-2. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**：打通生产链路/慢 SQL 标准化导出。
-3. **飞书外部登录（`TenonAdmin.Auth.Feishu`）与群机器人告警 / 短信卫星包**：补齐国内协同通知与外部身份生态。
+1. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**：打通生产链路/慢 SQL 标准化导出。
+2. **飞书外部登录（`TenonAdmin.Auth.Feishu`）与群机器人告警 / 短信卫星包**：补齐国内协同通知与外部身份生态。
 
 ### 继续坚持不做的边界（避免复杂度回潮）
 
