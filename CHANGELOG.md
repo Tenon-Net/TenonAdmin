@@ -16,6 +16,39 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 <!-- #region releases -->
 ## Unreleased
 
+## 0.8.2 - 2026-12-08
+
+补齐对象存储、可观测性、飞书登录、群机器人告警与短信 5 个可选卫星包，增强 RBAC 权限视图与角色治理、敏感字段脱敏、多组织兼职、双端高频业务组件及 `tenon-app` 多卫星脚手架能力。
+
+### Added
+
+- **五个零内核第三方依赖的可选卫星包**（均在 `AddTenonAdmin()` 之前注册即生效，核心四包不引入额外运行时库）：
+  - `TenonAdmin.Storage.S3`：纯 BCL `HttpClient` + AWS SigV4 实现 `IFileStorage` 与 `IS3FilePresigner`（分片上传、流式下载、预签名 URL），兼容 AWS S3、阿里云 OSS、腾讯云 COS、华为云 OBS、R2 与 MinIO。
+  - `TenonAdmin.Observability.OpenTelemetry`：内核新增零依赖 `TenonDiagnostics`（采集 SqlSugar、定时任务、工作流与集成出站链路/指标，且不导出 SQL 原始文本），卫星包提供 `AddTenonAdminOpenTelemetry()` 一键接入 OTLP 与 ASP.NET Core / HttpClient / Runtime 观测。
+  - `TenonAdmin.Auth.Feishu`：纯 BCL 飞书 OAuth2 授权码登录（`IExternalAuthProvider`），新增 `ConfigSeed`（`Id = 35`）与 Vue/React 双端飞书登录图标及品牌样式。
+  - `TenonAdmin.Alerting.Webhook`：内核新增 `IAlertSink`（接管定时任务 `Panic` 告警，不依赖告警邮箱配置）与集成投递 `AlertSinkDeliveryBridge`；卫星包支持企业微信、钉钉（HMAC-SHA256 加签）与飞书（HMAC-SHA256 签名）群机器人 Webhook，并屏蔽敏感 URL 的 HTTP 日志与 OpenTelemetry 链路采集。
+  - `TenonAdmin.Sms`：纯 BCL 实现 `ISmsSender`（阿里云 V3 `ACS3-HMAC-SHA256` 与腾讯云 V3 `TC3-HMAC-SHA256`），支持 `TryAdd` 替换并屏蔽凭据/手机号请求日志与链路采集。
+- **权限治理与组织扩展**：
+  - 新增权限视图查询服务、`PUT /api/v1/sys/role/menus/batch`（种子 `Id = 164`）与 Vue/React `/system/permission-insight` 页面，支持三模式反查、异常抽屉、快捷入口与角色权限对比矩阵。
+  - 新增角色复制接口 `POST /api/v1/sys/role/{id}/copy`（种子 `Id = 166`）与临时角色有效期（`SysUserRole.ExpiresAt` 可空列，支持 TTL 截断与双端配置）。
+  - 新增敏感字段脱敏契约 `ISensitiveFieldMasker` / `DefaultSensitiveFieldMasker`、审计明文查看接口 `GET /api/v1/sys/user/{id}/sensitive`（种子 `Id = 167`）与编辑防脱敏值覆盖保护，并配套双端 `CopyText` / `SensitiveText` 组件。
+  - 新增用户多组织兼职关系表 `SysUserOrg`，同步并入 `DataScopeProvider` 数据范围、权限视图与工作流审批人解析。
+- **菜单工具与双端业务组件**：
+  - 新增事务型批量添加菜单接口 `POST /api/v1/sys/menu/batch-add`（种子 `Id = 165`），Vue/React 菜单管理支持未挂载前端路由批量导入与 `ISeedData<SysMenu>` 种子代码导出。
+  - 双端新增 `ImageUpload`（零依赖 Canvas 裁剪、灯箱预览与拖拽排序）、`RichTextEditor` / `RichTextView`（离线 TipTap 3、签名上传与 DOMPurify 白名单清洗，纳入 CI Playwright E2E）以及离线懒加载省市区三级联动 `RegionCascader`（`@vant/area-data`）。
+- **`dotnet new tenon-app` 模板增强**：新增 `--workflow`、`--excel`、`--redis`、`--s3`、`--mailkit`、`--otel`、`--alerting`、`--sms` 卫星包开关与 `--frontend vue|react`（`init-frontend.mjs`）引导脚本。
+
+### Changed
+
+- 权限视图反查改用轻量投影并收窄菜单关联查询，降低权限分析开销。
+- Excel 导入提交强制 `[RequireReauth]` 二次认证，覆盖更新时保留未导入字段，消除 N+1 查询，并统一双端导入向导分页、加载锁与 `CellError` `msgKey` 本地化消费。
+- 精简 `AGENTS.md`、项目技能与架构参考文档，同步更新双语文档站（`site/`）的卫星包、RBAC 治理、敏感脱敏、业务组件、菜单工具与中文更新日志引用。
+
+### Fixed
+
+- 加固 `TenonAdmin.Excel` 编解码器、模板结构校验与跨平台测试，并修正文档站导入导出示例的编译错误。
+- 优化 Vue 与 React 权限视图及角色对比矩阵的交互细节并补齐 RBAC Playwright E2E 用例。
+
 ## 0.8.1 - 2026-12-03
 
 完善定时任务日志保留策略、运行时安全校验、索引性能与监控交互，并补全双端多语言缺失键与一致性校验。
