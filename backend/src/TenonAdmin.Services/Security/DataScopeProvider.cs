@@ -55,6 +55,13 @@ public class DataScopeProvider(
         if (scopes.Count == 0) return DataScopeResult.Restricted([], includeSelf: true, userId); // 有角色未配范围 → 仅本人
 
         var userOrgId = (await users.GetByIdAsync(userId))?.OrgId;
+        var secondaryOrgIds = await users.Db.Queryable<SysUserOrg>()
+            .Where(uo => uo.UserId == userId)
+            .Select(uo => uo.OrgId)
+            .ToListAsync();
+        var userOrgIds = new HashSet<long>(secondaryOrgIds);
+        if (userOrgId is { } primaryOrgId) userOrgIds.Add(primaryOrgId);
+
         var orgSet = new HashSet<long>();
         var includeSelf = false;
         List<SysOrg>? orgTree = null;   // 惰性加载:仅"本机构及以下"才需要整棵树
@@ -64,14 +71,17 @@ public class DataScopeProvider(
             switch (scope.ScopeType)
             {
                 case DataScopeType.Org:
-                    if (userOrgId is { } o1) orgSet.Add(o1);
+                    foreach (var oid in userOrgIds) orgSet.Add(oid);
                     break;
                 case DataScopeType.OrgAndChildren:
-                    if (userOrgId is { } o2)
+                    if (userOrgIds.Count > 0)
                     {
-                        orgSet.Add(o2);
                         orgTree ??= await orgs.AsQueryable().ToListAsync();
-                        CollectDescendants(o2, orgTree, orgSet);
+                        foreach (var oid in userOrgIds)
+                        {
+                            orgSet.Add(oid);
+                            CollectDescendants(oid, orgTree, orgSet);
+                        }
                     }
                     break;
                 case DataScopeType.Self:

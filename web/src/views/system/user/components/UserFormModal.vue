@@ -2,12 +2,13 @@
 // 用户「新增/编辑」弹窗 —— 从 user/index.vue 抽出。职位/角色/主管下拉由父页拉好经 props 传入(避免重复请求);
 // 编辑回显走 userApi.detail 拿 roleIds;保存后 emit('saved') 交回父页刷新表格。
 // 新增留空口令时后端生成随机强口令,经 emit('passwordGenerated') 交回父页用同一结果弹层展示(明文仅此一次)。
-import { computed, reactive, shallowRef, useTemplateRef } from 'vue'
+import { computed, reactive, ref, shallowRef, useTemplateRef } from 'vue'
 import {
   NButton, NDatePicker, NInput, NForm, NFormItemGi, NGrid, NSelect, NSpace, NSwitch, NText,
   useMessage, type FormInst, type FormRules,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import AppIcon from '@/components/AppIcon.vue'
 import PasswordStrength from '@/components/PasswordStrength/index.vue'
 import FormContainer from '@/components/FormContainer/index.vue'
 import OrgTreeSelect from '@/components/OrgTreeSelect/index.vue'
@@ -22,7 +23,7 @@ import {
   isDateBeforeToday,
   roleIdKey,
 } from '../roleAssignments'
-import type { AddUserInput, ApiId, UpdateUserInput, UserItem } from '@/types/api'
+import type { AddUserInput, ApiId, UpdateUserInput, UserItem, UserSecondaryOrgInput } from '@/types/api'
 
 const props = defineProps<{
   positionOptions: { label: string; value: ApiId }[]
@@ -86,6 +87,37 @@ const blank = (): UserForm => ({
 const form = reactive<UserForm>(blank())
 const roleExpiries = reactive<Record<string, number | null>>({})
 
+interface SecondaryOrgRow {
+  key: number
+  orgId: ApiId | null
+  positionId: ApiId | null
+}
+let nextSecondaryKey = 1
+const secondaryOrgRows = ref<SecondaryOrgRow[]>([])
+
+function addSecondaryOrgRow() {
+  secondaryOrgRows.value.push({ key: nextSecondaryKey++, orgId: null, positionId: null })
+}
+
+function removeSecondaryOrgRow(key: number) {
+  secondaryOrgRows.value = secondaryOrgRows.value.filter((row) => row.key !== key)
+}
+
+function buildSecondaryOrgsPayload(): UserSecondaryOrgInput[] | null {
+  const seen = new Set<string>()
+  const primaryKey = form.orgId != null ? String(form.orgId) : null
+  const result: UserSecondaryOrgInput[] = []
+  for (const row of secondaryOrgRows.value) {
+    if (row.orgId == null) continue
+    const key = String(row.orgId)
+    if ((primaryKey !== null && key === primaryKey) || seen.has(key))
+      return null
+    seen.add(key)
+    result.push({ orgId: row.orgId, positionId: row.positionId ?? null })
+  }
+  return result
+}
+
 const roleLabelMap = computed(() => {
   const map = new Map<string, string>()
   for (const opt of props.roleOptions) map.set(roleIdKey(opt.value), opt.label)
@@ -113,6 +145,7 @@ function openAdd() {
   sensitiveMasked.value = false
   Object.assign(form, blank())
   resetRoleExpiries()
+  secondaryOrgRows.value = []
   show.value = true
 }
 /** 编辑:先取 detail(拿 roleIds + roleAssignments 回显),成功再开弹层;失败弹码不开。 */
@@ -130,6 +163,11 @@ async function openEdit(r: UserItem) {
       roleIds: d.roleIds ?? [],
     })
     resetRoleExpiries(hydrateRoleExpiries(d.roleAssignments))
+    secondaryOrgRows.value = (d.secondaryOrgs ?? []).map((item) => ({
+      key: nextSecondaryKey++,
+      orgId: item.orgId,
+      positionId: item.positionId ?? null,
+    }))
     show.value = true
   } catch (e) {
     message.error(translateError(e))
@@ -139,6 +177,11 @@ defineExpose({ openAdd, openEdit })
 
 async function save() {
   await formRef.value?.validate()
+  const secondaryOrgs = buildSecondaryOrgsPayload()
+  if (secondaryOrgs === null) {
+    message.warning(t('user.secondaryOrgDuplicate'))
+    return false
+  }
   const roleAssignments = buildUserRoleAssignments(form.roleIds, roleExpiries)
   try {
     if (editingId.value === null) {
@@ -152,6 +195,7 @@ async function save() {
         forceTotp: form.forceTotp,
         roleIds: form.roleIds,
         roleAssignments,
+        secondaryOrgs,
       }
       const out = await userApi.add(body)
       // 管理员没自己指定口令时,系统生成的随机口令只有这一次机会展示——不弹出来这个号谁也登不进去。
@@ -169,6 +213,7 @@ async function save() {
         preserveSensitiveFields: sensitiveMasked.value,
         roleIds: form.roleIds,
         roleAssignments,
+        secondaryOrgs,
       }
       await userApi.update(editingId.value, body)
     }
@@ -229,6 +274,39 @@ async function save() {
         </n-form-item-gi>
         <n-form-item-gi :label="t('user.position')">
           <n-select v-model:value="form.positionId" :options="props.positionOptions" clearable :placeholder="t('user.positionPlaceholder')" />
+        </n-form-item-gi>
+        <n-form-item-gi :span="2" :label="t('user.secondaryOrgs')">
+          <div class="secondary-org-list">
+            <div v-for="row in secondaryOrgRows" :key="row.key" class="secondary-org-row">
+              <OrgTreeSelect
+                v-model:value="row.orgId"
+                size="small"
+                style="flex: 1; min-width: 170px"
+                :placeholder="t('user.secondaryOrgPlaceholder')"
+              />
+              <n-select
+                v-model:value="row.positionId"
+                :options="props.positionOptions"
+                size="small"
+                clearable
+                style="flex: 1; min-width: 150px"
+                :placeholder="t('user.secondaryPositionPlaceholder')"
+              />
+              <n-button size="small" quaternary type="error" :aria-label="t('common.delete')" @click="removeSecondaryOrgRow(row.key)">
+                <template #icon>
+                  <AppIcon icon="ph:trash" :size="14" />
+                </template>
+              </n-button>
+            </div>
+            <div>
+              <n-button size="tiny" dashed @click="addSecondaryOrgRow">
+                <template #icon>
+                  <AppIcon icon="ph:plus" :size="14" />
+                </template>
+                {{ t('user.addSecondaryOrg') }}
+              </n-button>
+            </div>
+          </div>
         </n-form-item-gi>
         <n-form-item-gi :label="t('user.director')">
           <n-select v-model:value="form.directorId" :options="props.directorOptions" clearable filterable :placeholder="t('user.directorPlaceholder')" />
@@ -317,5 +395,17 @@ async function save() {
 .role-expiry-name {
   font-size: 13px;
   font-weight: 500;
+}
+.secondary-org-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.secondary-org-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
 }
 </style>

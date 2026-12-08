@@ -1,7 +1,7 @@
 # TenonAdmin 开箱即用能力扩展建议
 
 > 更新日期：2026-12-08
-> 定位：基于当前内核与卫星包底座（`v0.8.1` + `dev` 已落地的权限视图、对比矩阵、角色复制、临时角色有效期、敏感字段脱敏与按需审计揭敏、未挂载路由批量导入与菜单种子导出、`TenonAdmin.Storage.S3` 及 `ImageUpload` / `RichTextEditor` / `CopyText` / `SensitiveText` 业务组件），面向外部团队直接落地真实后台系统的功能盘点，保持既有分层与可替换性契约。
+> 定位：基于当前内核与卫星包底座（`v0.8.1` + `dev` 已落地的权限视图、对比矩阵、角色复制、临时角色有效期、敏感字段脱敏与按需审计揭敏、一人多部门/兼职归属、未挂载路由批量导入与菜单种子导出、`TenonAdmin.Storage.S3` 及 `ImageUpload` / `RichTextEditor` / `CopyText` / `SensitiveText` 业务组件），面向外部团队直接落地真实后台系统的功能盘点，保持既有分层与可替换性契约。
 
 TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设施底座（JWT / Cookie+CSRF 双会话、TOTP 二次认证、路由即权限码、多机构数据范围、多应用门户、分片上传、SignalR 实时推送、集群定时任务、**权限视图双向反查与角色对比矩阵**、**未挂载路由批量导入与 `ISeedData<SysMenu>` 种子代码导出**，以及 Redis、S3 对象存储、Excel、MailKit、OAuth、AI 原生工作流、第三方集成等卫星包）。
 
@@ -25,12 +25,13 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 - **「敏感字段脱敏与按需审计揭敏」**：
   - `TenonAdmin.Core` 提供可前置替换的 `ISensitiveFieldMasker` 与无状态默认实现 `DefaultSensitiveFieldMasker`（支持 `Phone` / `Email` / `IdCard` / `BankCard` / `Name` / `Generic`，Unicode 码点安全切分）；
   - 用户分页（`GET /api/v1/sys/user/page`）默认一律脱敏返回手机号/邮箱，用户详情与导出按 `GET:/api/v1/sys/user/{id}/sensitive` 权限门控脱敏，无揭敏权限编辑保存回送脱敏串时服务端自动保留原明文不覆盖；独立揭敏端点 `GET /api/v1/sys/user/{id}/sensitive`（种子按钮 `Id = 167`）受机构数据范围与 `[OperationLog("查看用户敏感信息")]` 审计留痕约束，且双前端用户管理页与编辑表单均已完成闭环接入。
+- **「一人多部门 / 兼职归属」**：
+  - 保留 `SysUser.OrgId` 作为主属机构与 `CreateOrgId` 制单锚点，新增兼职机构关联表 `SysUserOrg`（`UserId` + `OrgId` 唯一，支持可选兼职岗位 `PositionId`）；用户列表按机构筛选兼职/主属同查且数据范围管理边界仍严格锚定主机构，机构与职位删除守卫拦住未删兼职占用、回收站彻底删除物理清理；
+  - `DataScopeProvider` 与 `PermissionInsightService` 对 `Org` / `OrgAndChildren` 合并计算主属与兼职机构及子孙树；工作流 `PositionApproverProvider` 自动解析兼职岗位与兼部继承主岗，`OrgLeaderApproverProvider` 支持 `params.includeSecondaryOrgs: true` 合并兼职机构负责人；双前端用户表与表单已完成展示及维护接入。
 
 ### 待补齐能力
 
-1. **一人多部门 / 兼职归属**
-   - **痛点**：当前 `SysUser` 为单 `OrgId` + 单 `PositionId`，中大型企业常见「总部主管兼管子机构」或跨部门项目组，仅靠角色数据范围无法同时服务工作流的部门/机构负责人解析。
-   - **方案**：保留 `SysUser.OrgId` 作为主部门与 `CreateOrgId` 制单锚点，扩展可选的兼职部门关联，供数据范围与审批人 Provider 合并计算。
+- 权限与组织治理纵深阶段核心能力均已补齐（其余长尾扩展视具体业务二次开发需求演进）。
 
 ---
 
@@ -93,13 +94,12 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 ## 五、下一步落地优先级与边界克制
 
-### 推荐优先级（Next Top 5）
+### 推荐优先级（Next Top 4）
 
-1. **一人多部门 / 兼职归属**：保留主 `OrgId`，扩展可选兼职部门关联，服务跨部门数据范围与审批人解析。
-2. **前端 `RegionCascader`**：补齐国内 B 端地址表单的按需离线省市区三级联动组件。
-3. **`dotnet new tenon-app` 多卫星包开关 / 全栈脚手架**：补齐 `--workflow` / `--excel` / `--redis` / `--s3` 与前端模板联动，压缩新用户的首次上手时间。
-4. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**：打通生产链路/慢 SQL 标准化导出。
-5. **飞书外部登录（`TenonAdmin.Auth.Feishu`）与群机器人告警 / 短信卫星包**：补齐国内协同通知与外部身份生态。
+1. **前端 `RegionCascader`**：补齐国内 B 端地址表单的按需离线省市区三级联动组件。
+2. **`dotnet new tenon-app` 多卫星包开关 / 全栈脚手架**：补齐 `--workflow` / `--excel` / `--redis` / `--s3` 与前端模板联动，压缩新用户的首次上手时间。
+3. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**：打通生产链路/慢 SQL 标准化导出。
+4. **飞书外部登录（`TenonAdmin.Auth.Feishu`）与群机器人告警 / 短信卫星包**：补齐国内协同通知与外部身份生态。
 
 ### 继续坚持不做的边界（避免复杂度回潮）
 

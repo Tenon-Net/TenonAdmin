@@ -324,7 +324,12 @@ public class PermissionInsightService(
             : userMenuHitCount.Keys.OrderBy(id => id).ToList();
         var effectiveMenuIds = user.Enabled ? assignedMenuIds : [];
 
-        var (isUnrestricted, includeSelf, orgHits) = ComputeOrgScopeAttribution(user, activeRoles, roleScopeLookup, allOrgs);
+        var secondaryOrgIds = await users.Db.Queryable<SysUserOrg>()
+            .Where(uo => uo.UserId == userId)
+            .Select(uo => uo.OrgId)
+            .ToListAsync();
+
+        var (isUnrestricted, includeSelf, orgHits) = ComputeOrgScopeAttribution(user, secondaryOrgIds, activeRoles, roleScopeLookup, allOrgs);
 
         var orgName = user.OrgId is long oid
             ? allOrgs.FirstOrDefault(o => o.Id == oid)?.Name
@@ -683,6 +688,7 @@ public class PermissionInsightService(
 
     private static (bool IsUnrestricted, bool IncludeSelf, List<InsightOrgScopeHit> Hits) ComputeOrgScopeAttribution(
         SysUser user,
+        IReadOnlyCollection<long> secondaryOrgIds,
         List<SysRole> activeRoles,
         Dictionary<long, SysRoleDataScope> scopeByRole,
         List<SysOrg> allOrgs)
@@ -713,16 +719,20 @@ public class PermissionInsightService(
         if (activeScopes.Any(x => x.Scope!.ScopeType == DataScopeType.All))
             return (true, false, []);
 
+        var userOrgIds = new HashSet<long>(secondaryOrgIds);
+        if (user.OrgId is { } primaryOrgId) userOrgIds.Add(primaryOrgId);
+
         var includeSelf = false;
         foreach (var (role, scope) in activeScopes)
         {
             switch (scope!.ScopeType)
             {
                 case DataScopeType.Org:
-                    if (user.OrgId is { } o1) Record(o1, role.Id, nameof(DataScopeType.Org));
+                    foreach (var oid in userOrgIds)
+                        Record(oid, role.Id, nameof(DataScopeType.Org));
                     break;
                 case DataScopeType.OrgAndChildren:
-                    if (user.OrgId is { } o2)
+                    foreach (var o2 in userOrgIds)
                     {
                         var descendants = new HashSet<long> { o2 };
                         CollectDescendants(o2, allOrgs, descendants);

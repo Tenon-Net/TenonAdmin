@@ -129,8 +129,41 @@ public class PositionApproverProvider(IRepository<SysUser> users) : ApproverProv
         if (orgId is long oid && oid > 0)
             query = query.Where(u => u.OrgId == oid);
 
-        var ids = await query.Select(u => u.Id).ToListAsync();
-        return ids;
+        var candidateIds = (await query.Select(u => u.Id).ToListAsync()).ToList();
+
+        // 兼职部门/兼职岗位补充解析:若兼职行显式配置 PositionId 则直接命中;
+        // 指定机构下仅配置兼职机构(PositionId 为空)且主属岗位匹配的启用用户亦作为兜底合并。
+        if (orgId is long targetOrg && targetOrg > 0)
+        {
+            var directSec = await Users.Db.Queryable<SysUserOrg>()
+                .Where(uo => uo.OrgId == targetOrg && uo.PositionId == positionId)
+                .Select(uo => uo.UserId)
+                .ToListAsync();
+            candidateIds.AddRange(directSec);
+
+            var inheritCandidates = await Users.Db.Queryable<SysUserOrg>()
+                .Where(uo => uo.OrgId == targetOrg && uo.PositionId == null)
+                .Select(uo => uo.UserId)
+                .ToListAsync();
+            if (inheritCandidates.Count > 0)
+            {
+                var inheritMatches = await Users.AsQueryable()
+                    .Where(u => inheritCandidates.Contains(u.Id) && u.PositionId == positionId && u.Enabled == true)
+                    .Select(u => u.Id)
+                    .ToListAsync();
+                candidateIds.AddRange(inheritMatches);
+            }
+        }
+        else
+        {
+            var secIds = await Users.Db.Queryable<SysUserOrg>()
+                .Where(uo => uo.PositionId == positionId)
+                .Select(uo => uo.UserId)
+                .ToListAsync();
+            candidateIds.AddRange(secIds);
+        }
+
+        return await FilterEnabledAsync(candidateIds, cancellationToken);
     }
 }
 
@@ -163,7 +196,10 @@ public class InitiatorApproverProvider(IRepository<SysUser> users) : ApproverPro
     }
 }
 
-/// <summary>机构负责人:发起人主属机构的 <c>SysOrg.LeaderUserId</c>。</summary>
+/// <summary>
+/// 机构负责人:默认取发起人主属机构的 <c>SysOrg.LeaderUserId</c>；
+/// 当 <c>params.includeSecondaryOrgs == true</c> 时合并解析发起人兼职机构（<see cref="SysUserOrg"/>）的负责人。
+/// </summary>
 public class OrgLeaderApproverProvider(
     IRepository<SysUser> users,
     IRepository<SysOrg> orgs) : ApproverProviderBase(users)
@@ -175,13 +211,41 @@ public class OrgLeaderApproverProvider(
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (context.InitiatorOrgId is not long orgId || orgId <= 0)
-            return [];
+        var includeSecondary = ApproverParamReader.GetBool(context.Params, "includeSecondaryOrgs");
+        var leaderIds = new List<long>();
 
-        var org = await orgs.GetByIdAsync(orgId);
-        if (org?.LeaderUserId is not long leaderId || leaderId <= 0)
-            return [];
+        if (context.InitiatorOrgId is long primaryOrgId && primaryOrgId > 0)
+        {
+            var primaryOrg = await orgs.GetByIdAsync(primaryOrgId);
+            if (primaryOrg?.LeaderUserId is long leaderId && leaderId > 0)
+                leaderIds.Add(leaderId);
+        }
 
-        return await FilterEnabledAsync([leaderId], cancellationToken);
+        if (includeSecondary)
+        {
+            var secOrgIds = await Users.Db.Queryable<SysUserOrg>()
+                .Where(uo => uo.UserId == context.InitiatorUserId)
+                .OrderBy(uo => uo.Id)
+                .Select(uo => uo.OrgId)
+                .ToListAsync();
+            var extraIds = secOrgIds
+                .Where(id => id > 0 && id != context.InitiatorOrgId)
+                .Distinct()
+                .ToList();
+            if (extraIds.Count > 0)
+            {
+                var secOrgs = await orgs.AsQueryable()
+                    .Where(o => extraIds.Contains(o.Id))
+                    .ToListAsync();
+                var leaderByOrg = secOrgs.ToDictionary(o => o.Id, o => o.LeaderUserId);
+                foreach (var oid in extraIds)
+                {
+                    if (leaderByOrg.TryGetValue(oid, out var lid) && lid is long validLeader && validLeader > 0)
+                        leaderIds.Add(validLeader);
+                }
+            }
+        }
+
+        return await FilterEnabledAsync(leaderIds, cancellationToken);
     }
 }

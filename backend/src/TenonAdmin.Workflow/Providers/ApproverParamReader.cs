@@ -24,6 +24,19 @@ internal static class ApproverParamReader
         return ReadLong(el);
     }
 
+    public static bool GetBool(Dictionary<string, JsonElement>? parameters, string key, bool defaultValue = false)
+    {
+        if (parameters is null || !parameters.TryGetValue(key, out var el))
+            return defaultValue;
+        return el.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.String when bool.TryParse(el.GetString(), out var b) => b,
+            _ => defaultValue,
+        };
+    }
+
     public static IReadOnlyList<long> GetLongList(
         Dictionary<string, JsonElement>? parameters,
         string arrayKey,

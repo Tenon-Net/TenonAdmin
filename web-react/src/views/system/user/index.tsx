@@ -4,7 +4,8 @@
 // 导入导出(G7):ImportWizard 四步向导 + ExportColumnsModal 选列导出(带当前筛选)。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { App, Button, Card, Col, DatePicker, Dropdown, Form, Input, Modal, Row, Select, Space, Switch, Tag, Tree, Typography, type MenuProps } from 'antd'
+import { App, Button, Card, Col, DatePicker, Dropdown, Form, Input, Modal, Row, Select, Space, Switch, Tag, Tooltip, Tree, Typography, type MenuProps } from 'antd'
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import type { TreeDataNode } from 'antd'
 import dayjs from 'dayjs'
 import { useTranslation } from 'react-i18next'
@@ -29,12 +30,13 @@ import { translateError } from '@/utils/error'
 import { triggerBlobDownload } from '@/utils/download'
 import type { ApiId, ExportColumnDef, SysOrg, UserItem } from '@/types/api'
 import {
-  blankForm, canDelete, canEdit, canReset, canRevealSensitive, canToggleEnabled, detailToForm, roleIdKey, toAddInput, toUpdateInput,
-  type UserForm,
+  blankForm, canDelete, canEdit, canReset, canRevealSensitive, canToggleEnabled, detailToForm,
+  hasSecondaryOrgConflict, roleIdKey, toAddInput, toUpdateInput,
+  type UserForm, type UserSecondaryOrgRow,
 } from './userForm'
 
-/** 弹窗表单里有编辑控件的字段；avatar、roleExpiries 与 sensitiveMasked 经受控 state 管理，save 时并回。 */
-type EditableFields = Omit<UserForm, 'avatar' | 'roleExpiries' | 'sensitiveMasked'>
+/** 弹窗表单里有编辑控件的字段；avatar、roleExpiries、sensitiveMasked 与 secondaryOrgs 经受控 state 管理，save 时并回。 */
+type EditableFields = Omit<UserForm, 'avatar' | 'roleExpiries' | 'sensitiveMasked' | 'secondaryOrgs'>
 
 export default function UserPage() {
   const { t } = useTranslation()
@@ -181,6 +183,18 @@ export default function UserPage() {
   const [avatar, setAvatar] = useState<string | null>(null)
   const [roleExpiries, setRoleExpiries] = useState<Record<string, string | null>>({})
   const [sensitiveMasked, setSensitiveMasked] = useState(false)
+  const nextSecondaryKeyRef = useRef(1)
+  const [secondaryOrgs, setSecondaryOrgs] = useState<(UserSecondaryOrgRow & { key: number })[]>([])
+  const addSecondaryOrgRow = useCallback(() => {
+    const key = nextSecondaryKeyRef.current++
+    setSecondaryOrgs((prev) => [...prev, { key, orgId: null, positionId: null }])
+  }, [])
+  const updateSecondaryOrgRow = useCallback((key: number, patch: Partial<UserSecondaryOrgRow>) => {
+    setSecondaryOrgs((prev) => prev.map((row) => (row.key === key ? { ...row, ...patch } : row)))
+  }, [])
+  const removeSecondaryOrgRow = useCallback((key: number) => {
+    setSecondaryOrgs((prev) => prev.filter((row) => row.key !== key))
+  }, [])
   const watchedName = Form.useWatch('name', form) // 头像占位字母跟随姓名
   const watchedRoleIds = Form.useWatch('roleIds', form)
   const roleLabelMap = useMemo(() => {
@@ -205,6 +219,7 @@ export default function UserPage() {
     setAvatar(b.avatar)
     setRoleExpiries(b.roleExpiries)
     setSensitiveMasked(false)
+    setSecondaryOrgs([])
     form.setFieldsValue(b)
     setOpen(true)
   }
@@ -216,6 +231,9 @@ export default function UserPage() {
         setAvatar(f.avatar)
         setRoleExpiries(f.roleExpiries)
         setSensitiveMasked(f.sensitiveMasked)
+        setSecondaryOrgs(
+          f.secondaryOrgs.map((item) => ({ key: nextSecondaryKeyRef.current++, ...item })),
+        )
         form.setFieldsValue(f)
         setEditingId(r.id)
         setOpen(true)
@@ -232,8 +250,19 @@ export default function UserPage() {
    */
   const save = async () => {
     const v = await form.validateFields() // 校验失败抛 → FormContainer 不关
-    // v 含除头像与有效期外的全部字段;blankForm 补默认(编辑态 password 无控件)、受控 state 最后并入。
-    const full: UserForm = { ...blankForm(), ...v, avatar, roleExpiries, sensitiveMasked }
+    if (hasSecondaryOrgConflict(secondaryOrgs, v.orgId)) {
+      message.warning(t('user.secondaryOrgDuplicate'))
+      return false
+    }
+    // v 含除头像、有效期与兼职部门外的全部字段;blankForm 补默认(编辑态 password 无控件)、受控 state 最后并入。
+    const full: UserForm = {
+      ...blankForm(),
+      ...v,
+      avatar,
+      roleExpiries,
+      sensitiveMasked,
+      secondaryOrgs: secondaryOrgs.map(({ orgId, positionId }) => ({ orgId, positionId })),
+    }
     try {
       if (editingId === null) {
         const out = await userApi.add(toAddInput(full))
@@ -339,6 +368,34 @@ export default function UserPage() {
         ),
       },
       { title: t('user.gender'), dataIndex: 'gender', search: false, width: 80, render: (_, r) => <DictTag typeCode="gender" value={r.gender} /> },
+      {
+        title: t('user.org'),
+        dataIndex: 'orgName',
+        search: false,
+        render: (_, r) => {
+          const sec = r.secondaryOrgs ?? []
+          if (sec.length === 0) return r.orgName || '—'
+          const formatLabel = (x: { orgId: ApiId; orgName?: string | null; positionName?: string | null }) =>
+            (x.orgName || String(x.orgId)) + (x.positionName ? `·${x.positionName}` : '')
+          const visible = sec.slice(0, 2)
+          const rest = sec.slice(2)
+          return (
+            <Space size={4} wrap>
+              <span>{r.orgName || '—'}</span>
+              {visible.map((x) => (
+                <Tag key={String(x.orgId)} color="blue" variant="filled">
+                  {formatLabel(x)}
+                </Tag>
+              ))}
+              {rest.length > 0 ? (
+                <Tooltip title={rest.map(formatLabel).join('、')}>
+                  <Tag>+{rest.length}</Tag>
+                </Tooltip>
+              ) : null}
+            </Space>
+          )
+        },
+      },
       {
         title: t('common.status'), dataIndex: 'enabled', search: false, width: 90,
         render: (_, r) => (
@@ -528,6 +585,45 @@ export default function UserPage() {
             <Col xs={24} sm={12}>
               <Form.Item name="positionId" label={t('user.position')}>
                 <Select allowClear placeholder={t('user.positionPlaceholder')} options={positionOptions} />
+              </Form.Item>
+            </Col>
+            <Col span={24}>
+              <Form.Item label={t('user.secondaryOrgs')}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {secondaryOrgs.map((row) => (
+                    <div key={row.key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <OrgTreeSelect
+                        size="small"
+                        style={{ flex: 1, minWidth: 170 }}
+                        value={row.orgId ?? undefined}
+                        placeholder={t('user.secondaryOrgPlaceholder')}
+                        onChange={(val) => updateSecondaryOrgRow(row.key, { orgId: (val as ApiId | undefined) ?? null })}
+                      />
+                      <Select
+                        size="small"
+                        allowClear
+                        style={{ flex: 1, minWidth: 150 }}
+                        value={row.positionId ?? undefined}
+                        placeholder={t('user.secondaryPositionPlaceholder')}
+                        options={positionOptions}
+                        onChange={(val) => updateSecondaryOrgRow(row.key, { positionId: (val as ApiId | undefined) ?? null })}
+                      />
+                      <Button
+                        type="text"
+                        danger
+                        size="small"
+                        aria-label={t('common.delete')}
+                        icon={<DeleteOutlined />}
+                        onClick={() => removeSecondaryOrgRow(row.key)}
+                      />
+                    </div>
+                  ))}
+                  <div>
+                    <Button type="dashed" size="small" icon={<PlusOutlined />} onClick={addSecondaryOrgRow}>
+                      {t('user.addSecondaryOrg')}
+                    </Button>
+                  </div>
+                </div>
               </Form.Item>
             </Col>
             <Col xs={24} sm={12}>

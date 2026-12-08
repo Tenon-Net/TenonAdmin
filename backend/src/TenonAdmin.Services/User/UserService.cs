@@ -43,6 +43,9 @@ public class UserService(
     /// <summary>查看用户明文手机号/邮箱所需权限码。</summary>
     public const string REVEAL_SENSITIVE_PERMISSION = "GET:/api/v1/sys/user/{id}/sensitive";
 
+    // 按机构筛选分页/导出时短暂透传该机构的兼职成员 Id 给 BuildListQuery，既保留消费者对 BuildListQuery 的覆写链，也不破坏其签名。
+    private static readonly AsyncLocal<List<long>?> CurrentSecondaryOrgMembers = new();
+
     // 生成随机初始口令的字符集:去掉易混字符(0/O、1/l/I),含大小写+数字+符号。
     private const string PASSWORD_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%^&*";
 
@@ -93,7 +96,18 @@ public class UserService(
         if (holders is { Count: 0 })
             return new PagedList<UserItem> { Current = input.Current, Size = input.Size, Total = 0, Items = [] };
 
-        var page = await BuildListQuery(input, holders).ToPagedListAsync(input.Current, input.Size);
+        var orgMembers = await ResolveSecondaryOrgMemberIdsAsync(input.OrgId);
+        PagedList<UserItem> page;
+        var prevSec = CurrentSecondaryOrgMembers.Value;
+        CurrentSecondaryOrgMembers.Value = orgMembers;
+        try
+        {
+            page = await BuildListQuery(input, holders).ToPagedListAsync(input.Current, input.Size);
+        }
+        finally
+        {
+            CurrentSecondaryOrgMembers.Value = prevSec;
+        }
         var filled = await FillOrgPositionNamesAsync(page.Items);
         // 列表默认一律返回脱敏手机号与邮箱（含超管），防批量截屏/拖库；需要查看单人明文走审计端点 GetSensitiveAsync。
         return new PagedList<UserItem>
@@ -114,11 +128,36 @@ public class UserService(
         if (holders is { Count: 0 }) return [];
 
         var max = Excel.MaxExportRows;
-        var items = await BuildListQuery(input, holders).Take(max + 1).ToListAsync();
+        var orgMembers = await ResolveSecondaryOrgMemberIdsAsync(input.OrgId);
+        List<UserItem> items;
+        var prevSec = CurrentSecondaryOrgMembers.Value;
+        CurrentSecondaryOrgMembers.Value = orgMembers;
+        try
+        {
+            items = await BuildListQuery(input, holders).Take(max + 1).ToListAsync();
+        }
+        finally
+        {
+            CurrentSecondaryOrgMembers.Value = prevSec;
+        }
         AdminException.ThrowIf(items.Count > max, ErrorCode.ExportRowLimitExceeded);
         var filled = await FillOrgPositionNamesAsync(items);
         var canViewSensitive = await CanViewSensitiveAsync();
         return canViewSensitive ? filled : filled.Select(MaskUserItem).ToList();
+    }
+
+    /// <summary>
+    /// 按机构筛选时同时命中的兼职成员用户 Id 列表（未按机构筛选时返回 null）。
+    /// 数据范围权限仍严格锚定主属 <c>SysUser.OrgId</c>，避免分支管理员反向越权修改总部兼职高管。
+    /// </summary>
+    protected virtual async Task<List<long>?> ResolveSecondaryOrgMemberIdsAsync(long? orgId)
+    {
+        if (!orgId.HasValue) return null;
+        return await users.Db.Queryable<SysUserOrg>()
+            .Where(x => x.OrgId == orgId.Value)
+            .Select(x => x.UserId)
+            .Distinct()
+            .ToListAsync();
     }
 
     /// <summary>
@@ -134,11 +173,15 @@ public class UserService(
             ? scope.OrgIds.ToList() : null;
         var selfId = currentUser?.UserId ?? 0;
         var includeSelf = scope?.IncludeSelf == true;
+        var secondaryOrgMembers = CurrentSecondaryOrgMembers.Value;
+        var hasSecondaryOrgMembers = secondaryOrgMembers is { Count: > 0 };
 
         return users.AsQueryable()
             .WhereIF(!string.IsNullOrEmpty(input.Account), u => u.Account.Contains(input.Account!))
             .WhereIF(!string.IsNullOrEmpty(input.Name), u => u.Name.Contains(input.Name!))
-            .WhereIF(input.OrgId.HasValue, u => u.OrgId == input.OrgId)
+            .WhereIF(input.OrgId.HasValue && !hasSecondaryOrgMembers, u => u.OrgId == input.OrgId)
+            .WhereIF(input.OrgId.HasValue && hasSecondaryOrgMembers, u =>
+                u.OrgId == input.OrgId || secondaryOrgMembers!.Contains(u.Id))
             .WhereIF(holders != null, u => holders!.Contains(u.Id))
             .WhereIF(input.Enabled.HasValue, u => u.Enabled == input.Enabled!.Value)
             // QA08: non-superadmin sees only users in their org scope (+ self if IncludeSelf)
@@ -190,11 +233,25 @@ public class UserService(
             .ToListAsync();
     }
 
-    /// <summary>按本页出现的机构/职位/主管 Id 各去重批量查一次名称回填(避免逐行 N+1)。已删/未分配则名称留 null。</summary>
+    /// <summary>按本页出现的机构/职位/主管 Id 及兼职机构关联各去重批量查一次名称回填(避免逐行 N+1)。已删/未分配则名称留 null。</summary>
     protected virtual async Task<IReadOnlyList<UserItem>> FillOrgPositionNamesAsync(IReadOnlyList<UserItem> items)
     {
-        var orgIds = items.Where(x => x.OrgId.HasValue).Select(x => x.OrgId!.Value).Distinct().ToList();
-        var posIds = items.Where(x => x.PositionId.HasValue).Select(x => x.PositionId!.Value).Distinct().ToList();
+        var userIds = items.Select(x => x.Id).Distinct().ToList();
+        var secondaryRows = userIds.Count == 0
+            ? []
+            : await users.Db.Queryable<SysUserOrg>()
+                .Where(uo => userIds.Contains(uo.UserId))
+                .OrderBy(uo => uo.Id)
+                .ToListAsync();
+
+        var orgIds = items.Where(x => x.OrgId.HasValue).Select(x => x.OrgId!.Value)
+            .Concat(secondaryRows.Select(x => x.OrgId))
+            .Distinct()
+            .ToList();
+        var posIds = items.Where(x => x.PositionId.HasValue).Select(x => x.PositionId!.Value)
+            .Concat(secondaryRows.Where(x => x.PositionId.HasValue).Select(x => x.PositionId!.Value))
+            .Distinct()
+            .ToList();
         var dirIds = items.Where(x => x.DirectorId.HasValue).Select(x => x.DirectorId!.Value).Distinct().ToList();
         var orgName = (orgIds.Count == 0
             ? []
@@ -209,11 +266,23 @@ public class UserService(
             ? []
             : await users.AsQueryable().Where(u => dirIds.Contains(u.Id)).Select(u => new { u.Id, u.Name }).ToListAsync())
             .ToDictionary(u => u.Id, u => u.Name);
+        var secondaryByUser = secondaryRows
+            .GroupBy(x => x.UserId)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<UserSecondaryOrg>)g.Select(x => new UserSecondaryOrg
+                {
+                    OrgId = x.OrgId,
+                    OrgName = orgName.GetValueOrDefault(x.OrgId),
+                    PositionId = x.PositionId,
+                    PositionName = x.PositionId is { } spid ? posName.GetValueOrDefault(spid) : null,
+                }).ToList());
         return items.Select(u => u with
         {
             OrgName = u.OrgId is { } oid && orgName.TryGetValue(oid, out var on) ? on : null,
             PositionName = u.PositionId is { } pid && posName.TryGetValue(pid, out var pn) ? pn : null,
             DirectorName = u.DirectorId is { } did && dirName.TryGetValue(did, out var dn) ? dn : null,
+            SecondaryOrgs = secondaryByUser.GetValueOrDefault(u.Id) ?? [],
         }).ToList();
     }
 
@@ -247,6 +316,28 @@ public class UserService(
                 ExpiresAt = expiryByRole.GetValueOrDefault(rid),
             })
             .ToList();
+        var secRows = await users.Db.Queryable<SysUserOrg>()
+            .Where(uo => uo.UserId == id)
+            .OrderBy(uo => uo.Id)
+            .ToListAsync();
+        var secOrgIds = secRows.Select(x => x.OrgId).Distinct().ToList();
+        var secPosIds = secRows.Where(x => x.PositionId.HasValue).Select(x => x.PositionId!.Value).Distinct().ToList();
+        var secOrgName = (secOrgIds.Count == 0
+            ? []
+            : await orgs.AsQueryable().Where(o => secOrgIds.Contains(o.Id)).Select(o => new { o.Id, o.Name }).ToListAsync())
+            .ToDictionary(o => o.Id, o => o.Name);
+        var secPosName = (secPosIds.Count == 0
+            ? []
+            : await positions.AsQueryable().Where(p => secPosIds.Contains(p.Id)).Select(p => new { p.Id, p.Name }).ToListAsync())
+            .ToDictionary(p => p.Id, p => p.Name);
+        var secondaryOrgs = secRows.Select(x => new UserSecondaryOrg
+        {
+            OrgId = x.OrgId,
+            OrgName = secOrgName.GetValueOrDefault(x.OrgId),
+            PositionId = x.PositionId,
+            PositionName = x.PositionId is { } spid ? secPosName.GetValueOrDefault(spid) : null,
+        }).ToList();
+
         var canViewSensitive = await CanViewSensitiveAsync();
         return new UserDetail
         {
@@ -266,6 +357,7 @@ public class UserService(
             ForceTotp = u.ForceTotp,
             TotpEnabled = u.TotpEnabled,
             CreateTime = u.CreateTime,
+            SecondaryOrgs = secondaryOrgs,
             RoleIds = effectiveRoleIds,
             RoleAssignments = assignments,
             SensitiveMasked = !canViewSensitive,
@@ -291,6 +383,9 @@ public class UserService(
     {
         // QA08: non-superadmin cannot add user to out-of-scope org
         ValidateOrgInScope(input.OrgId);
+        var normalizedSecondaryOrgs = NormalizeSecondaryOrgs(input.SecondaryOrgs, input.OrgId);
+        foreach (var sec in normalizedSecondaryOrgs) ValidateOrgInScope(sec.OrgId);
+        await ValidateSecondaryOrgsExistAsync(normalizedSecondaryOrgs);
 
         // 查重把软删行也纳入:软删行仍占着唯一索引里的 Account,漏检会撞库唯一约束抛原生 500(P1-10)
         AdminException.ThrowIf(
@@ -325,11 +420,12 @@ public class UserService(
             MustChangePassword = true,  // 管理员建号:初始口令由管理员/系统设定,强制用户首登改密(§14)
             LastPasswordChangeTime = Now,   // 密码过期窗口从建号起算
         };
-        // 用户 + 角色成对写入包事务:任一步失败整体回滚,不留"已提交但无角色"的幽灵用户(P2-18)
+        // 用户 + 角色 + 兼职机构成对写入包事务:任一步失败整体回滚,不留"已提交但无角色/半写兼职机构"的幽灵用户(P2-18)
         await InTransactionAsync(async () =>
         {
             await users.InsertAsync(user);  // 插入后 AOP 已把雪花 Id 回填到 user.Id
             await ApplyUserRolesAsync(user.Id, input.RoleIds, input.RoleAssignments, isNewUser: true);
+            await ReplaceSecondaryOrgsAsync(user.Id, normalizedSecondaryOrgs);
         });
         await (passwordHistory?.AppendAsync(user.Id, user.Password) ?? Task.CompletedTask);   // 记录初始口令(建号只记录不校验;策略关/未注入时空操作)
         return new AddUserOutput { Id = user.Id, InitialPassword = initialPassword };
@@ -348,6 +444,16 @@ public class UserService(
         AdminException.ThrowIf(currentUser?.UserId == id, ErrorCode.CannotOperateSelf);
         // QA08: non-superadmin cannot move user to out-of-scope org
         ValidateOrgInScope(input.OrgId);
+        List<UserSecondaryOrgInput>? normalizedSecondaryOrgs = null;
+        if (input.SecondaryOrgs is not null)
+        {
+            normalizedSecondaryOrgs = NormalizeSecondaryOrgs(input.SecondaryOrgs, input.OrgId);
+            var existingSec = await users.Db.Queryable<SysUserOrg>()
+                .Where(uo => uo.UserId == id)
+                .ToListAsync();
+            var changed = ValidateSecondaryOrgDiffInScope(existingSec, normalizedSecondaryOrgs);
+            await ValidateSecondaryOrgsExistAsync(changed);
+        }
         AdminException.ThrowIf(
             avatarValidator is not null && !avatarValidator.IsValid(input.Avatar),
             ErrorCode.AvatarUrlInvalid);
@@ -373,6 +479,14 @@ public class UserService(
         await InTransactionAsync(async () =>
         {
             await users.UpdateAsync(user);
+            if (normalizedSecondaryOrgs is not null)
+                await ReplaceSecondaryOrgsAsync(id, normalizedSecondaryOrgs);
+            else if (input.OrgId is long newPrimaryOrgId)
+                // 未传 SecondaryOrgs 时保留原兼职记录，但若主属机构改到原兼职机构则清除重复行。
+                await users.Db.Deleteable<SysUserOrg>()
+                    .Where(uo => uo.UserId == id && uo.OrgId == newPrimaryOrgId)
+                    .ExecuteCommandAsync();
+            // ApplyUserRolesAsync 内部调用 SetUserRolesAsync/SetUserRoleAssignmentsAsync，会在事务内一并失效权限与数据范围缓存。
             await ApplyUserRolesAsync(id, input.RoleIds, input.RoleAssignments, isNewUser: false);
             // 经通用更新面停用 → 也要下线其会话(否则原访问令牌到期前仍可用;刷新已被 RefreshAsync 挡)
             if (!input.Enabled) await sessions.RevokeAllForUserAsync(id);
@@ -550,6 +664,85 @@ public class UserService(
                 return existing;
         }
         return incoming;
+    }
+
+    private static List<UserSecondaryOrgInput> NormalizeSecondaryOrgs(
+        IReadOnlyCollection<UserSecondaryOrgInput>? raw,
+        long? primaryOrgId)
+    {
+        if (raw is null || raw.Count == 0) return [];
+        var seen = new HashSet<long>();
+        var list = new List<UserSecondaryOrgInput>(raw.Count);
+        foreach (var item in raw)
+        {
+            if (item is null || item.OrgId <= 0) continue;
+            if (primaryOrgId.HasValue && item.OrgId == primaryOrgId.Value) continue;
+            if (!seen.Add(item.OrgId)) continue;
+            list.Add(new UserSecondaryOrgInput
+            {
+                OrgId = item.OrgId,
+                PositionId = item.PositionId is > 0 ? item.PositionId : null,
+            });
+        }
+        return list;
+    }
+
+    private List<UserSecondaryOrgInput> ValidateSecondaryOrgDiffInScope(
+        IReadOnlyList<SysUserOrg> existing,
+        IReadOnlyList<UserSecondaryOrgInput> target)
+    {
+        var oldByOrg = existing.ToDictionary(x => x.OrgId, x => x.PositionId);
+        var newByOrg = target.ToDictionary(x => x.OrgId, x => x.PositionId);
+
+        foreach (var oid in oldByOrg.Keys.Union(newByOrg.Keys))
+        {
+            var inOld = oldByOrg.TryGetValue(oid, out var oldPos);
+            var inNew = newByOrg.TryGetValue(oid, out var newPos);
+            if (!inOld || !inNew || oldPos != newPos)
+                ValidateOrgInScope(oid);
+        }
+
+        // 只校验新增或变更岗位的兼职机构/职位存在性，保留未改动的存量分配。
+        return target
+            .Where(item => !oldByOrg.TryGetValue(item.OrgId, out var oldPos) || oldPos != item.PositionId)
+            .ToList();
+    }
+
+    private async Task ValidateSecondaryOrgsExistAsync(IReadOnlyCollection<UserSecondaryOrgInput> items)
+    {
+        if (items.Count == 0) return;
+        var orgIds = items.Select(x => x.OrgId).Distinct().ToList();
+        var existingOrgs = (await orgs.AsQueryable()
+            .Where(o => orgIds.Contains(o.Id))
+            .Select(o => o.Id)
+            .ToListAsync())
+            .ToHashSet();
+        AdminException.ThrowIf(orgIds.Any(id => !existingOrgs.Contains(id)), ErrorCode.OrgNotFound);
+
+        var posIds = items.Where(x => x.PositionId.HasValue).Select(x => x.PositionId!.Value).Distinct().ToList();
+        if (posIds.Count > 0)
+        {
+            var existingPos = (await positions.AsQueryable()
+                .Where(p => posIds.Contains(p.Id))
+                .Select(p => p.Id)
+                .ToListAsync())
+                .ToHashSet();
+            AdminException.ThrowIf(posIds.Any(id => !existingPos.Contains(id)), ErrorCode.PositionNotFound);
+        }
+    }
+
+    private async Task ReplaceSecondaryOrgsAsync(long userId, IReadOnlyCollection<UserSecondaryOrgInput> items)
+    {
+        await users.Db.Deleteable<SysUserOrg>().Where(uo => uo.UserId == userId).ExecuteCommandAsync();
+        if (items.Count == 0) return;
+
+        var rows = items.Select(item => new SysUserOrg
+        {
+            UserId = userId,
+            OrgId = item.OrgId,
+            PositionId = item.PositionId,
+        }).ToList();
+        await users.Db.Insertable(rows).ExecuteCommandAsync();
     }
 
     protected virtual async Task InTransactionAsync(Func<Task> work)

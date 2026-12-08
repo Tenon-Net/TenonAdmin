@@ -77,6 +77,20 @@ export interface PagedList<T> {
   items: T[]
 }
 
+/** 用户兼职机构展示项(主属机构仍存于 orgId)。 */
+export interface UserSecondaryOrg {
+  orgId: ApiId
+  orgName?: string | null
+  positionId?: ApiId | null
+  positionName?: string | null
+}
+
+/** 用户兼职机构写入项。 */
+export interface UserSecondaryOrgInput {
+  orgId: ApiId
+  positionId?: ApiId | null
+}
+
 /** 用户列表项(后端 UserItem;刻意不含密码)。 */
 export interface UserItem {
   id: ApiId
@@ -99,6 +113,8 @@ export interface UserItem {
   forceTotp?: boolean
   /** 是否已绑定 TOTP(只读)。 */
   totpEnabled?: boolean
+  /** 兼职归属机构列表。 */
+  secondaryOrgs?: UserSecondaryOrg[]
   createTime: string
 }
 
@@ -442,6 +458,7 @@ export interface AddUserInput {
   forceTotp?: boolean
   roleIds: ApiId[]
   roleAssignments?: UserRoleAssignment[] | null
+  secondaryOrgs?: UserSecondaryOrgInput[] | null
 }
 
 /** 新增用户出参(后端 AddUserOutput):新 Id + 实际生效的初始口令明文——留空口令时是随机生成的,不展示给管理员就没人知道。 */
@@ -469,6 +486,7 @@ export interface UpdateUserInput {
   preserveSensitiveFields?: boolean
   roleIds: ApiId[]
   roleAssignments?: UserRoleAssignment[] | null
+  secondaryOrgs?: UserSecondaryOrgInput[] | null
 }
 
 /** 用户详情(后端 UserDetail;列表字段 + roleIds,编辑回显用)。 */
@@ -488,6 +506,7 @@ export interface UserDetail {
   isSuperAdmin: boolean
   forceTotp?: boolean
   totpEnabled?: boolean
+  secondaryOrgs?: UserSecondaryOrg[]
   roleIds: ApiId[]
   roleAssignments?: UserRoleAssignment[]
   sensitiveMasked?: boolean

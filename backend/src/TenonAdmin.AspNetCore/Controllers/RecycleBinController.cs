@@ -138,6 +138,7 @@ public class RecycleBinController(
     private async Task<int> PurgeUserAsync(long id)
     {
         await db.Deleteable<SysUserRole>().Where(ur => ur.UserId == id).ExecuteCommandAsync();
+        await db.Deleteable<SysUserOrg>().Where(uo => uo.UserId == id).ExecuteCommandAsync();
         var externalBindings = sp.GetService<ISysUserExternalService>();
         if (externalBindings is not null) await externalBindings.UnbindAllAsync(id);
         return await Repo<SysUser>().HardDeleteAsync(id);

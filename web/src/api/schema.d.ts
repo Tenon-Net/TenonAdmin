@@ -9650,6 +9650,8 @@ export interface components {
             roleIds?: (number | string)[];
             /** @description 可选带有效期角色分配列表；提供时优先于 IReadOnlyCollection&lt;long&gt; AddUserInput.RoleIds 生效。 */
             roleAssignments?: null | components["schemas"]["UserRoleAssignment"][];
+            /** @description 可选兼职机构列表（提供时校验机构/职位并写入 SysUserOrg；自动忽略与主属机构重复的项）。 */
+            secondaryOrgs?: null | components["schemas"]["UserSecondaryOrgInput"][];
         };
         /**
          * @description 新增用户出参:新用户 Id + <b>实际生效的初始口令明文</b>。
@@ -15073,6 +15075,8 @@ export interface components {
             roleIds?: (number | string)[];
             /** @description 可选带有效期角色分配列表；提供时优先于 IReadOnlyCollection&lt;long&gt; UpdateUserInput.RoleIds 生效。 */
             roleAssignments?: null | components["schemas"]["UserRoleAssignment"][];
+            /** @description 可选兼职机构列表（提供时校验机构/职位并写入 SysUserOrg；自动忽略与主属机构重复的项）。 */
+            secondaryOrgs?: null | components["schemas"]["UserSecondaryOrgInput"][];
         };
         /** @description 用户详情:列表字段 + 当前所属角色 Id 集合(编辑表单回显用) */
         UserDetail: {
@@ -15110,6 +15114,8 @@ export interface components {
             forceTotp?: boolean;
             /** @description 是否已绑定 TOTP(只读状态;绑定走 MFA 流程,不可经本字段写入)。 */
             totpEnabled?: boolean;
+            /** @description 兼职归属机构列表（主属机构仍存于 long? UserItem.OrgId）。 */
+            secondaryOrgs?: components["schemas"]["UserSecondaryOrg"][];
             /** Format: date-time */
             createTime?: string;
         };
@@ -15144,6 +15150,8 @@ export interface components {
             forceTotp?: boolean;
             /** @description 是否已绑定 TOTP(只读状态;绑定走 MFA 流程,不可经本字段写入)。 */
             totpEnabled?: boolean;
+            /** @description 兼职归属机构列表（主属机构仍存于 long? UserItem.OrgId）。 */
+            secondaryOrgs?: components["schemas"]["UserSecondaryOrg"][];
             /** Format: date-time */
             createTime?: string;
         };
@@ -15203,6 +15211,22 @@ export interface components {
              * @description 授权到期时间（UTC，可空；null 表示永久有效）
              */
             expiresAt?: null | string;
+        };
+        /** @description 用户兼职机构展示项（主属机构仍存于 long? SysUser.OrgId）。 */
+        UserSecondaryOrg: {
+            /** Format: int64 */
+            orgId: number | string;
+            orgName?: null | string;
+            /** Format: int64 */
+            positionId?: null | number | string;
+            positionName?: null | string;
+        };
+        /** @description 用户兼职机构写入项。 */
+        UserSecondaryOrgInput: {
+            /** Format: int64 */
+            orgId: number | string;
+            /** Format: int64 */
+            positionId?: null | number | string;
         };
         /** @description 用户敏感信息明文出参（仅由受审计的独立揭敏端点按需返回）。 */
         UserSensitiveOutput: {

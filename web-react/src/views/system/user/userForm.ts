@@ -1,10 +1,15 @@
 // 用户新增/编辑表单的**纯逻辑**:表单模型、空值语义映射、超管/权限判据。
 // 抽出来是为了能被 userForm.spec 变异钉死 —— 页面 index.tsx 只做接线(弹窗/表格),
 // 真正会静默出错的两处(空值语义、超管自锁保护)在这里,单测覆盖。
-import type { AddUserInput, ApiId, UpdateUserInput, UserDetail, UserRoleAssignment } from '@/types/api'
+import type { AddUserInput, ApiId, UpdateUserInput, UserDetail, UserRoleAssignment, UserSecondaryOrgInput } from '@/types/api'
 
 /** 将 ApiId 统一规整为字符串 Map 键，禁止 Number()/parseInt() 转换导致大雪花 ID 精度丢失。 */
 export const roleIdKey = (id: ApiId): string => String(id)
+
+export interface UserSecondaryOrgRow {
+  orgId: ApiId | null
+  positionId: ApiId | null
+}
 
 /**
  * 编辑弹窗的字段模型。账号/姓名/昵称/手机/邮箱/性别/机构/职位/主管/角色/状态都有编辑控件;
@@ -25,6 +30,8 @@ export interface UserForm {
   totpEnabled: boolean
   /** 详情中的手机号/邮箱是否已脱敏(只读回显,不写入 Update 入参) */
   sensitiveMasked: boolean
+  /** 兼职归属机构行（保存时剥离空行与主机构并写入 secondaryOrgs） */
+  secondaryOrgs: UserSecondaryOrgRow[]
   roleIds: ApiId[]
   /** 按 String(roleId) 记录可选 UTC 到期时间（ISO 字符串或 null）；save 时裁剪为当前所选 roleIds 并转为 roleAssignments */
   roleExpiries: Record<string, string | null>
@@ -38,9 +45,44 @@ export interface UserForm {
 export const blankForm = (): UserForm => ({
   account: '', password: '', name: '', nickname: '', phone: '', email: '',
   gender: null, enabled: true, forceTotp: false, totpEnabled: false, sensitiveMasked: false,
-  roleIds: [], roleExpiries: {},
+  secondaryOrgs: [], roleIds: [], roleExpiries: {},
   orgId: null, positionId: null, directorId: null, avatar: null,
 })
+
+/** 判断兼职机构列表中是否存在与主机构重复或彼此重复的项（按 String(id) 比对）。 */
+export function hasSecondaryOrgConflict(
+  rows: readonly UserSecondaryOrgRow[],
+  primaryOrgId: ApiId | null | undefined,
+): boolean {
+  const seen = new Set<string>()
+  const primaryKey = primaryOrgId != null ? roleIdKey(primaryOrgId) : null
+  for (const row of rows) {
+    if (row.orgId == null) continue
+    const key = roleIdKey(row.orgId)
+    if ((primaryKey !== null && key === primaryKey) || seen.has(key))
+      return true
+    seen.add(key)
+  }
+  return false
+}
+
+/** 归一兼职机构行：剔除空机构、与主属机构重复及重复出现的项，返回传给后端的入参。 */
+export function normalizeSecondaryOrgs(
+  rows: readonly UserSecondaryOrgRow[],
+  primaryOrgId: ApiId | null | undefined,
+): UserSecondaryOrgInput[] {
+  const seen = new Set<string>()
+  const primaryKey = primaryOrgId != null ? roleIdKey(primaryOrgId) : null
+  const result: UserSecondaryOrgInput[] = []
+  for (const row of rows) {
+    if (row.orgId == null) continue
+    const key = roleIdKey(row.orgId)
+    if ((primaryKey !== null && key === primaryKey) || seen.has(key)) continue
+    seen.add(key)
+    result.push({ orgId: row.orgId, positionId: row.positionId ?? null })
+  }
+  return result
+}
 
 function hydrateRoleExpiries(assignments?: readonly UserRoleAssignment[] | null): Record<string, string | null> {
   const result: Record<string, string | null> = {}
@@ -79,6 +121,10 @@ export function detailToForm(d: UserDetail): UserForm {
     forceTotp: !!d.forceTotp,
     totpEnabled: !!d.totpEnabled,
     sensitiveMasked: !!d.sensitiveMasked,
+    secondaryOrgs: (d.secondaryOrgs ?? []).map((item) => ({
+      orgId: item.orgId,
+      positionId: item.positionId ?? null,
+    })),
     roleIds: d.roleIds ?? [],
     roleExpiries: hydrateRoleExpiries(d.roleAssignments),
     orgId: d.orgId ?? null,
@@ -111,6 +157,7 @@ export function toAddInput(f: UserForm): AddUserInput {
     forceTotp: f.forceTotp,
     roleIds: f.roleIds,
     roleAssignments: buildRoleAssignments(f.roleIds, f.roleExpiries),
+    secondaryOrgs: normalizeSecondaryOrgs(f.secondaryOrgs, f.orgId),
   }
 }
 
@@ -131,6 +178,7 @@ export function toUpdateInput(f: UserForm): UpdateUserInput {
     preserveSensitiveFields: f.sensitiveMasked,
     roleIds: f.roleIds,
     roleAssignments: buildRoleAssignments(f.roleIds, f.roleExpiries),
+    secondaryOrgs: normalizeSecondaryOrgs(f.secondaryOrgs, f.orgId),
   }
 }
 

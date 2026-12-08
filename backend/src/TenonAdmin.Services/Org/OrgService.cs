@@ -124,9 +124,20 @@ public class OrgService(
         ValidateOrgInScope(id);
 
         AdminException.ThrowIf(await orgs.AnyAsync(o => o.ParentId == id), ErrorCode.OrgHasChildren);
-        // 仍有未删除用户归属该机构时禁止删除。
+        // 仍有未删除用户归属（主属或兼职）该机构时禁止删除。
         if (userRepo is not null)
-            AdminException.ThrowIf(await userRepo.AnyAsync(u => u.OrgId == id), ErrorCode.OrgHasUsers);
+        {
+            var hasPrimary = await userRepo.AnyAsync(u => u.OrgId == id);
+            if (!hasPrimary)
+            {
+                var secUserIds = await userRepo.Db.Queryable<SysUserOrg>()
+                    .Where(uo => uo.OrgId == id)
+                    .Select(uo => uo.UserId)
+                    .ToListAsync();
+                hasPrimary = secUserIds.Count > 0 && await userRepo.AnyAsync(u => secUserIds.Contains(u.Id));
+            }
+            AdminException.ThrowIf(hasPrimary, ErrorCode.OrgHasUsers);
+        }
         await orgs.DeleteAsync(id);
         // 删除机构改变了相关"本机构及以下"子孙集 → 失效全体 scope
         await rbac.InvalidateAllScopesAsync();

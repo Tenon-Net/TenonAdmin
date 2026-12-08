@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   blankForm, buildRoleAssignments, canDelete, canEdit, canReset, canRevealSensitive, canToggleEnabled,
-  detailToForm, toAddInput, toUpdateInput,
+  detailToForm, hasSecondaryOrgConflict, normalizeSecondaryOrgs, toAddInput, toUpdateInput,
   type UserForm,
 } from './userForm'
 import type { UserDetail } from '@/types/api'
@@ -9,7 +9,7 @@ import type { UserDetail } from '@/types/api'
 const filled: UserForm = {
   account: 'alice', password: 's3cret', name: 'Alice', nickname: 'A', phone: '13800000000', email: 'a@b.com',
   gender: 'M', enabled: true, forceTotp: true, totpEnabled: false, sensitiveMasked: false,
-  roleIds: [1, 2], roleExpiries: {},
+  secondaryOrgs: [], roleIds: [1, 2], roleExpiries: {},
   orgId: 7, positionId: 3, directorId: 9, avatar: 'a.png',
 }
 
@@ -153,6 +153,66 @@ describe('sensitiveMasked 回显与透传隔离', () => {
     expect(input.phone).toBeNull()
     expect(input.email).toBeNull()
     expect(toUpdateInput({ ...f, sensitiveMasked: false, phone: '13900139000' }).preserveSensitiveFields).toBe(false)
+  })
+})
+
+describe('secondaryOrgs 兼职部门归并与冲突判定', () => {
+  it('detailToForm 回显 secondaryOrgs 并支持大雪花字符串 Id', () => {
+    const bigSecOrg = '9007199254740993'
+    const bigPos = '9007199254740999'
+    const f = detailToForm({
+      id: 1,
+      account: 'bob',
+      name: 'Bob',
+      enabled: true,
+      isSuperAdmin: false,
+      roleIds: [],
+      secondaryOrgs: [{ orgId: bigSecOrg, orgName: '分部', positionId: bigPos, positionName: '负责人' }],
+    })
+    expect(f.secondaryOrgs).toEqual([{ orgId: bigSecOrg, positionId: bigPos }])
+    expect(toUpdateInput(f).secondaryOrgs).toEqual([{ orgId: bigSecOrg, positionId: bigPos }])
+  })
+
+  it('hasSecondaryOrgConflict 识别与主机构相同及彼此重复的兼职机构', () => {
+    const bigOrg = '9007199254740993'
+    expect(hasSecondaryOrgConflict([{ orgId: '9007199254740993', positionId: null }], bigOrg)).toBe(true)
+    expect(
+      hasSecondaryOrgConflict(
+        [
+          { orgId: '9007199254740994', positionId: null },
+          { orgId: '9007199254740994', positionId: 2 },
+        ],
+        bigOrg,
+      ),
+    ).toBe(true)
+    expect(
+      hasSecondaryOrgConflict(
+        [
+          { orgId: null, positionId: null },
+          { orgId: '9007199254740994', positionId: null },
+        ],
+        bigOrg,
+      ),
+    ).toBe(false)
+  })
+
+  it('normalizeSecondaryOrgs 剔除空项、主机构与重复项，写入 toAddInput 与 toUpdateInput', () => {
+    const normalized = normalizeSecondaryOrgs(
+      [
+        { orgId: null, positionId: 1 },
+        { orgId: 7, positionId: 3 },
+        { orgId: '9007199254740995', positionId: 11 },
+        { orgId: '9007199254740995', positionId: 12 },
+      ],
+      7,
+    )
+    expect(normalized).toEqual([{ orgId: '9007199254740995', positionId: 11 }])
+    expect(
+      toAddInput({
+        ...filled,
+        secondaryOrgs: [{ orgId: '9007199254740995', positionId: null }],
+      }).secondaryOrgs,
+    ).toEqual([{ orgId: '9007199254740995', positionId: null }])
   })
 })
 

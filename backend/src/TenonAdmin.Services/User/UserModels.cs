@@ -61,7 +61,26 @@ public record UserItem
     /// <summary>是否已绑定 TOTP(只读状态;绑定走 MFA 流程,不可经本字段写入)。</summary>
     public bool TotpEnabled { get; init; }
 
+    /// <summary>兼职归属机构列表（主属机构仍存于 <see cref="OrgId"/>）。</summary>
+    public IReadOnlyList<UserSecondaryOrg> SecondaryOrgs { get; init; } = [];
+
     public DateTime CreateTime { get; init; }
+}
+
+/// <summary>用户兼职机构展示项（主属机构仍存于 <see cref="SysUser.OrgId"/>）。</summary>
+public record UserSecondaryOrg
+{
+    public required long OrgId { get; init; }
+    public string? OrgName { get; init; }
+    public long? PositionId { get; init; }
+    public string? PositionName { get; init; }
+}
+
+/// <summary>用户兼职机构写入项。</summary>
+public record UserSecondaryOrgInput
+{
+    public required long OrgId { get; init; }
+    public long? PositionId { get; init; }
 }
 
 /// <summary>用户详情:列表字段 + 当前所属角色 Id 集合(编辑表单回显用)</summary>
@@ -112,6 +131,9 @@ public record AddUserInput
 
     /// <summary>可选带有效期角色分配列表；提供时优先于 <see cref="RoleIds"/> 生效。</summary>
     public IReadOnlyCollection<UserRoleAssignment>? RoleAssignments { get; init; }
+
+    /// <summary>可选兼职机构列表（提供时校验机构/职位并写入 <see cref="SysUserOrg"/>；自动忽略与主属机构重复的项）。</summary>
+    public IReadOnlyCollection<UserSecondaryOrgInput>? SecondaryOrgs { get; init; }
 }
 
 /// <summary>
@@ -166,4 +188,7 @@ public record UpdateUserInput
 
     /// <summary>可选带有效期角色分配列表；提供时优先于 <see cref="RoleIds"/> 生效。</summary>
     public IReadOnlyCollection<UserRoleAssignment>? RoleAssignments { get; init; }
+
+    /// <summary>可选兼职机构列表（提供时校验机构/职位并写入 <see cref="SysUserOrg"/>；自动忽略与主属机构重复的项）。</summary>
+    public IReadOnlyCollection<UserSecondaryOrgInput>? SecondaryOrgs { get; init; }
 }

@@ -71,9 +71,20 @@ public class PositionService(
     public virtual async Task DeleteAsync(long id)
     {
         await GetAsync(id);
-        // QA10: block delete if any non-deleted user still holds this position
+        // QA10: block delete if any non-deleted user still holds this position (primary or secondary)
         if (userRepo is not null)
-            AdminException.ThrowIf(await userRepo.AnyAsync(u => u.PositionId == id), ErrorCode.PositionHasUsers);
+        {
+            var hasHolder = await userRepo.AnyAsync(u => u.PositionId == id);
+            if (!hasHolder)
+            {
+                var secUserIds = await userRepo.Db.Queryable<SysUserOrg>()
+                    .Where(uo => uo.PositionId == id)
+                    .Select(uo => uo.UserId)
+                    .ToListAsync();
+                hasHolder = secUserIds.Count > 0 && await userRepo.AnyAsync(u => secUserIds.Contains(u.Id));
+            }
+            AdminException.ThrowIf(hasHolder, ErrorCode.PositionHasUsers);
+        }
         await positions.DeleteAsync(id);
     }
 

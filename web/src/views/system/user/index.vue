@@ -4,7 +4,7 @@
 // 导入导出(G6):ImportWizard 四步向导 + ExportColumnsModal 选列导出(带当前筛选)。
 import { computed, h, onMounted, ref, watch, shallowRef, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NButton, NCard, NTree, NSpace, NTag, NAvatar, NPopconfirm, NDropdown, useMessage } from 'naive-ui'
+import { NButton, NCard, NTree, NSpace, NTag, NAvatar, NPopconfirm, NDropdown, NTooltip, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pro-table'
 import AppIcon from '@/components/AppIcon.vue'
@@ -229,7 +229,34 @@ const columns: ProTableColumn<UserItem>[] = [
     options: roleOptions,
     search: { props: { clearable: true } },
   },
-  { key: 'orgName', title: () => t('user.org'), render: (r) => r.orgName || '—' },
+  {
+    key: 'orgName',
+    title: () => t('user.org'),
+    render: (r) => {
+      const sec = r.secondaryOrgs ?? []
+      if (sec.length === 0) return r.orgName || '—'
+      const formatLabel = (x: { orgId: ApiId; orgName?: string | null; positionName?: string | null }) =>
+        (x.orgName || String(x.orgId)) + (x.positionName ? `·${x.positionName}` : '')
+      const visible = sec.slice(0, 2)
+      const rest = sec.slice(2)
+      return h(NSpace, { size: 4, align: 'center', wrap: true }, () => [
+        h('span', r.orgName || '—'),
+        ...visible.map((x) =>
+          h(NTag, { key: String(x.orgId), size: 'small', bordered: false, type: 'info' }, () => formatLabel(x)),
+        ),
+        rest.length > 0
+          ? h(
+              NTooltip,
+              null,
+              {
+                trigger: () => h(NTag, { size: 'small', bordered: false }, () => `+${rest.length}`),
+                default: () => rest.map(formatLabel).join('、'),
+              },
+            )
+          : null,
+      ])
+    },
+  },
   { key: 'positionName', title: () => t('user.position'), hideInTable: true, render: (r) => r.positionName || '—' },
   {
     key: 'enabled',
