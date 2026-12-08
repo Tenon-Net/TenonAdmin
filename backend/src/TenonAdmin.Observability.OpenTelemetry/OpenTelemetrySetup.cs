@@ -108,7 +108,13 @@ public static class OpenTelemetrySetup
                 }
 
                 if (options.EnableHttpClientInstrumentation)
-                    tracing.AddHttpClientInstrumentation();
+                {
+                    tracing.AddHttpClientInstrumentation(http =>
+                    {
+                        http.FilterHttpRequestMessage = req =>
+                            !req.Options.TryGetValue(TenonDiagnostics.SuppressHttpClientTelemetryOptionKey, out var suppress) || !suppress;
+                    });
+                }
 
                 if (options.ResolveOtlpEndpoint("v1/traces") is { } traceEndpoint)
                 {

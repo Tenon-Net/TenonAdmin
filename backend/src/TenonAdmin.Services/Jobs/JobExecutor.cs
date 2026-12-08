@@ -485,7 +485,7 @@ public class JobExecutor(
         await SendPanicAlertAsync(job, consecutive, lastError);
     }
 
-    /// <summary>发 Panic 告警:站内信定向(创建人 + 超管,不广播)+ 邮件(任务行收件人,空则回退全局配置)。失败只记日志。</summary>
+    /// <summary>发 Panic 告警:站内信定向(创建人 + 超管,不广播)+ 邮件(任务行收件人,空则回退全局配置)+ 外部 <see cref="IAlertSink"/>。失败只记日志。</summary>
     protected virtual async Task SendPanicAlertAsync(SysJob job, int consecutive, string? lastError)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
@@ -520,18 +520,61 @@ public class JobExecutor(
             if (recipients.Length == 0)
                 recipients = SplitEmails(await scope.ServiceProvider.GetRequiredService<IConfigService>()
                     .GetValueByKeyAsync(JobConfigKeys.KEY_ALERT_EMAILS));
-            if (recipients.Length == 0) return;
-
-            var email = scope.ServiceProvider.GetRequiredService<IEmailSender>();
-            foreach (var address in recipients)
+            if (recipients.Length > 0)
             {
-                try { await email.SendAsync(address, title, body); }
-                catch (Exception ex) { logger.LogWarning(ex, "任务告警邮件发送失败:{Address}。", address); }
+                var email = scope.ServiceProvider.GetRequiredService<IEmailSender>();
+                foreach (var address in recipients)
+                {
+                    try { await email.SendAsync(address, title, body); }
+                    catch (Exception ex) { logger.LogWarning(ex, "任务告警邮件发送失败:{Address}。", address); }
+                }
             }
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "任务 {Code} 的 Panic 邮件告警发送失败(不影响调度)。", job.Code);
+        }
+
+        await SendPanicExternalAlertsAsync(scope.ServiceProvider, job, consecutive, lastError, title, body);
+    }
+
+    /// <summary>分发 Panic 告警到所有已注册 <see cref="IAlertSink"/>（各通道异常彼此隔离）。</summary>
+    protected virtual async Task SendPanicExternalAlertsAsync(
+        IServiceProvider scopedServices,
+        SysJob job,
+        int consecutive,
+        string? lastError,
+        string title,
+        string body)
+    {
+        var sinks = scopedServices.GetServices<IAlertSink>().ToList();
+        if (sinks.Count == 0) return;
+
+        var alert = new AlertMessage(
+            Category: "job.panic",
+            Title: title,
+            Body: body,
+            Severity: AlertSeverity.Critical,
+            SourceKey: job.Code,
+            OccurredAt: time.GetUtcNow(),
+            Metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["jobId"] = job.Id.ToString(),
+                ["jobCode"] = job.Code,
+                ["consecutiveErrors"] = consecutive.ToString(),
+            });
+
+        foreach (var sink in sinks)
+        {
+            try
+            {
+                await sink.SendAsync(alert);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("任务 {Code} 的 Panic 外部告警通道 {Sink} 发送失败({ExceptionType})。",
+                    job.Code, sink.GetType().Name, ex.GetType().Name);
+            }
         }
     }
 

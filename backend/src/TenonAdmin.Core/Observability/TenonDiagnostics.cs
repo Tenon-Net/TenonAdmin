@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Net.Http;
 
 namespace TenonAdmin.Core;
 
@@ -20,6 +21,11 @@ public static class TenonDiagnostics
 
     /// <summary>内核及卫星模块共用的指标度量器。</summary>
     public static readonly Meter Meter = new(MeterName);
+
+    /// <summary>
+    /// 请求级遥测抑制键：标记包含路径凭据（例如群机器人 Webhook 地址）的出站请求，供 HTTP 追踪采集器跳过记录 <c>url.full</c>。
+    /// </summary>
+    public static readonly HttpRequestOptionsKey<bool> SuppressHttpClientTelemetryOptionKey = new("TenonAdmin.Telemetry.SuppressHttpClient");
 
     private static readonly Histogram<double> DbQueryDuration = Meter.CreateHistogram<double>(
         "tenon.db.query.duration",

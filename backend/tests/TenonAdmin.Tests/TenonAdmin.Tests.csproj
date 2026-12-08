@@ -10,6 +10,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\TenonAdmin.Alerting.Webhook\TenonAdmin.Alerting.Webhook.csproj" />
     <ProjectReference Include="..\..\src\TenonAdmin.AspNetCore\TenonAdmin.AspNetCore.csproj" />
     <ProjectReference Include="..\..\src\TenonAdmin.Auth.GitHub\TenonAdmin.Auth.GitHub.csproj" />
     <ProjectReference Include="..\..\src\TenonAdmin.Auth.WeChat\TenonAdmin.Auth.WeChat.csproj" />

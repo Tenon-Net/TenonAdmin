@@ -240,7 +240,7 @@ public class IntegrationReplaceabilityTests
             typeof(OutboundHttpInvoker), typeof(ConfiguredOutboundAuthenticator), typeof(ConfigurationOutboundCredentialProvider),
             typeof(DefaultOutboundResultClassifier), typeof(OutboundLogService), typeof(OutboundTargetRegistry),
             typeof(DeliveryOutbox), typeof(DeliveryDispatcher), typeof(DeliveryAdminService), typeof(DeliveryConfirmationService),
-            typeof(DeliveryAlertPublisher), typeof(LoggingDeliveryAlertSink),
+            typeof(DeliveryAlertPublisher), typeof(LoggingDeliveryAlertSink), typeof(AlertSinkDeliveryBridge),
         })
         {
             Assert.False(type.IsSealed, $"{type.Name} 不应 sealed");

@@ -123,6 +123,7 @@ public static class IntegrationSetup
         services.TryAddScoped<IDeliveryConfirmationService, DeliveryConfirmationService>();
         services.TryAddScoped<DeliveryAlertPublisher>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeliveryAlertSink, LoggingDeliveryAlertSink>());
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeliveryAlertSink, AlertSinkDeliveryBridge>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IAdminJob, IntegrationDeliveryJob>());
         services.TryAddEnumerable(ServiceDescriptor.Transient<ISeedData, IntegrationDeliveryJobSeed>());
 

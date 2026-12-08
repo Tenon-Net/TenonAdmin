@@ -6,6 +6,7 @@
     <Project Path="samples/WorkerHost/WorkerHost.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/TenonAdmin.Alerting.Webhook/TenonAdmin.Alerting.Webhook.csproj" />
     <Project Path="src/TenonAdmin.AspNetCore/TenonAdmin.AspNetCore.csproj" />
     <Project Path="src/TenonAdmin.Auth.DingTalk/TenonAdmin.Auth.DingTalk.csproj" />
     <Project Path="src/TenonAdmin.Auth.Feishu/TenonAdmin.Auth.Feishu.csproj" />

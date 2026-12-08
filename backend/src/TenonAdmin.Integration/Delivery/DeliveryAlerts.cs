@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using TenonAdmin.Core;
 
 namespace TenonAdmin.Integration;
 
@@ -38,5 +39,61 @@ public class DeliveryAlertPublisher(IEnumerable<IDeliveryAlertSink> sinks, TimeP
                     sink.GetType().Name, row.DeliveryKey, ex.GetType().Name);
             }
         }
+    }
+}
+
+/// <summary>
+/// 投递告警桥接器：把可靠投递告警转发给所有已注册的通用 <see cref="IAlertSink"/>。
+/// </summary>
+public class AlertSinkDeliveryBridge(IEnumerable<IAlertSink> sinks, ILogger<AlertSinkDeliveryBridge> logger) : IDeliveryAlertSink
+{
+    /// <inheritdoc />
+    public virtual async Task NotifyAsync(DeliveryAlert alert, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(alert);
+        var message = MapAlert(alert);
+
+        foreach (var sink in sinks)
+        {
+            try
+            {
+                await sink.SendAsync(message, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError("通用告警通道 {Sink} 处理投递告警失败。DeliveryKey={DeliveryKey} ExceptionType={ExceptionType}",
+                    sink.GetType().Name, alert.DeliveryKey, ex.GetType().Name);
+            }
+        }
+    }
+
+    /// <summary>将投递告警映射为通用 <see cref="AlertMessage"/>。</summary>
+    protected virtual AlertMessage MapAlert(DeliveryAlert alert)
+    {
+        var severity = alert.Status is DeliveryStatus.Failed or DeliveryStatus.Exhausted
+            ? AlertSeverity.Error
+            : AlertSeverity.Warning;
+        var reasonPart = string.IsNullOrWhiteSpace(alert.Reason) ? "" : $"\n原因:{alert.Reason}";
+        var body = $"投递任务 {alert.DeliveryKey}（Id={alert.DeliveryId}，适配器 {alert.Adapter}，操作 {alert.Operation}）进入状态 {alert.Status}{reasonPart}";
+
+        return new AlertMessage(
+            Category: "integration.delivery",
+            Title: $"可靠投递告警:{alert.Adapter}/{alert.Operation}",
+            Body: body,
+            Severity: severity,
+            SourceKey: alert.DeliveryKey,
+            OccurredAt: alert.OccurredAt,
+            Metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["deliveryId"] = alert.DeliveryId.ToString(),
+                ["deliveryKey"] = alert.DeliveryKey,
+                ["adapter"] = alert.Adapter,
+                ["operation"] = alert.Operation,
+                ["status"] = alert.Status.ToString(),
+            });
     }
 }

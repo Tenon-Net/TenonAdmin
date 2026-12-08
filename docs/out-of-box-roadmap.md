@@ -67,11 +67,14 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 3. **`TenonAdmin.Auth.Feishu` 飞书外部登录卫星包**
    - 纯 BCL `HttpClient` 实现 `IExternalAuthProvider`（`Code = "feishu"`），遵循飞书 OAuth2 授权码流程（`/open-apis/authen/v2/oauth/token` + `/open-apis/authen/v1/user_info`，优先 `union_id` 并回退 `open_id`，支持国际版 Lark `AuthorizeEndpoint` / `ApiBaseUrl` 覆盖及全异常映射至 `ErrorCode.OAuthExchangeFailed`）；
    - 配套 `ConfigSeed` 开关 `sys.externalauth.feishu.enabled`、`MinimalHost` 示例配置及双前端 `oauthBrand` / `BrandIcon` / `feishu.svg` 独立品牌图标与单测。
+4. **`TenonAdmin.Alerting.Webhook` 群机器人告警卫星包**
+   - `TenonAdmin.Core` 提供纯契约 `IAlertSink` / `AlertMessage` / `AlertSeverity`，已打通定时任务连续失败转 Panic（无邮件收件人时同样触发）与集成投递 `AlertSinkDeliveryBridge` 出口；
+   - 卫星包纯 BCL 实现企业微信 / 钉钉（HMAC-SHA256 URL 加签） / 飞书（HMAC-SHA256 签名）自定义群机器人推送，支持按级别、分类通配、自定义关键词、@人、企业微信 UTF-8 2048 字节安全截断及通道级故障隔离。
 
 ### 待补齐能力
 
-1. **群机器人告警与真实短信卫星包（`ISmsSender`）**
-   - 提供轻量 Webhook 告警实现（企微/钉钉/飞书群机器人，接入定时任务 `Panic` 告警与集成 `IDeliveryAlertSink`），以及阿里云/腾讯云 `ISmsSender` 可选包。
+1. **真实短信卫星包（`ISmsSender`）**
+   - 提供阿里云 / 腾讯云 `ISmsSender` 可选卫星包（纯 BCL HTTP 签名实现，零云厂商重型 SDK 依赖）。
 
 ---
 
@@ -98,7 +101,7 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 ### 推荐优先级（Next Top 1）
 
-1. **群机器人 Webhook 告警与短信卫星包（`ISmsSender`）**：补齐国内协同告警通知与真实短信通道。
+1. **真实短信卫星包（`ISmsSender`，阿里云 / 腾讯云）**：补齐国内登录短信加固与验证码免密登录通道。
 
 ### 继续坚持不做的边界（避免复杂度回潮）
 
