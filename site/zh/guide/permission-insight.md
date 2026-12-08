@@ -43,6 +43,13 @@
 - **完整权限码与级联约束**：矩阵单元格支持换行显示完整路由权限码（例如 `POST:/api/v1/sys/user`），避免长前缀被截断误判；取消某目录下最后一个子菜单时，自动同步撤销空的父目录勾选状态。
 - **防误丢与单事务保存**：存在未保存改动却切回列表视图时，前端弹出二次确认；点击保存通过 `PUT /api/v1/sys/role/menus/batch`（种子 `Id = 164`）在单个数据库事务内写入全部变更，并要求二次认证（`[RequireReauth]`），提交后立即失效所有受影响用户的权限缓存。
 
+## 角色复制与临时角色有效期
+
+除了多角色比对，日常授权还经常遇到「基于现有岗位微调新建角色」和「临时借调或值班授权到期自动收回」两类需求：
+
+- **角色复制（克隆）**：支持通过 `POST /api/v1/sys/role/{id}/copy`（种子按钮 `Id = 166`）和可覆写虚方法 `IRoleService.CopyAsync` 在单事务内复制角色基本信息，并按需选择是否一同复制菜单权限与机构数据范围；Vue 与 React 角色管理页均已提供复制弹窗。
+- **临时角色有效期**：关联表 `sys_user_role` 提供可空列 `ExpiresAt`，支持为单个用户与角色分配独立到期时间（前端内置 `+7 天`、`+30 天` 与永久预设）。鉴权缓存的过期时间会自动按该用户最近一个即将到期的角色对齐，到期后有效权限自动剔除并在权限视图实时标注剩余有效期与即将到期提示。
+
 ## 后端端点、数据隔离与扩展点
 
 所有分析与矩阵提交接口均标注 `[RolePermission]`，超级管理员直接放行，普通管理员必须同时拥有对应接口授权：
@@ -55,9 +62,10 @@
 | `GET /api/v1/sys/rbac/insight/role/{id}` | 透视单个角色授权明细、独占项与可见持有者 | `[RolePermission]`；持有者列表按调用者范围裁剪 |
 | `GET /api/v1/sys/rbac/insight/menu/{id}` | 反向溯源单个菜单或按钮的授予角色与可见持有者 | `[RolePermission]`；持有者列表按调用者范围裁剪 |
 | `PUT /api/v1/sys/role/menus/batch` | 在单事务内批量更新多个角色的菜单权限集合 | `[RolePermission]` + `[RequireReauth]` |
+| `POST /api/v1/sys/role/{id}/copy` | 单事务克隆角色基本信息及可选菜单与数据范围 | `[RolePermission]` |
 
 ::: tip 数据范围隔离防止跨机构窥探
 子机构管理员即使被授予权限视图接口权限，在检索用户、查看持有者明细及汇总「无角色 / 多角色用户」指标时，后端仍强制叠加 `IDataScopeContext` 过滤，无法越权查看兄弟或上级机构的账号分布。
 :::
 
-内置洞察服务 `PermissionInsightService`（实现 `IPermissionInsightService`）通过 `TryAddScoped` 注册，并将全部公开与关键计算步骤设为 `virtual`。如果你的业务项目扩展了临时授权有效期或兼职部门，只需在 `AddTenonAdmin()` 之前注册自定义实现或重写对应虚方法即可接管。更多替换做法见[替换内置服务](/zh/guide/replace-service)。
+内置洞察服务 `PermissionInsightService`（实现 `IPermissionInsightService`）通过 `TryAddScoped` 注册并将关键步骤设为 `virtual`，且已原生纳管临时角色有效期（`SysUserRole.ExpiresAt`）与兼职机构（`SysUserOrg`）汇总。如需叠加更细的业务判断，只需在 `AddTenonAdmin()` 之前注册自定义实现或重写对应虚方法即可接管，详见[替换内置服务](/zh/guide/replace-service)。

@@ -4,7 +4,7 @@ Most business projects only need to install the `TenonAdmin` meta-package, call 
 
 ## Package Layers & Dependency Direction
 
-TenonAdmin consists of 5 core packages and 10 optional extension packages. The core stack follows a strict one-way dependency chain—lower layers never reference upper layers:
+TenonAdmin consists of 5 core packages and 14 optional extension packages. The core stack follows a strict one-way dependency chain—lower layers never reference upper layers:
 
 ```text
 TenonAdmin.Core        Pure contracts: interfaces, Options, Result<T>, ErrorCode, AdminException
@@ -20,7 +20,7 @@ TenonAdmin             Meta-package: references AspNetCore only; installing it p
 
 Optional extension packages are not included by the meta-package and fall into two tiers:
 
-- **Lightweight extensions (depend only on `TenonAdmin.Core`)**: `TenonAdmin.Caching.Redis`, `TenonAdmin.Storage.S3`, `TenonAdmin.Excel`, `TenonAdmin.Email.MailKit`, and four external login packages (`TenonAdmin.Auth.WeCom`, `TenonAdmin.Auth.DingTalk`, `TenonAdmin.Auth.GitHub`, `TenonAdmin.Auth.WeChat`). None of them pull in the full host stack; `TenonAdmin.Storage.S3` and the four login packages depend only on `Microsoft.*` and call external endpoints over standard `HttpClient`.
+- **Lightweight extensions (depend only on `TenonAdmin.Core`)**: `TenonAdmin.Caching.Redis`, `TenonAdmin.Storage.S3`, `TenonAdmin.Excel`, `TenonAdmin.Email.MailKit`, `TenonAdmin.Sms`, `TenonAdmin.Alerting.Webhook`, `TenonAdmin.Observability.OpenTelemetry`, and five external login packages (`TenonAdmin.Auth.WeCom`, `TenonAdmin.Auth.DingTalk`, `TenonAdmin.Auth.GitHub`, `TenonAdmin.Auth.WeChat`, `TenonAdmin.Auth.Feishu`). None of them pull in the full host stack; `TenonAdmin.Storage.S3`, `TenonAdmin.Sms`, `TenonAdmin.Alerting.Webhook`, and the five login packages depend only on `Microsoft.*` and call external endpoints over standard `HttpClient`.
 - **Host-level feature packages (depend on `TenonAdmin.AspNetCore`)**: `TenonAdmin.Workflow` (approval workflows) and `TenonAdmin.Integration` (system integration & open APIs). Both register their own controllers and participate in the host pipeline, so you register their services and enable them explicitly in the options callback.
 
 The responsibilities and runtime dependencies of every package are summarized below:
@@ -36,10 +36,14 @@ The responsibilities and runtime dependencies of every package are summarized be
 | `TenonAdmin.Storage.S3` (optional) | S3-compatible `IFileStorage` and presigning via `HttpClient` + AWS SigV4 | `Core` only | `Microsoft.*` only |
 | `TenonAdmin.Excel` (optional) | Excel read/write and template generation with dropdown options | `Core` only | `MiniExcel`, `DocumentFormat.OpenXml` |
 | `TenonAdmin.Email.MailKit` (optional) | MailKit-based `IEmailSender` with implicit TLS on port 465 | `Core` only | `MailKit` (brings in `MimeKit`, `BouncyCastle.Cryptography`) |
+| `TenonAdmin.Sms` (optional) | Pure-BCL Aliyun & Tencent Cloud `ISmsSender` via V3 HTTP signing | `Core` only | `Microsoft.*` only |
 | `TenonAdmin.Auth.WeCom` (optional) | WeCom QR code and web login | `Core` only | `Microsoft.*` only |
 | `TenonAdmin.Auth.DingTalk` (optional) | DingTalk QR code and web login | `Core` only | `Microsoft.*` only |
 | `TenonAdmin.Auth.GitHub` (optional) | GitHub OAuth App login | `Core` only | `Microsoft.*` only |
 | `TenonAdmin.Auth.WeChat` (optional) | WeChat Open Platform web app login | `Core` only | `Microsoft.*` only |
+| `TenonAdmin.Auth.Feishu` (optional) | Feishu and Lark Open Platform OAuth2 login | `Core` only | `Microsoft.*` only |
+| `TenonAdmin.Alerting.Webhook` (optional) | WeCom, DingTalk, and Feishu custom bot `IAlertSink` delivery | `Core` only | `Microsoft.*` only |
+| `TenonAdmin.Observability.OpenTelemetry` (optional) | OpenTelemetry tracing, metrics, and OTLP / Console export | `Core` only | `OpenTelemetry.*` |
 | `TenonAdmin.Workflow` (optional) | Approval workflow definitions, execution engine, tasks, and designer APIs | `AspNetCore` | `Microsoft.AspNetCore.*` |
 | `TenonAdmin.Integration` (optional) | App credentials, open APIs, outbound calls, and reliable delivery | `AspNetCore` | `Microsoft.AspNetCore.*` |
 
@@ -55,7 +59,7 @@ Third-party runtime dependencies in the core packages are strictly limited to `S
 
 - **Building a full admin backend**: Install the `TenonAdmin` meta-package.
 - **Reusing only the data access layer**: Install `TenonAdmin.SqlSugar` and call `AddTenonAdminSqlSugar()`. This does not bring in JWT, MVC controllers, or other web components.
-- **Adding Redis caching, S3 object storage, Excel import/export, or external login**: Keep the `TenonAdmin` meta-package, install the extension package, and call its registration method **before** `AddTenonAdmin()` (for example, `AddTenonAdminRedisCache`, `AddTenonAdminS3Storage`, or `AddTenonAdminExcel`). See [Object Storage (S3 / OSS / MinIO)](/guide/object-storage), [Excel Import & Export](/guide/import-export), and [External Login (SSO)](/backend/external-login) for setup details.
+- **Adding Redis caching, S3 object storage, Excel import/export, SMS, external login, or observability & alerting**: Keep the `TenonAdmin` meta-package, install the extension package, and call its registration method **before** `AddTenonAdmin()` (for example, `AddTenonAdminRedisCache`, `AddTenonAdminS3Storage`, `AddTenonAdminExcel`, `AddTenonAdminSms`, `AddTenonAdminWebhookAlerting`, or `AddTenonAdminOpenTelemetry`). See [Object Storage (S3 / OSS / MinIO)](/guide/object-storage), [Excel Import & Export](/guide/import-export), [Security Hardening](/backend/security-hardening), [External Login (SSO)](/backend/external-login), and [Health Checks & Ops](/backend/ops) for setup details.
 - **Enabling approval workflows or system integration**: Install `TenonAdmin.Workflow` or `TenonAdmin.Integration`, register its services before `AddTenonAdmin()`, and call `UseWorkflow()` or `UseIntegration()` inside the options callback. See [System Integration](/guide/integration) for details.
 
 ## Solution Directory Structure

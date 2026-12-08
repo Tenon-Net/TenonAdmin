@@ -98,6 +98,8 @@ import AppIcon from '@/components/AppIcon.vue'
 | `UserSelect` | `src/components/UserSelect` | 基于 `ApiSelect` 的人员选择器，支持按部门过滤，展示格式为「姓名（账号）」 |
 | `FileUpload` | `src/components/FileUpload` | 文件上传组件，自动携带认证头，开启 `chunked` 后支持分片上传、断点续传与秒传 |
 | `ImageUpload` | `src/components/ImageUpload` | 图片卡片墙与圆形头像上传，内置零依赖 Canvas 裁剪、灯箱预览及拖拽/按钮排序 |
+| `CopyText` / `SensitiveText` | `src/components/CopyText`、`src/components/SensitiveText` | 行内一键复制与权限门控脱敏文本组件（支持受审计异步揭敏与本地脱敏切换） |
+| `RegionCascader` | `src/components/RegionCascader` | 省市区行政区划级联选择器（首次挂载按需异步加载离线 `@vant/area-data` 分包，支持名称与 6 位编码搜索） |
 | `PasswordStrength` | `src/components/PasswordStrength` | 密码强度条与动态密码策略规则清单，自动读取后端生效的密码策略 |
 | `ImportWizard` | `src/components/ImportWizard` | 四步 Excel 导入向导（上传、列映射、在线改错预览、提交结果） |
 | `ExportColumnsModal` | `src/components/ExportColumnsModal` | 自定义导出列选择弹窗，配合 `ProTable` 当前筛选条件触发下载 |
@@ -128,6 +130,7 @@ import AppIcon from '@/components/AppIcon.vue'
 - **签名直链替代 Base64**：富文本选图、粘贴或拖拽上传图片时自动走 `fileApi.upload` 并回填签名访问地址 `viewUrl`，不在正文里写入 inline base64。
 - **通过 `RichTextView` 安全渲染**：回显富文本 HTML 时始终使用 `RichTextView`（内置 DOMPurify 与白名单 DOM 树净化），不要在业务页面直接写裸 `v-html`；公告类纯 Markdown 场景继续使用 `MarkdownEditor` / `MarkdownView`。
 - **Canvas 裁剪与状态清理**：`ImageUpload` 使用原生 HTML5 Canvas 裁剪并默认输出 `image/png`（匹配内核上传后缀白名单），支持灯箱前后翻页与拖拽或按钮排序，并在路由切换或窗口缩放时自动重钳制与清理状态。
+- **敏感复制、脱敏切换与离线区划**：`SensitiveText` 在未揭敏状态下禁用复制（避免把掩码复制到剪贴板），并在异步揭敏时携带表格行标识守卫及自动隐藏定时器；`RegionCascader` 通过动态 `import()` 懒加载离线区划数据并支持 1/2/3 级裁剪及任意级选择（`changeOnSelect`）。
 
 ## 改动后的验收清单
 

@@ -111,6 +111,8 @@ import { AppIcon } from '@/components/AppIcon'
 | `UserPicker` | `components/UserPicker.tsx` | Three-column user picker modal (org tree on the left, user list in the middle, selected users on the right); open via `ref.current.open(ids)` with initial selection support. |
 | `FileUpload` | `components/FileUpload.tsx` | Wraps Ant Design `Upload` with both direct uploads and `chunked` multipart uploads (resumable uploads and instant deduplication), attaching auth headers and unified error feedback automatically. |
 | `ImageUpload` | `components/ImageUpload` | Image card wall and circular avatar uploader with a zero-dependency Canvas crop modal, lightbox preview, and drag/button reordering; wired into personal profile and user form avatars. |
+| `CopyText` / `SensitiveText` | `components/CopyText`, `components/SensitiveText` | Inline copy helper and permission-gated masked-text component supporting audited async reveal, category-based local masking, and row-reuse stale guards. |
+| `RegionCascader` | `components/RegionCascader` | Administrative region cascader that dynamically loads the standalone offline `@vant/area-data` chunk on first mount, supporting 1/2/3-level depth and code/name search. |
 | `PasswordStrength` | `components/PasswordStrength.tsx` | Password strength bar and dynamic rule checklist that fetches backend password policy and displays weak/medium/strong feedback in real time. |
 
 ### Rich Content, Import/Export, and Specialized Components
@@ -134,6 +136,7 @@ import { AppIcon } from '@/components/AppIcon'
 - **Signed URLs instead of inline base64**: Picker, paste, and drag-and-drop image uploads go through `fileApi.upload` to embed signed `viewUrl` links (never inline base64), and empty paragraphs normalize to `''`.
 - **Always render through `RichTextView`**: Render stored HTML with `RichTextView` (DOMPurify plus an allowlist DOM-tree sanitizer) rather than raw `dangerouslySetInnerHTML`. Keep Markdown announcements on `MarkdownEditor` / `MarkdownView`.
 - **Avatar mode and KeepAlive cleanup**: `ImageUpload` defaults to `image/png` Canvas output to satisfy backend upload allowlists, supports circular avatar forms via `shape="circle"`, and cleans up crop state on `KeepAliveOutlet` deactivation or window resize.
+- **Sensitive copy, reveal, and offline region picker**: `SensitiveText` blocks copying while masked and validates row identity across async reveals and auto-hide timers to prevent recycled table rows from flashing stale plaintext; `RegionCascader` loads offline area data on demand to avoid bloating the initial bundle in air-gapped environments.
 
 ### Common Custom Hooks
 

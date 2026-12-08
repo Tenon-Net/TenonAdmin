@@ -130,10 +130,36 @@ AdminException.ThrowIf(!string.Equals(stored, code, StringComparison.OrdinalIgno
 
 短信码与频控计数均保存在缓存中，通过原子读取删除确保单次消费。多副本部署时请启用 Redis 缓存，让冷却时间与每日限额在集群内全局生效。
 
-框架内置的 `LoggingSmsSender` 仅将验证码输出到后端日志，仅供本地开发调试。生产环境必须在 `AddTenonAdmin()` **之前**注册真实短信渠道实现，并将 `purpose`（`mfa`、`login`）映射到对应厂商短信模板：
+框架内置的 `LoggingSmsSender` 仅将验证码输出到后端日志，仅供本地开发调试。生产环境可以直接安装纯 BCL 扩展包 `TenonAdmin.Sms`（基于阿里云 V3 `ACS3-HMAC-SHA256` 与腾讯云 V3 `TC3-HMAC-SHA256` HTTP 签名，不引入云厂商 SDK），并在 `AddTenonAdmin()` **之前**注册，按 `purpose`（`mfa`、`login`）映射到对应厂商短信模板：
 
 ```csharp
-builder.Services.AddSingleton<ISmsSender, AliyunSmsSender>();
+builder.Services.AddTenonAdminSms(builder.Configuration);
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
+
+在 `appsettings.json` 中通过 `TenonAdmin:Sms` 选择服务商与模板（默认 `Provider` 为 `None` 时仍沿用日志通道；密钥建议经环境变量注入）：
+
+```jsonc
+{
+  "TenonAdmin": {
+    "Sms": {
+      "Provider": "Aliyun",
+      "Aliyun": {
+        "AccessKeyId": "your-ak-id",
+        "AccessKeySecret": "your-ak-secret",
+        "SignName": "你的签名",
+        "DefaultTemplateCode": "SMS_000000000",
+        "Templates": { "login": "SMS_LOGIN_01", "mfa": "SMS_MFA_01" }
+      }
+    }
+  }
+}
+```
+
+如果需要对接其他云厂商或自建短信网关，也可以直接实现 `ISmsSender` 并在 `AddTenonAdmin()` **之前**前置注册以覆盖默认实现：
+
+```csharp
+builder.Services.AddSingleton<ISmsSender, CustomSmsSender>();
 builder.Services.AddTenonAdmin(builder.Configuration);
 ```
 
@@ -352,6 +378,14 @@ var paramJson = SensitiveDataMasker.Mask(context.ActionArguments);
 脱敏按字段名不区分大小写执行子串匹配：只要属性名包含 `password`、`pwd`、`secret`、`token`、`credential`（例如 `newPassword`、`access_token`），其值就会递归替换为 `***`（涵盖嵌套对象与数组）。如果入参包含 `IFormFile` 等无法序列化的类型，则会记为 `<unserializable>`，不会影响正常业务请求。
 
 登录日志会记录原始输入的账号、客户端 IP、User-Agent 与错误码，方便排查暴力破解，但绝不记录密码。
+
+## 敏感字段脱敏与按需审计揭敏
+
+列表浏览通常不应默认暴露完整手机号和邮箱，同时业务员在客服或核对场景又需要按需查看明文并留下审计记录：
+
+- **统一脱敏实现**：`TenonAdmin.Core` 提供无状态默认实现 `DefaultSensitiveFieldMasker`（实现 `ISensitiveFieldMasker` 并以 `TryAddSingleton` 注册，支持在 `AddTenonAdmin()` 之前前置替换），覆盖 `Phone`、`Email`、`IdCard`、`BankCard`、`Name` 与 `Generic` 六类规则并按 Unicode 码点安全切分。
+- **分页与编辑保护**：用户分页接口 `GET /api/v1/sys/user/page` 默认只返回脱敏后的手机号与邮箱；用户详情与导出按 `GET:/api/v1/sys/user/{id}/sensitive` 权限门控返回。无揭敏权限的管理员编辑保存用户时，即使前端把脱敏串原样回送，服务端也会识别并保留数据库原明文不被覆盖。
+- **受审计的按需揭敏**：独立揭敏端点 `GET /api/v1/sys/user/{id}/sensitive`（种子按钮 `Id = 167`）受机构数据范围过滤与 `[OperationLog("查看用户敏感信息")]` 审计留痕双重约束，Vue 与 React 前端均通过 `SensitiveText` 组件按权限触发揭敏与自动隐藏。
 
 ## 演示只读模式（Demo Mode）
 

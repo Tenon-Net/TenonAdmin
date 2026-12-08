@@ -33,7 +33,7 @@ services.TryAddScoped<IUserService, UserService>();
 services.TryAdd(ServiceDescriptor.Scoped(typeof(IRepository<>), typeof(SqlSugarRepository<>)));
 ```
 
-Optional packages such as `TenonAdmin.Caching.Redis`, `TenonAdmin.Storage.S3`, `TenonAdmin.Excel`, and `TenonAdmin.Email.MailKit` work the exact same way: registering their Redis cache, S3 storage, Excel, or MailKit sender implementations before `AddTenonAdmin()` causes the kernel to skip the default in-memory cache, local disk storage, placeholder, or default email sender automatically.
+Optional packages such as `TenonAdmin.Caching.Redis`, `TenonAdmin.Storage.S3`, `TenonAdmin.Excel`, `TenonAdmin.Email.MailKit`, and `TenonAdmin.Sms` work the exact same way: registering their Redis cache, S3 storage, Excel, MailKit email, or Aliyun/Tencent Cloud SMS sender implementations before `AddTenonAdmin()` causes the kernel to skip the default in-memory cache, local disk storage, placeholder, or logging sender automatically.
 
 ::: warning Registration order determines whether a replacement takes effect
 Register custom services **before** `AddTenonAdmin()`. If you register them afterward, the built-in service is already in the container, so a later `TryAdd*` does nothing and startup does not throw an error. After wiring a replacement, resolve the target interface once or exercise the code path to verify it is active.
@@ -46,6 +46,7 @@ Not every interface is a one-to-one replacement. For extension points designed t
 - **CAPTCHA providers (`ICaptchaProvider`)**: Pre-registering a custom provider adds it alongside the built-in `char`, `path`, and `math` generators; `TenonAdmin:Security:Captcha:Type` selects which one runs.
 - **Seed data (`ISeedData`)**: Seeders in your business assemblies run in order alongside built-in seeders without replacing them.
 - **External login providers (`IExternalAuthProvider`)**: Vendor packages and custom login implementations register together and coexist by their unique `Code`.
+- **Alert sinks (`IAlertSink`)**: `TenonAdmin.Alerting.Webhook` and custom Feishu, email, or ticketing alert sinks coexist side by side and receive both job `Panic` alerts and integration delivery attention alerts.
 
 ### Special Notes on `IIdGenerator`
 

@@ -98,6 +98,8 @@ Beyond `ProTable` and `IconPicker` (split into standalone npm packages), the `we
 | `UserSelect` | `src/components/UserSelect` | User picker built on `ApiSelect`, supporting department filtering and displaying `Name (Account)` |
 | `FileUpload` | `src/components/FileUpload` | File uploader that attaches auth headers automatically; enabling `chunked` adds chunked upload, resume, and instant upload |
 | `ImageUpload` | `src/components/ImageUpload` | Image card wall and circular avatar uploader with built-in zero-dependency Canvas cropping, lightbox preview, and drag/button reordering |
+| `CopyText` / `SensitiveText` | `src/components/CopyText`, `src/components/SensitiveText` | Inline copy helper and permission-gated masked-text control with audited async reveal and local mask toggling |
+| `RegionCascader` | `src/components/RegionCascader` | Administrative region cascader that lazy-loads the offline `@vant/area-data` chunk on first mount and searches by Chinese name or 6-digit code |
 | `PasswordStrength` | `src/components/PasswordStrength` | Password strength meter and dynamic policy rule checklist loaded from active backend password policy |
 | `ImportWizard` | `src/components/ImportWizard` | Four-step Excel import wizard (upload, column mapping, inline error-fix preview, submit results) |
 | `ExportColumnsModal` | `src/components/ExportColumnsModal` | Custom export column picker modal that triggers downloads using current `ProTable` filters |
@@ -128,6 +130,7 @@ For the standalone `ProTable` and `IconPicker` npm packages, see [Vue Standalone
 - **Signed URLs instead of inline base64**: Selecting, pasting, or dropping images in `RichTextEditor` uploads through `fileApi.upload` and inserts signed `viewUrl` links rather than inline base64 blobs.
 - **Always render via `RichTextView`**: Display stored HTML only through `RichTextView` (backed by DOMPurify plus an allowlist DOM-tree sanitizer) rather than raw `v-html`. Keep announcements on `MarkdownEditor` / `MarkdownView`.
 - **Canvas cropping and KeepAlive cleanup**: `ImageUpload` crops via HTML5 Canvas with `image/png` output by default (matching backend extension rules), supports lightbox navigation and drag/button reordering, and clamps or resets transient crop state on KeepAlive deactivation and resize.
+- **Sensitive copy, reveal, and offline region picker**: `SensitiveText` disables copying while masked so mask placeholders never hit the clipboard, and pairs async reveals with a row-identity guard and auto-hide timer; `RegionCascader` loads offline region data via dynamic `import()` and supports 1/2/3-level depth clipping plus `changeOnSelect`.
 
 ## Verification Checklist
 

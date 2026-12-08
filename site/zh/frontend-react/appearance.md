@@ -111,6 +111,8 @@ import { AppIcon } from '@/components/AppIcon'
 | `UserPicker` | `components/UserPicker.tsx` | 三栏人员选择弹窗（左机构树、中用户列表、右已选列表），通过 `ref.current.open(ids)` 打开并支持回显。 |
 | `FileUpload` | `components/FileUpload.tsx` | 封装 Ant Design `Upload`，支持普通直传和 `chunked` 分片上传（断点续传、秒传），自动附带认证头并统一处理错误提示。 |
 | `ImageUpload` | `components/ImageUpload` | 图片卡片墙与圆形头像上传组件，内置零依赖 Canvas 裁剪弹窗、灯箱翻页预览与拖拽/按钮排序，个人资料与用户表单头像已接入。 |
+| `CopyText` / `SensitiveText` | `components/CopyText`、`components/SensitiveText` | 行内一键复制与权限门控脱敏文本组件（支持受审计异步揭敏、本地分类脱敏切换及行复用竞态守卫）。 |
+| `RegionCascader` | `components/RegionCascader` | 省市区行政区划级联组件（首次挂载按需加载独立离线 `@vant/area-data` 分包，支持 1/2/3 级裁剪与编码模糊搜索）。 |
 | `PasswordStrength` | `components/PasswordStrength.tsx` | 密码强度条与动态规则清单，自动拉取后端密码策略并实时反馈弱、中、强档位。 |
 
 ### 富内容、导入导出与专用组件
@@ -134,6 +136,7 @@ import { AppIcon } from '@/components/AppIcon'
 - **签名直链替代 Base64**：富文本选图、粘贴或拖拽传图统一调用 `fileApi.upload` 插入后端签名 `viewUrl`，禁用 inline base64；空段落统一归一化为空字符串。
 - **通过 `RichTextView` 安全回显**：展示富文本 HTML 时使用 `RichTextView`（内置 DOMPurify 与白名单 DOM 树净化），不要使用未经消毒的 `dangerouslySetInnerHTML`；通知公告等纯 Markdown 场景继续沿用 `MarkdownEditor` / `MarkdownView`。
 - **圆形头像与切页清理**：`ImageUpload` 默认裁剪输出 `image/png`（匹配内核后缀白名单），通过 `shape="circle"` 即可接入头像上传，并在 `KeepAliveOutlet` 缓存页失活或窗口缩放时自动清理状态与重钳制。
+- **敏感复制、脱敏切换与离线区划**：`SensitiveText` 在未揭敏时禁止复制并在异步揭敏与自动隐藏时校验当前行有效性，防止虚拟列表或表格翻页串行；`RegionCascader` 在首次挂载时动态加载离线区划包，不拖累首屏体积并兼容气隙内网环境。
 
 ### 常用自定义 Hook
 

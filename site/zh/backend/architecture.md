@@ -4,7 +4,7 @@
 
 ## 包分层与依赖方向
 
-TenonAdmin 由 5 个核心包和 10 个可选扩展包组成。核心包采用严格的单向依赖，底层不反向引用上层：
+TenonAdmin 由 5 个核心包和 14 个可选扩展包组成。核心包采用严格的单向依赖，底层不反向引用上层：
 
 ```text
 TenonAdmin.Core        纯契约层：接口、Options、Result<T>、ErrorCode、AdminException
@@ -20,7 +20,7 @@ TenonAdmin             元包：只引用 AspNetCore，安装这一个即可传�
 
 可选扩展包不会由元包自动引入，按依赖层级分为两类：
 
-- **轻量扩展包（仅依赖 `TenonAdmin.Core`）**：`TenonAdmin.Caching.Redis`、`TenonAdmin.Storage.S3`、`TenonAdmin.Excel`、`TenonAdmin.Email.MailKit`，以及四个第三方登录包（`TenonAdmin.Auth.WeCom`、`TenonAdmin.Auth.DingTalk`、`TenonAdmin.Auth.GitHub`、`TenonAdmin.Auth.WeChat`）。它们不引入完整宿主栈，其中 `TenonAdmin.Storage.S3` 与四个登录包均仅依赖 `Microsoft.*`，通过标准 `HttpClient` 对接外部接口。
+- **轻量扩展包（仅依赖 `TenonAdmin.Core`）**：`TenonAdmin.Caching.Redis`、`TenonAdmin.Storage.S3`、`TenonAdmin.Excel`、`TenonAdmin.Email.MailKit`、`TenonAdmin.Sms`、`TenonAdmin.Alerting.Webhook`、`TenonAdmin.Observability.OpenTelemetry`，以及五个第三方登录包（`TenonAdmin.Auth.WeCom`、`TenonAdmin.Auth.DingTalk`、`TenonAdmin.Auth.GitHub`、`TenonAdmin.Auth.WeChat`、`TenonAdmin.Auth.Feishu`）。它们不引入完整宿主栈，其中 `TenonAdmin.Storage.S3`、`TenonAdmin.Sms`、`TenonAdmin.Alerting.Webhook` 与五个登录包均仅依赖 `Microsoft.*`，通过标准 `HttpClient` 对接外部接口。
 - **宿主级功能包（依赖 `TenonAdmin.AspNetCore`）**：`TenonAdmin.Workflow`（审批工作流）与 `TenonAdmin.Integration`（系统集成与开放接口）。两者都会注册自己的业务控制器并复用宿主管线，需要完成服务注册并在配置回调中显式启用。
 
 各包职责与运行时依赖汇总如下：
@@ -36,10 +36,14 @@ TenonAdmin             元包：只引用 AspNetCore，安装这一个即可传�
 | `TenonAdmin.Storage.S3`（可选） | 基于 `HttpClient` + AWS SigV4 的 S3 兼容 `IFileStorage` 与预签名能力 | 仅 `Core` | 仅 `Microsoft.*` |
 | `TenonAdmin.Excel`（可选） | Excel 读写与带下拉选项的模板生成 | 仅 `Core` | `MiniExcel`、`DocumentFormat.OpenXml` |
 | `TenonAdmin.Email.MailKit`（可选） | 基于 MailKit 的 `IEmailSender`，支持 465 隐式 TLS | 仅 `Core` | `MailKit`（传递 `MimeKit`、`BouncyCastle.Cryptography`） |
+| `TenonAdmin.Sms`（可选） | 基于纯 BCL V3 HTTP 签名的阿里云与腾讯云 `ISmsSender` | 仅 `Core` | 仅 `Microsoft.*` |
 | `TenonAdmin.Auth.WeCom`（可选） | 企业微信扫码与网页登录 | 仅 `Core` | 仅 `Microsoft.*` |
 | `TenonAdmin.Auth.DingTalk`（可选） | 钉钉扫码与网页登录 | 仅 `Core` | 仅 `Microsoft.*` |
 | `TenonAdmin.Auth.GitHub`（可选） | GitHub OAuth App 登录 | 仅 `Core` | 仅 `Microsoft.*` |
 | `TenonAdmin.Auth.WeChat`（可选） | 微信开放平台网站应用登录 | 仅 `Core` | 仅 `Microsoft.*` |
+| `TenonAdmin.Auth.Feishu`（可选） | 飞书与 Lark 开放平台 OAuth2 登录 | 仅 `Core` | 仅 `Microsoft.*` |
+| `TenonAdmin.Alerting.Webhook`（可选） | 企业微信、钉钉与飞书自定义群机器人 `IAlertSink` 告警 | 仅 `Core` | 仅 `Microsoft.*` |
+| `TenonAdmin.Observability.OpenTelemetry`（可选） | OpenTelemetry 分布式追踪、指标与 OTLP / Console 导出 | 仅 `Core` | `OpenTelemetry.*` |
 | `TenonAdmin.Workflow`（可选） | 审批流程定义、执行引擎、待办与设计器接口 | `AspNetCore` | `Microsoft.AspNetCore.*` |
 | `TenonAdmin.Integration`（可选） | 应用凭据、开放接口、外部调用与可靠投递 | `AspNetCore` | `Microsoft.AspNetCore.*` |
 
@@ -55,7 +59,7 @@ TenonAdmin             元包：只引用 AspNetCore，安装这一个即可传�
 
 - **开发完整管理后台**：安装 `TenonAdmin` 元包即可。
 - **仅复用数据访问能力**：安装 `TenonAdmin.SqlSugar` 并调用 `AddTenonAdminSqlSugar()`，不会引入 JWT、MVC 控制器等 Web 组件。
-- **接入 Redis 缓存、S3 对象存储、Excel 导入导出或第三方登录**：保留 `TenonAdmin` 元包，再安装对应扩展包，并在 `AddTenonAdmin()` **之前**调用对应的注册方法（例如 `AddTenonAdminRedisCache`、`AddTenonAdminS3Storage`、`AddTenonAdminExcel`）。具体接入方式见[对象存储（S3 / OSS / MinIO）](/zh/guide/object-storage)、[给自己的实体接导入导出](/zh/guide/import-export)与[外部登录（SSO）](/zh/backend/external-login)。
+- **接入 Redis 缓存、S3 对象存储、Excel 导入导出、短信、外部登录或可观测性与告警**：保留 `TenonAdmin` 元包，再安装对应扩展包，并在 `AddTenonAdmin()` **之前**调用对应的注册方法（例如 `AddTenonAdminRedisCache`、`AddTenonAdminS3Storage`、`AddTenonAdminExcel`、`AddTenonAdminSms`、`AddTenonAdminWebhookAlerting`、`AddTenonAdminOpenTelemetry`）。具体接入方式见[对象存储（S3 / OSS / MinIO）](/zh/guide/object-storage)、[给自己的实体接导入导出](/zh/guide/import-export)、[安全防护与多因素认证](/zh/backend/security-hardening)、[外部登录（SSO）](/zh/backend/external-login)与[健康检查与运维监控](/zh/backend/ops)。
 - **启用工作流或系统集成**：分别安装 `TenonAdmin.Workflow` 或 `TenonAdmin.Integration`，在 `AddTenonAdmin()` 之前注册对应服务，并在配置回调中调用 `UseWorkflow()` 或 `UseIntegration()`。详情见[系统集成](/zh/guide/integration)。
 
 ## 解决方案目录结构

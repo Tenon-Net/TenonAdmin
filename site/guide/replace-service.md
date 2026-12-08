@@ -59,8 +59,9 @@ Common full-interface replacement points:
 | `IPasswordHasher` | `Pbkdf2PasswordHasher` | Switch to Argon2 or BCrypt |
 | `ICacheProvider` | `MemoryCacheProvider` | Switch to Redis (the `TenonAdmin.Caching.Redis` package uses this exact mechanism) |
 | `IFileStorage` | `LocalFileStorage` | Store files in Alibaba Cloud OSS, AWS S3, MinIO, or other object storage (for S3-compatible stores, install `TenonAdmin.Storage.S3`—see [Object Storage (S3 / OSS / MinIO)](/guide/object-storage)) |
-| `ISmsSender` | `LoggingSmsSender` | Integrate a production SMS provider for verification codes |
+| `ISmsSender` | `LoggingSmsSender` | Integrate a production SMS provider for verification codes (for Aliyun and Tencent Cloud, install the pure-BCL `TenonAdmin.Sms` package—see [Security Hardening](/backend/security-hardening)) |
 | `IEmailSender` | `LoggingEmailSender` / `SmtpEmailSender` | Integrate a custom email gateway (for implicit TLS on port 465, the `TenonAdmin.Email.MailKit` package uses this exact mechanism) |
+| `ISensitiveFieldMasker` | `DefaultSensitiveFieldMasker` | Customize masking formats for phone numbers, email addresses, ID cards, and bank cards |
 | `IAuthService` | `AuthService` | Take full control over login and token issuance |
 | `IDataScopeProvider` | `DataScopeProvider` | Customize multi-organization data-scope rules |
 | `IIdGenerator` | `SnowflakeIdGenerator` | Customize ID generation while keeping `long` primary keys |

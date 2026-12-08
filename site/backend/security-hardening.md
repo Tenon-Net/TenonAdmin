@@ -130,10 +130,36 @@ Anti-flooding limits are enforced server-side under `TenonAdmin:Security:SmsOtp`
 
 Codes and rate-limit counters live in `ICacheProvider` and use atomic get-and-remove for single consumption. In multi-replica deployments, enable Redis caching so cooldowns and daily quotas apply cluster-wide.
 
-The built-in `LoggingSmsSender` only writes codes to backend logs for local development. In production, register a real SMS provider **before** `AddTenonAdmin()` and map `purpose` (`mfa`, `login`) to your vendor's SMS templates:
+The built-in `LoggingSmsSender` only writes codes to backend logs for local development. In production, install the pure-BCL `TenonAdmin.Sms` extension package (supporting Aliyun V3 `ACS3-HMAC-SHA256` and Tencent Cloud V3 `TC3-HMAC-SHA256` HTTP signing with zero cloud vendor SDKs) and register it **before** `AddTenonAdmin()`, mapping `purpose` (`mfa`, `login`) to your vendor SMS templates:
 
 ```csharp
-builder.Services.AddSingleton<ISmsSender, AliyunSmsSender>();
+builder.Services.AddTenonAdminSms(builder.Configuration);
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
+
+Configure the active provider and templates under `TenonAdmin:Sms` in `appsettings.json` (`Provider: "None"` falls back to the logging sender; supply secrets via environment variables):
+
+```jsonc
+{
+  "TenonAdmin": {
+    "Sms": {
+      "Provider": "Aliyun",
+      "Aliyun": {
+        "AccessKeyId": "your-ak-id",
+        "AccessKeySecret": "your-ak-secret",
+        "SignName": "YourSign",
+        "DefaultTemplateCode": "SMS_000000000",
+        "Templates": { "login": "SMS_LOGIN_01", "mfa": "SMS_MFA_01" }
+      }
+    }
+  }
+}
+```
+
+For any other SMS provider or custom gateway, implement `ISmsSender` directly and register it **before** `AddTenonAdmin()`:
+
+```csharp
+builder.Services.AddSingleton<ISmsSender, CustomSmsSender>();
 builder.Services.AddTenonAdmin(builder.Configuration);
 ```
 
@@ -352,6 +378,14 @@ var paramJson = SensitiveDataMasker.Mask(context.ActionArguments);
 Masking performs case-insensitive substring matching on property names: any field containing `password`, `pwd`, `secret`, `token`, or `credential` (such as `newPassword` or `access_token`) has its value recursively replaced with `***` across nested objects and arrays. Non-serializable arguments such as `IFormFile` are recorded as `<unserializable>` without affecting the request.
 
 Login logs capture the raw submitted account name, client IP, User-Agent, and error code to help investigate brute-force attempts, but never record passwords.
+
+## Sensitive Field Masking and Audited Reveal
+
+Directory listings should not expose full phone numbers and email addresses by default, while authorized operators still need a way to inspect plaintext details under an audit trail:
+
+- **Unified masking engine**: `TenonAdmin.Core` ships a stateless `DefaultSensitiveFieldMasker` (`ISensitiveFieldMasker`, registered via `TryAddSingleton` so custom implementations registered before `AddTenonAdmin()` win), handling `Phone`, `Email`, `IdCard`, `BankCard`, `Name`, and `Generic` values with Unicode code-point-safe slicing.
+- **Masked listings & write protection**: `GET /api/v1/sys/user/page` always returns masked phone numbers and emails, while user details and exports gate plaintext visibility behind `GET:/api/v1/sys/user/{id}/sensitive` (seed button `Id = 167`). When a caller without reveal permission edits and saves a user row, the server preserves the stored plaintext instead of overwriting it with the masked value echoed back from the form.
+- **Audited on-demand reveal**: The reveal endpoint `GET /api/v1/sys/user/{id}/sensitive` enforces organization data scope and records `[OperationLog("查看用户敏感信息")]`; both the Vue and React frontends wire this through the `SensitiveText` component with permission checks and auto-hide timers.
 
 ## Read-Only Demo Mode
 

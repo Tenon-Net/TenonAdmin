@@ -112,6 +112,54 @@ The cache module supports flushing only and deliberately omits key-listing or va
 - The default in-memory cache (`IMemoryCache`) does not support safely enumerating all keys.
 - Cache keys can embed sensitive identifiers such as phone numbers or IP addresses, and cache values can contain plaintext verification codes or one-time tokens; exposing read endpoints would introduce security risks (see [Security Hardening](/backend/security-hardening)).
 
+## OpenTelemetry Observability & Group-Bot Alerting
+
+When you need long-term metric history, distributed tracing across services, or instant chat notifications when scheduled jobs enter `Panic` or outbound deliveries fail, install the lightweight `TenonAdmin.Observability.OpenTelemetry` and `TenonAdmin.Alerting.Webhook` extension packages.
+
+### OpenTelemetry Tracing & Metrics
+
+`TenonAdmin.Core` provides a built-in pure-BCL `TenonDiagnostics` instrumentation surface (with `ActivitySource` and `Meter` both named `"TenonAdmin"`) requiring zero third-party dependencies. It emits spans and metrics for SqlSugar slow/error SQL queries, `JobExecutor` runs, workflow execution, and integration outbound HTTP calls using only low-cardinality tags and exception type names—raw SQL text and parameter values are never exported.
+
+After installing `TenonAdmin.Observability.OpenTelemetry`, register it in `Program.cs` before `AddTenonAdmin()`:
+
+```csharp
+builder.Services.AddTenonAdminOpenTelemetry(builder.Configuration);
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
+
+Settings live under `TenonAdmin:Observability`, where `Enabled` defaults to `false` (leaving zero-config hosts untouched):
+
+```jsonc
+{
+  "TenonAdmin": {
+    "Observability": {
+      "Enabled": true,
+      "ServiceName": "TenonApp",
+      "OtlpEndpoint": "http://127.0.0.1:4317",
+      "OtlpProtocol": "Grpc",
+      "TraceSamplingRatio": 1.0,
+      "ConsoleExporter": false,
+      "ExcludePaths": ["/health", "/health/ready"]
+    }
+  }
+}
+```
+
+`ExcludePaths` filters health probe traffic by default, and you can append application sources/meters or resource attributes through `AdditionalSources`, `AdditionalMeters`, and `IOpenTelemetryResourceEnricher`.
+
+### Group-Bot Webhook Alerting
+
+`TenonAdmin.Core` dispatches operational alerts through the `IAlertSink` collection extension point (`TryAddEnumerable`): scheduled jobs entering `Panic` on consecutive failures (even when no alert email addresses are configured) and integration delivery attention alerts (bridged via `AlertSinkDeliveryBridge`) are sent to every registered `IAlertSink`.
+
+Install the pure-BCL `TenonAdmin.Alerting.Webhook` package and register it before `AddTenonAdmin()` to push alerts to WeCom, DingTalk (HMAC-SHA256 URL signing), or Feishu (HMAC-SHA256 signature verification) group bots:
+
+```csharp
+builder.Services.AddTenonAdminWebhookAlerting(builder.Configuration);
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
+
+Configuration lives under `TenonAdmin:Alerting:Webhook` (`Enabled` defaults to `false`) with per-channel `MinSeverity` and `Categories` filters (exact match or `job.*` prefix), optional `KeywordPrefix` and `@` mentions, and UTF-8 2048-byte safe truncation for WeCom. The named Webhook `HttpClient` suppresses default URL logging and HTTP telemetry export so bot secrets and hook tokens never leak.
+
 ## Disabling Ops Modules as Needed
 
 Server monitoring, cache flushing, and log management are independent auxiliary modules. If you prefer not to expose some of them in production, disable them by name under `TenonAdmin:Api:DisabledModules`:

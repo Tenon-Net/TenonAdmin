@@ -9,16 +9,17 @@ Data scopes are assigned on roles (stored in `sys_role_data_scope`). The `DataSc
 | Value | Enum name | Meaning |
 | --- | --- | --- |
 | 1 | `All` | All data, unrestricted by organization |
-| 2 | `Org` | Current org only—limited to the user's primary organization |
-| 3 | `OrgAndChildren` | Current org and below—the primary organization plus all descendant organizations |
+| 2 | `Org` | Current org—covers the user's primary organization and all secondary memberships |
+| 3 | `OrgAndChildren` | Current org and below—primary plus secondary organizations and all their descendants |
 | 4 | `Self` | Self only—data created by the current user |
 | 5 | `Custom` | Custom orgs—an explicitly configured set of organization IDs |
 
-A user can hold multiple roles at once. Effective visibility is merged using a **union (widest-wins)** rule:
+A user can hold multiple roles at once and also belong to additional departments via the secondary-membership table `sys_user_org` (`SysUserOrg`, with optional secondary `PositionId`). Effective visibility is merged using a **union (widest-wins)** rule:
 
 - If any enabled role has `All`, the user is unrestricted and can access all data.
-- Otherwise, the kernel unions the organization ID sets across roles: `Org` adds the primary organization, `OrgAndChildren` expands the primary organization and all of its descendants, and `Custom` adds the configured organization IDs.
+- Otherwise, the kernel unions the organization ID sets across roles: `Org` adds the primary organization (`SysUser.OrgId`) and all secondary organizations, `OrgAndChildren` expands primary and secondary organizations along with all descendants, and `Custom` adds the configured organization IDs.
 - If any enabled role has `Self`, a "created by self" condition is unioned on top of the organization set above.
+- `SysUser.OrgId` remains the `CreateOrgId` anchor for newly created records and user-management boundary checks; filtering the user list by organization matches both primary and secondary assignments, delete guards block removing occupied orgs or positions, and hard deletion cleans up associated `SysUserOrg` rows.
 
 Here is what different roles see when querying the same customer table:
 

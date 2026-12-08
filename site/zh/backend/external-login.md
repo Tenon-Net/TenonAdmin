@@ -1,10 +1,10 @@
 # 外部登录（SSO）
 
-TenonAdmin 内置标准 OIDC 单点登录，同时提供 4 个官方厂商扩展包：`TenonAdmin.Auth.WeCom`（企业微信）、`TenonAdmin.Auth.DingTalk`（钉钉）、`TenonAdmin.Auth.GitHub`（GitHub）和 `TenonAdmin.Auth.WeChat`（微信开放平台）。出于安全考虑，外部账号首次登录时默认不会自动创建本地用户，需要先由管理员建号并完成绑定；如果企业身份提供方已统一管理员工入离职，也可以在系统配置中按渠道开启自动开户策略。
+TenonAdmin 内置标准 OIDC 单点登录，同时提供 5 个官方厂商扩展包：`TenonAdmin.Auth.WeCom`（企业微信）、`TenonAdmin.Auth.DingTalk`（钉钉）、`TenonAdmin.Auth.GitHub`（GitHub）、`TenonAdmin.Auth.WeChat`（微信开放平台）和 `TenonAdmin.Auth.Feishu`（飞书与 Lark）。出于安全考虑，外部账号首次登录时默认不会自动创建本地用户，需要先由管理员建号并完成绑定；如果企业身份提供方已统一管理员工入离职，也可以在系统配置中按渠道开启自动开户策略。
 
 ## 支持的登录渠道与注册方式
 
-五种外部登录渠道按「核心内置 + 可选厂商包」两种方式提供：
+六种外部登录渠道按「核心内置 + 可选厂商包」两种方式提供：
 
 | 渠道 `Code` | 所属包 | 配置节路径 | 接入场景 |
 | --- | --- | --- | --- |
@@ -13,8 +13,9 @@ TenonAdmin 内置标准 OIDC 单点登录，同时提供 4 个官方厂商扩展
 | `dingtalk` | `TenonAdmin.Auth.DingTalk` | `TenonAdmin:ExternalAuth:DingTalk` | 钉钉 PC 扫码与网页授权登录 |
 | `github` | `TenonAdmin.Auth.GitHub` | `TenonAdmin:ExternalAuth:GitHub` | GitHub OAuth App 登录 |
 | `wechat` | `TenonAdmin.Auth.WeChat` | `TenonAdmin:ExternalAuth:WeChat` | 微信开放平台网站应用扫码登录 |
+| `feishu` | `TenonAdmin.Auth.Feishu` | `TenonAdmin:ExternalAuth:Feishu` | 飞书与国际版 Lark OAuth2 授权码登录 |
 
-内置 OIDC 直接复用 ASP.NET Core 认证栈自带的 `Microsoft.IdentityModel.*` 完成发现文档获取、JWKS 拉取与 `id_token` 验签。四个厂商包都只依赖 `TenonAdmin.Core` 和 `Microsoft.*`，通过标准 `HttpClient` 调用平台接口，不引入额外厂商 SDK。
+内置 OIDC 直接复用 ASP.NET Core 认证栈自带的 `Microsoft.IdentityModel.*` 完成发现文档获取、JWKS 拉取与 `id_token` 验签。五个厂商包都只依赖 `TenonAdmin.Core` 和 `Microsoft.*`，通过标准 `HttpClient` 调用平台接口，不引入额外厂商 SDK。
 
 项目只需安装实际用到的厂商包，并在 `Program.cs` 的 `AddTenonAdmin()` **之前**调用对应注册方法。各扩展包都会自动按 `Code` 与内置 OIDC 并存，如果配置节中未填写对应应用 ID（如 `CorpId`、`AppKey`、`ClientId`、`AppId`），注册方法会自动跳过，不会在登录页展示无效入口：
 
@@ -26,6 +27,7 @@ builder.Services.AddTenonAdminWeComAuth(builder.Configuration);
 builder.Services.AddTenonAdminDingTalkAuth(builder.Configuration);
 builder.Services.AddTenonAdminGitHubAuth(builder.Configuration);
 builder.Services.AddTenonAdminWeChatAuth(builder.Configuration);
+builder.Services.AddTenonAdminFeishuAuth(builder.Configuration);
 
 builder.Services.AddTenonAdmin(builder.Configuration);
 
@@ -86,6 +88,11 @@ app.Run();
         "Icon": "ic:baseline-wechat",
         "AppId": "wxxxxxxxxxxxxxxxxx",
         "AppSecret": "your-wechat-app-secret"
+      },
+      "Feishu": {
+        "DisplayName": "飞书",
+        "AppId": "cli_xxxxxxxxxxxxxxxx",
+        "AppSecret": "your-feishu-app-secret"
       }
     }
   }
@@ -97,7 +104,7 @@ app.Run();
 - **`CallbackBaseUrl`**：后端对外可访问的完整基址，用于拼接提交给身份提供方的 `redirect_uri`。留空时会从当前请求自动推断；部署在反向代理后请务必显式填写，避免推断出内网地址导致回调不匹配。
 - **`FrontendResultPath`**：登录完成后重定向回前端的结果页路径，默认 `/oauth/callback`。
 - **生产 HTTPS 要求**：内置 OIDC 仅在开发环境放行 `http://` 发现文档地址，生产环境强制要求 `https://`。
-- **`GitHub` 与 `WeChat` 的渠道码固定**：`GitHub` 固定使用 `github`，`WeChat` 固定使用 `wechat`；`Oidc`、`WeCom`、`DingTalk` 支持通过 `Code` 自定义渠道标识。
+- **固定渠道码与国际版切换**：`GitHub` 固定使用 `github`，`WeChat` 固定使用 `wechat`，`Feishu` 固定使用 `feishu`（支持通过 `AuthorizeEndpoint` 与 `ApiBaseUrl` 切换到 Lark 国际版）；`Oidc`、`WeCom`、`DingTalk` 支持通过 `Code` 自定义渠道标识。
 
 ### 2. 运营策略配置（`sys_config`）
 

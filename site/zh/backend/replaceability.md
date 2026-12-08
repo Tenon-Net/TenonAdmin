@@ -33,7 +33,7 @@ services.TryAddScoped<IUserService, UserService>();
 services.TryAdd(ServiceDescriptor.Scoped(typeof(IRepository<>), typeof(SqlSugarRepository<>)));
 ```
 
-可选扩展包 `TenonAdmin.Caching.Redis`、`TenonAdmin.Storage.S3`、`TenonAdmin.Excel` 和 `TenonAdmin.Email.MailKit` 也是利用这一机制工作：在 `AddTenonAdmin()` 之前注册 Redis 缓存、S3 对象存储、Excel 读写或 MailKit 发信实现，框架初始化时就会自动跳过默认的内存缓存、本地磁盘存储、占位实现或默认发信器。
+可选扩展包 `TenonAdmin.Caching.Redis`、`TenonAdmin.Storage.S3`、`TenonAdmin.Excel`、`TenonAdmin.Email.MailKit` 和 `TenonAdmin.Sms` 也是利用这一机制工作：在 `AddTenonAdmin()` 之前注册 Redis 缓存、S3 对象存储、Excel 读写、MailKit 发信或阿里云/腾讯云短信发送实现，框架初始化时就会自动跳过默认的内存缓存、本地磁盘存储、占位实现或日志通道。
 
 ::: warning 注册顺序决定了替换是否生效
 消费方的自定义服务必须注册在 `AddTenonAdmin()` **之前**。如果写在后面，内置服务已经先完成注册，后续调用 `TryAdd*` 不会生效，而且启动阶段不会抛出异常。接入后建议从容器解析一次目标接口或运行一条业务路径进行确认。
@@ -46,6 +46,7 @@ services.TryAdd(ServiceDescriptor.Scoped(typeof(IRepository<>), typeof(SqlSugarR
 - **验证码生成器（`ICaptchaProvider`）**：前置注册自定义验证码实现后，会与内置的 `char`、`path`、`math` 三种生成器一起注册，最终启用哪一种由配置 `TenonAdmin:Security:Captcha:Type` 决定。
 - **种子数据（`ISeedData`）**：业务程序集中的种子数据会与内置种子按顺序一起执行，不会互相覆盖。
 - **外部登录提供者（`IExternalAuthProvider`）**：各个厂商扩展包或自定义登录实现会按唯一的 `Code` 共同注册进容器，并存运行。
+- **外部告警出口（`IAlertSink`）**：`TenonAdmin.Alerting.Webhook` 与自定义的飞书、邮件或工单告警实现可同时并存，定时任务 Panic 与集成投递告警会自动分发到全部已注册出口。
 
 ### 主键发号器（`IIdGenerator`）的特殊说明
 

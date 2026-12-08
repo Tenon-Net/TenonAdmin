@@ -1,10 +1,10 @@
 # External Login (SSO)
 
-TenonAdmin includes built-in standard OIDC single sign-on plus four official provider packages: `TenonAdmin.Auth.WeCom` (WeCom), `TenonAdmin.Auth.DingTalk` (DingTalk), `TenonAdmin.Auth.GitHub` (GitHub), and `TenonAdmin.Auth.WeChat` (WeChat Open Platform). For security, external accounts do not automatically create local users on first login—an administrator creates the local account first and the user binds it. If your enterprise identity provider already governs employee onboarding and offboarding, you can enable auto-provisioning per provider in system configuration.
+TenonAdmin includes built-in standard OIDC single sign-on plus five official provider packages: `TenonAdmin.Auth.WeCom` (WeCom), `TenonAdmin.Auth.DingTalk` (DingTalk), `TenonAdmin.Auth.GitHub` (GitHub), `TenonAdmin.Auth.WeChat` (WeChat Open Platform), and `TenonAdmin.Auth.Feishu` (Feishu & Lark). For security, external accounts do not automatically create local users on first login—an administrator creates the local account first and the user binds it. If your enterprise identity provider already governs employee onboarding and offboarding, you can enable auto-provisioning per provider in system configuration.
 
 ## Supported Providers & Registration
 
-The five external login providers are delivered as one built-in implementation plus four optional vendor packages:
+The six external login providers are delivered as one built-in implementation plus five optional vendor packages:
 
 | Provider `Code` | Package | Config Section | Use Case |
 | --- | --- | --- | --- |
@@ -13,8 +13,9 @@ The five external login providers are delivered as one built-in implementation p
 | `dingtalk` | `TenonAdmin.Auth.DingTalk` | `TenonAdmin:ExternalAuth:DingTalk` | DingTalk desktop QR code and web OAuth login |
 | `github` | `TenonAdmin.Auth.GitHub` | `TenonAdmin:ExternalAuth:GitHub` | GitHub OAuth App login |
 | `wechat` | `TenonAdmin.Auth.WeChat` | `TenonAdmin:ExternalAuth:WeChat` | WeChat Open Platform web app QR code login |
+| `feishu` | `TenonAdmin.Auth.Feishu` | `TenonAdmin:ExternalAuth:Feishu` | Feishu and international Lark OAuth2 code flow login |
 
-Built-in OIDC reuses ASP.NET Core's `Microsoft.IdentityModel.*` stack for discovery document fetching, JWKS retrieval, and `id_token` signature validation. All four vendor packages depend only on `TenonAdmin.Core` and `Microsoft.*`, talking to provider APIs over standard `HttpClient` without extra vendor SDKs.
+Built-in OIDC reuses ASP.NET Core's `Microsoft.IdentityModel.*` stack for discovery document fetching, JWKS retrieval, and `id_token` signature validation. All five vendor packages depend only on `TenonAdmin.Core` and `Microsoft.*`, talking to provider APIs over standard `HttpClient` without extra vendor SDKs.
 
 Install only the vendor packages you actually need and call their registration methods in `Program.cs` **before** `AddTenonAdmin()`. Each package coexists with built-in OIDC by its `Code`. If the corresponding app identifier (`CorpId`, `AppKey`, `ClientId`, or `AppId`) is left empty in config, registration skips cleanly so no broken buttons appear on the login page:
 
@@ -26,6 +27,7 @@ builder.Services.AddTenonAdminWeComAuth(builder.Configuration);
 builder.Services.AddTenonAdminDingTalkAuth(builder.Configuration);
 builder.Services.AddTenonAdminGitHubAuth(builder.Configuration);
 builder.Services.AddTenonAdminWeChatAuth(builder.Configuration);
+builder.Services.AddTenonAdminFeishuAuth(builder.Configuration);
 
 builder.Services.AddTenonAdmin(builder.Configuration);
 
@@ -86,6 +88,11 @@ The callback base URL, frontend result path, and provider client credentials com
         "Icon": "ic:baseline-wechat",
         "AppId": "wxxxxxxxxxxxxxxxxx",
         "AppSecret": "your-wechat-app-secret"
+      },
+      "Feishu": {
+        "DisplayName": "Feishu",
+        "AppId": "cli_xxxxxxxxxxxxxxxx",
+        "AppSecret": "your-feishu-app-secret"
       }
     }
   }
@@ -97,7 +104,7 @@ Configuration notes:
 - **`CallbackBaseUrl`**: Public base URL of the backend used to assemble the `redirect_uri` sent to identity providers. If omitted, it is inferred from the incoming request; always set it explicitly behind a reverse proxy so an internal host address does not cause redirect URI mismatches.
 - **`FrontendResultPath`**: Frontend route redirected to after callback processing; defaults to `/oauth/callback`.
 - **HTTPS requirement in Production**: Built-in OIDC allows `http://` discovery endpoints only in Development and enforces `https://` in Production.
-- **Fixed codes for `GitHub` and `WeChat`**: `GitHub` always uses `github` and `WeChat` always uses `wechat`; `Oidc`, `WeCom`, and `DingTalk` allow customizing `Code`.
+- **Fixed codes and international endpoints**: `GitHub` always uses `github`, `WeChat` always uses `wechat`, and `Feishu` always uses `feishu` (with `AuthorizeEndpoint` and `ApiBaseUrl` configurable for international Lark deployments); `Oidc`, `WeCom`, and `DingTalk` allow customizing `Code`.
 
 ### 2. Runtime Policies (`sys_config`)
 

@@ -59,8 +59,9 @@ builder.Services.AddTenonAdmin(builder.Configuration);
 | `IPasswordHasher` | `Pbkdf2PasswordHasher` | 改用 Argon2 或 BCrypt |
 | `ICacheProvider` | `MemoryCacheProvider` | 切换为 Redis（使用 `TenonAdmin.Caching.Redis` 包即为同一机制） |
 | `IFileStorage` | `LocalFileStorage` | 对接阿里云 OSS、AWS S3、MinIO 等对象存储（S3 兼容协议可直接使用 `TenonAdmin.Storage.S3` 包，详见[对象存储（S3 / OSS / MinIO）](/zh/guide/object-storage)） |
-| `ISmsSender` | `LoggingSmsSender` | 对接真实短信平台发送验证码 |
+| `ISmsSender` | `LoggingSmsSender` | 对接真实短信平台发送验证码（阿里云与腾讯云可直接使用纯 BCL 扩展包 `TenonAdmin.Sms`，详见[安全防护](/zh/backend/security-hardening)） |
 | `IEmailSender` | `LoggingEmailSender` / `SmtpEmailSender` | 对接自定义邮件发送网关（465 隐式 TLS 可直接使用 `TenonAdmin.Email.MailKit` 包，同一机制） |
+| `ISensitiveFieldMasker` | `DefaultSensitiveFieldMasker` | 定制手机号、邮箱、证件号等敏感字段的脱敏格式 |
 | `IAuthService` | `AuthService` | 整体接管登录与令牌签发流程 |
 | `IDataScopeProvider` | `DataScopeProvider` | 定制多组织数据范围计算规则 |
 | `IIdGenerator` | `SnowflakeIdGenerator` | 定制符合 `long` 主键约定的编号生成策略 |

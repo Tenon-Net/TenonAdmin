@@ -43,6 +43,13 @@ When maintaining many similar job roles, editing one drawer at a time slows down
 - **Full route codes & catalog auto-pruning**: Permission cells wrap full route strings (such as `POST:/api/v1/sys/user`) so long prefixes never get clipped. Unchecking the last remaining child under a catalog automatically clears that empty parent catalog.
 - **Unsaved guard & single-transaction save**: Switching back to list view with pending edits prompts for confirmation. Saving invokes `PUT /api/v1/sys/role/menus/batch` (seed `Id = 164`, protected by `[RolePermission]` and `[RequireReauth]`) inside one transaction and immediately invalidates permission caches for every affected user.
 
+## Role Copying and Temporary Role Expiration
+
+Alongside multi-role comparison, everyday role administration often calls for cloning an existing job template or granting time-bounded acting permissions that expire automatically:
+
+- **Role copy (clone)**: `POST /api/v1/sys/role/{id}/copy` (seed button `Id = 166`) and the overridable `IRoleService.CopyAsync` clone core role metadata in a single transaction, optionally copying menu grants and data-scope rules. Both Vue and React role pages expose the copy dialog.
+- **Temporary role expiration**: `sys_user_role` adds a nullable `ExpiresAt` column so each user-role assignment can carry an independent deadline (with `+7 days`, `+30 days`, and permanent presets in the UI). Auth cache TTLs automatically clamp to the user's nearest expiring grant, expired roles drop out of effective permissions automatically, and Permission Insight highlights remaining lifetimes and imminent expirations.
+
 ## Backend Endpoints, Data Scope, and Replaceability
 
 Every insight and batch-save route carries `[RolePermission]`; super-admins bypass role checks while regular administrators must hold the corresponding endpoint permissions:
@@ -55,9 +62,10 @@ Every insight and batch-save route carries `[RolePermission]`; super-admins bypa
 | `GET /api/v1/sys/rbac/insight/role/{id}` | Trace granted menus, exclusive items, and visible holders | `[RolePermission]`; holder list scoped to caller visibility |
 | `GET /api/v1/sys/rbac/insight/menu/{id}` | Reverse-trace granting roles and visible holders for a menu/button | `[RolePermission]`; holder list scoped to caller visibility |
 | `PUT /api/v1/sys/role/menus/batch` | Batch-update menu grants across multiple roles in one transaction | `[RolePermission]` + `[RequireReauth]` |
+| `POST /api/v1/sys/role/{id}/copy` | Clone role metadata plus optional menu grants and data scopes in one transaction | `[RolePermission]` |
 
 ::: tip Organization Scope Enforced on Read Diagnostics
 Even when a department administrator is granted access to Permission Insight endpoints, all user searches, holder lists, and user-side health counts enforce `IDataScopeContext`, preventing visibility into sibling or parent organization accounts.
 :::
 
-`PermissionInsightService` (implementing `IPermissionInsightService`) is registered via `TryAddScoped` with `virtual` methods. If your application extends user-role relationships with expiration times or secondary departments, register a subclass or custom implementation before `AddTenonAdmin()`. See [Replace Built-in Services](/guide/replace-service) for the override pattern.
+`PermissionInsightService` (implementing `IPermissionInsightService`) is registered via `TryAddScoped` with `virtual` steps and natively accounts for both temporary role expirations (`SysUserRole.ExpiresAt`) and secondary organization memberships (`SysUserOrg`). Register a subclass or custom implementation before `AddTenonAdmin()` if your domain adds further rules; see [Replace Built-in Services](/guide/replace-service) for the override pattern.

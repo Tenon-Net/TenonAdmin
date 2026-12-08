@@ -112,6 +112,54 @@ public virtual Task<long> RebuildPortalAsync(CancellationToken cancellationToken
 - 默认的内存缓存（`IMemoryCache`）本身不支持安全枚举所有键。
 - 缓存键中可能包含手机号、IP 等敏感信息，缓存值中可能存有明文验证码或一次性令牌，开放查看接口会带来安全风险（详见[安全防护](/zh/backend/security-hardening)）。
 
+## OpenTelemetry 可观测性与群机器人告警
+
+如果需要长期保留性能趋势、串联分布式链路，或者在定时任务停摆与外部投递失败时即时推送通知，可以按需安装 `TenonAdmin.Observability.OpenTelemetry` 与 `TenonAdmin.Alerting.Webhook` 两个轻量扩展包。
+
+### OpenTelemetry 链路与指标
+
+核心包 `TenonAdmin.Core` 内置了纯 BCL 实现的 `TenonDiagnostics`（`ActivitySource` 与 `Meter` 名称均为 `"TenonAdmin"`），无需额外依赖即可发出 SqlSugar 慢 SQL / SQL 异常、后台定时任务 `JobExecutor`、工作流调度与第三方集成出站调用的遥测信号。Span 与指标只采集低基数标签与异常类型名称，不会导出原始 SQL 文本或参数值。
+
+安装 `TenonAdmin.Observability.OpenTelemetry` 后，在 `Program.cs` 中（`AddTenonAdmin()` 之前）注册：
+
+```csharp
+builder.Services.AddTenonAdminOpenTelemetry(builder.Configuration);
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
+
+配置节位于 `TenonAdmin:Observability`，默认 `Enabled` 为 `false`，不开启时为空操作：
+
+```jsonc
+{
+  "TenonAdmin": {
+    "Observability": {
+      "Enabled": true,
+      "ServiceName": "TenonApp",
+      "OtlpEndpoint": "http://127.0.0.1:4317",
+      "OtlpProtocol": "Grpc",
+      "TraceSamplingRatio": 1.0,
+      "ConsoleExporter": false,
+      "ExcludePaths": ["/health", "/health/ready"]
+    }
+  }
+}
+```
+
+`ExcludePaths` 默认过滤健康检查端点，同时支持通过 `AdditionalSources`、`AdditionalMeters` 与 `IOpenTelemetryResourceEnricher` 追加业务自定义指标与资源标签。
+
+### 群机器人 Webhook 告警
+
+核心包 `TenonAdmin.Core` 通过集合扩展点 `IAlertSink` 对外发送告警：定时任务连续失败转入 `Panic`（即便未配置邮件收件人也会触发）与集成可靠投递告警（经 `AlertSinkDeliveryBridge` 转换）都会分发给所有已注册的 `IAlertSink`。
+
+安装纯 BCL 扩展包 `TenonAdmin.Alerting.Webhook` 后，可在 `AddTenonAdmin()` 之前注册企业微信、钉钉（`HMAC-SHA256` URL 加签）或飞书（`HMAC-SHA256` 签名校验）自定义群机器人：
+
+```csharp
+builder.Services.AddTenonAdminWebhookAlerting(builder.Configuration);
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
+
+配置节位于 `TenonAdmin:Alerting:Webhook`（默认 `Enabled` 为 `false`），支持按 `MinSeverity` 与 `Categories`（精确匹配或 `job.*` 前缀匹配）路由渠道、配置 `KeywordPrefix` 与 `@` 提醒，并自动对企业微信长文本按 UTF-8 2048 字节边界安全截断；Webhook 客户端同时屏蔽了 URL 日志与敏感路径遥测导出，避免群机器人密钥与地址令牌泄露。
+
 ## 按需关闭运维模块
 
 服务器监控、缓存清理与日志管理都是独立的业务辅助模块，如果不希望在线上暴露其中某些端点，可以通过 `TenonAdmin:Api:DisabledModules` 整体关闭：
