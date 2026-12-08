@@ -230,22 +230,26 @@ public static class SqlSugarSetup
 
                 // 失败的 SQL:没有这一条,线上查询一炸就只剩驱动层异常 —— 没有语句、没有参数,复现无从谈起。
                 // 不给关的开关:失败却打不出 SQL,等于没有可运维性。主库与副库一律挂上。
+                var dbSystem = client.CurrentConnectionConfig?.DbType.ToString().ToLowerInvariant() ?? "unknown";
+
                 client.Aop.OnError = ex =>
+                {
+                    TenonDiagnostics.RecordSqlError(configId, dbSystem, ex.Sql, ex);
                     sqlLog.LogError(ex, "SQL 执行失败[{ConfigId}]: {Sql} | 参数: {Parameters}",
                         configId, ex.Sql, FormatSqlParameters(ex.Parametres));
+                };
 
-                // 慢 SQL:阈值内的语句一条都不打,否则日志被淹掉(每个请求都有若干条 SQL)。
-                if (policy.SlowSqlMillis > 0)
+                // 始终采集执行时长与慢 SQL 指标(无监听器时零开销)；警告日志仍仅按 SlowSqlMillis 阈值打印避免刷屏。
+                var threshold = policy.SlowSqlMillis;
+                client.Aop.OnLogExecuted = (sql, pars) =>
                 {
-                    var threshold = policy.SlowSqlMillis;
-                    client.Aop.OnLogExecuted = (sql, pars) =>
-                    {
-                        var elapsed = client.Ado.SqlExecutionTime;
-                        if (elapsed.TotalMilliseconds < threshold) return;
-                        sqlLog.LogWarning("慢 SQL[{ConfigId}]({Elapsed}ms ≥ {Threshold}ms): {Sql} | 参数: {Parameters}",
-                            configId, (long)elapsed.TotalMilliseconds, threshold, sql, FormatSqlParameters(pars));
-                    };
-                }
+                    var elapsedMs = client.Ado.SqlExecutionTime.TotalMilliseconds;
+                    var isSlow = threshold > 0 && elapsedMs >= threshold;
+                    TenonDiagnostics.RecordSqlExecuted(configId, dbSystem, sql, elapsedMs, isSlow);
+                    if (!isSlow) return;
+                    sqlLog.LogWarning("慢 SQL[{ConfigId}]({Elapsed}ms ≥ {Threshold}ms): {Sql} | 参数: {Parameters}",
+                        configId, (long)elapsedMs, threshold, sql, FormatSqlParameters(pars));
+                };
             }
 
             // SqlSugar 5.1.4.198 G7 spike 结论:

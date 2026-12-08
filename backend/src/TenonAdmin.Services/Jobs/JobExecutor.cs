@@ -253,6 +253,9 @@ public class JobExecutor(
     protected virtual async Task<(JobRunStatus Outcome, string? Error, bool Retryable)> RunAttemptAsync(
         SysJob job, DateTime scheduledTime, JobFireMode fireMode, long fireInstanceId, int retryIndex)
     {
+        var attemptStarted = time.GetTimestamp();
+        using var activity = TenonDiagnostics.StartJobActivity(
+            job.Code, job.HandlerName, fireMode.ToString(), retryIndex);
         await using var scope = scopeFactory.CreateAsyncScope();
         var startedAt = JobTime.Truncate(time.GetLocalNow().DateTime);
         var log = new SysJobLog
@@ -282,6 +285,9 @@ public class JobExecutor(
             {
                 var missing = $"处理器未注册:{job.HandlerName}(47005 语义;编译类处理器需 TryAddEnumerable 注册,GET /handlers 可查清单)";
                 await CloseLogAsync(log.Id, JobRunStatus.Failed, 0, null, missing);
+                TenonDiagnostics.RecordJobExecution(
+                    job.Code, job.HandlerName, fireMode.ToString(), nameof(JobRunStatus.Failed),
+                    time.GetElapsedTime(attemptStarted).TotalMilliseconds, activity, missing);
                 return (JobRunStatus.Failed, missing, false);   // 重试也不会凭空长出处理器
             }
 
@@ -320,6 +326,9 @@ public class JobExecutor(
                 {
                     var (lateStatus, lateNote) = Interpret(job, timeoutCts, ignoredToken: true);
                     await CloseLogAsync(log.Id, lateStatus, stopwatch.ElapsedMilliseconds, Render(messages), lateNote);
+                    TenonDiagnostics.RecordJobExecution(
+                        job.Code, job.HandlerName, fireMode.ToString(), lateStatus.ToString(),
+                        time.GetElapsedTime(attemptStarted).TotalMilliseconds, activity, lateNote);
                     return (lateStatus, lateNote, false);
                 }
                 if (ShouldSuppressSuccessLog(job, fireMode, context.IsIdle))
@@ -330,21 +339,35 @@ public class JobExecutor(
                         .Where(l => l.Id == log.Id && !l.KillRequested)
                         .ExecuteCommandAsync();
                     if (removed == 1)
+                    {
+                        TenonDiagnostics.RecordJobExecution(
+                            job.Code, job.HandlerName, fireMode.ToString(), nameof(JobRunStatus.Success),
+                            time.GetElapsedTime(attemptStarted).TotalMilliseconds, activity);
                         return (JobRunStatus.Success, null, false);
+                    }
                 }
                 await CloseLogAsync(log.Id, JobRunStatus.Success, stopwatch.ElapsedMilliseconds, Render(messages), null);
+                TenonDiagnostics.RecordJobExecution(
+                    job.Code, job.HandlerName, fireMode.ToString(), nameof(JobRunStatus.Success),
+                    time.GetElapsedTime(attemptStarted).TotalMilliseconds, activity);
                 return (JobRunStatus.Success, null, false);
             }
             catch (OperationCanceledException) when (linked.IsCancellationRequested)
             {
                 var (status, note) = Interpret(job, timeoutCts, ignoredToken: false);
                 await CloseLogAsync(log.Id, status, stopwatch.ElapsedMilliseconds, Render(messages), note);
+                TenonDiagnostics.RecordJobExecution(
+                    job.Code, job.HandlerName, fireMode.ToString(), status.ToString(),
+                    time.GetElapsedTime(attemptStarted).TotalMilliseconds, activity, note);
                 return (status, note, false);
             }
             catch (Exception ex)
             {
                 var error = Cap(ex.ToString(), 8192);
                 await CloseLogAsync(log.Id, JobRunStatus.Failed, stopwatch.ElapsedMilliseconds, Render(messages), error);
+                TenonDiagnostics.RecordJobExecution(
+                    job.Code, job.HandlerName, fireMode.ToString(), nameof(JobRunStatus.Failed),
+                    time.GetElapsedTime(attemptStarted).TotalMilliseconds, activity, ex.GetType().Name);
                 return (JobRunStatus.Failed, ex.Message, true);
             }
         }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using SqlSugar;
@@ -31,81 +32,95 @@ public class WorkflowEngine(
         ArgumentNullException.ThrowIfNull(command);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var db = instances.Db;
-        WfExecutionContext? ctx = null;
-        var identity = TryCreateIdentity(command);
-        var tran = await db.Ado.UseTranAsync(async () =>
+        var commandName = command.GetType().Name;
+        var started = timeProvider.GetTimestamp();
+        using var activity = TenonDiagnostics.StartWorkflowCommandActivity(commandName);
+        try
         {
-            // 幂等短路必须在 switch **之前**:任何 BeginXxxAsync 一跑就已经改了状态(领待办、插实例),
-            // 那时再短路等于推进了两次却只回一次结果。identity 为 null = 本次不做幂等(没带 key,或
-            // 是系统自己派的 TimeoutFireCmd),走原路。
-            if (identity is not null)
+            var db = instances.Db;
+            WfExecutionContext? ctx = null;
+            var identity = TryCreateIdentity(command);
+            var tran = await db.Ado.UseTranAsync(async () =>
             {
-                var hit = await receipts.TryBeginAsync(identity, cancellationToken);
-                if (hit is not null)
+                // 幂等短路必须在 switch **之前**:任何 BeginXxxAsync 一跑就已经改了状态(领待办、插实例),
+                // 那时再短路等于推进了两次却只回一次结果。identity 为 null = 本次不做幂等(没带 key,或
+                // 是系统自己派的 TimeoutFireCmd),走原路。
+                if (identity is not null)
                 {
-                    if (identity.PayloadHash is not null
-                        && hit.PayloadHash is not null
-                        && hit.PayloadHash != identity.PayloadHash)
+                    var hit = await receipts.TryBeginAsync(identity, cancellationToken);
+                    if (hit is not null)
                     {
-                        throw WorkflowErrorCode.Exception(WorkflowErrorCode.RequestPayloadConflict,
-                            new Dictionary<string, object?> { ["requestId"] = identity.RequestKey });
+                        if (identity.PayloadHash is not null
+                            && hit.PayloadHash is not null
+                            && hit.PayloadHash != identity.PayloadHash)
+                        {
+                            throw WorkflowErrorCode.Exception(WorkflowErrorCode.RequestPayloadConflict,
+                                new Dictionary<string, object?> { ["requestId"] = identity.RequestKey });
+                        }
+
+                        return DeserializeResult(hit);
                     }
-
-                    return DeserializeResult(hit);
                 }
-            }
 
-            if (command is NodeExecutionQuarantinedCmd quarantined)
-                return await QuarantineNodeExecutionAsync(db, quarantined, cancellationToken);
+                if (command is NodeExecutionQuarantinedCmd quarantined)
+                    return await QuarantineNodeExecutionAsync(db, quarantined, cancellationToken);
 
-            ctx = command switch
-            {
-                StartInstanceCmd start => await BeginStartAsync(db, start, cancellationToken),
-                CompleteTaskCmd complete => await BeginCompleteAsync(db, complete, cancellationToken),
-                TransferTaskCmd transfer => await BeginTransferAsync(db, transfer, cancellationToken),
-                DelegateTaskCmd delegateCmd => await BeginDelegateAsync(db, delegateCmd, cancellationToken),
-                AddSignTaskCmd addSign => await BeginSignAsync(db, addSign, add: true, cancellationToken: cancellationToken),
-                RemoveSignTaskCmd removeSign => await BeginSignAsync(db, removeSign, add: false, cancellationToken: cancellationToken),
-                TakeBackTaskCmd takeBack => await BeginTakeBackAsync(db, takeBack, cancellationToken),
-                CancelInstanceCmd cancel => await BeginCancelAsync(db, cancel, cancellationToken),
-                AdminForceTransferCmd force => await BeginAdminForceTransferAsync(db, force, cancellationToken),
-                AdminTerminateCmd terminate => await BeginAdminTerminateAsync(db, terminate, cancellationToken),
-                AdminSkipNodeCmd skip => await BeginAdminSkipAsync(db, skip, cancellationToken),
-                ReturnTaskCmd ret => await BeginReturnAsync(db, ret, cancellationToken),
-                ResubmitInstanceCmd resubmit => await BeginResubmitAsync(db, resubmit, cancellationToken),
-                TimeoutFireCmd timeout => await BeginTimeoutAsync(db, timeout, cancellationToken),
-                NodeExecutionCompletedCmd done => await BeginNodeExecutionCompletedAsync(db, done, cancellationToken),
-                _ => throw WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed,
-                    new Dictionary<string, object?> { ["command"] = command.GetType().Name }),
-            };
+                ctx = command switch
+                {
+                    StartInstanceCmd start => await BeginStartAsync(db, start, cancellationToken),
+                    CompleteTaskCmd complete => await BeginCompleteAsync(db, complete, cancellationToken),
+                    TransferTaskCmd transfer => await BeginTransferAsync(db, transfer, cancellationToken),
+                    DelegateTaskCmd delegateCmd => await BeginDelegateAsync(db, delegateCmd, cancellationToken),
+                    AddSignTaskCmd addSign => await BeginSignAsync(db, addSign, add: true, cancellationToken: cancellationToken),
+                    RemoveSignTaskCmd removeSign => await BeginSignAsync(db, removeSign, add: false, cancellationToken: cancellationToken),
+                    TakeBackTaskCmd takeBack => await BeginTakeBackAsync(db, takeBack, cancellationToken),
+                    CancelInstanceCmd cancel => await BeginCancelAsync(db, cancel, cancellationToken),
+                    AdminForceTransferCmd force => await BeginAdminForceTransferAsync(db, force, cancellationToken),
+                    AdminTerminateCmd terminate => await BeginAdminTerminateAsync(db, terminate, cancellationToken),
+                    AdminSkipNodeCmd skip => await BeginAdminSkipAsync(db, skip, cancellationToken),
+                    ReturnTaskCmd ret => await BeginReturnAsync(db, ret, cancellationToken),
+                    ResubmitInstanceCmd resubmit => await BeginResubmitAsync(db, resubmit, cancellationToken),
+                    TimeoutFireCmd timeout => await BeginTimeoutAsync(db, timeout, cancellationToken),
+                    NodeExecutionCompletedCmd done => await BeginNodeExecutionCompletedAsync(db, done, cancellationToken),
+                    _ => throw WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed,
+                        new Dictionary<string, object?> { ["command"] = commandName }),
+                };
 
+                if (ctx is not null)
+                    ctx.RequestPayloadHash = identity?.PayloadHash;
+
+                ArgumentNullException.ThrowIfNull(ctx);
+                await RunAgendaAsync(ctx, cancellationToken);
+                var result = ctx.ToResult();
+
+                // 回填占位行,与领域状态同一事务提交。业务失败走不到这里 —— 异常让整个事务回滚,
+                // 占位行随之消失,重试可以干干净净地重来(这正是「业务失败不落回执」的实现方式)。
+                if (identity is not null)
+                    await receipts.CommitAsync(identity, 0, SerializeResult(result), cancellationToken);
+
+                return result;
+            });
+
+            if (!tran.IsSuccess)
+                throw tran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
+
+            // 事务已提交:此时才派发排队的通知(不能在事务内发——提交失败时不该已经推过,
+            // 且真实 SignalR 网关会让客户端在提交落盘前就收到推送去查询,读到脏数据)。
+            // 命中回执短路时 ctx 保持 null,于是本守卫**顺带**挡掉了「重试把通知再推一遍」——
+            // 第一次已经推过了,不必为此另写分支。
             if (ctx is not null)
-                ctx.RequestPayloadHash = identity?.PayloadHash;
+                await DispatchPendingNotificationsAsync(ctx, cancellationToken);
 
-            ArgumentNullException.ThrowIfNull(ctx);
-            await RunAgendaAsync(ctx, cancellationToken);
-            var result = ctx.ToResult();
-
-            // 回填占位行,与领域状态同一事务提交。业务失败走不到这里 —— 异常让整个事务回滚,
-            // 占位行随之消失,重试可以干干净净地重来(这正是「业务失败不落回执」的实现方式)。
-            if (identity is not null)
-                await receipts.CommitAsync(identity, 0, SerializeResult(result), cancellationToken);
-
-            return result;
-        });
-
-        if (!tran.IsSuccess)
-            throw tran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
-
-        // 事务已提交:此时才派发排队的通知(不能在事务内发——提交失败时不该已经推过,
-        // 且真实 SignalR 网关会让客户端在提交落盘前就收到推送去查询,读到脏数据)。
-        // 命中回执短路时 ctx 保持 null,于是本守卫**顺带**挡掉了「重试把通知再推一遍」——
-        // 第一次已经推过了,不必为此另写分支。
-        if (ctx is not null)
-            await DispatchPendingNotificationsAsync(ctx, cancellationToken);
-
-        return tran.Data;
+            TenonDiagnostics.RecordWorkflowCommand(
+                commandName, timeProvider.GetElapsedTime(started).TotalMilliseconds, succeeded: true, activity);
+            return tran.Data;
+        }
+        catch (Exception ex)
+        {
+            TenonDiagnostics.RecordWorkflowCommand(
+                commandName, timeProvider.GetElapsedTime(started).TotalMilliseconds, succeeded: false, activity, ex);
+            throw;
+        }
     }
 
     /// <summary>

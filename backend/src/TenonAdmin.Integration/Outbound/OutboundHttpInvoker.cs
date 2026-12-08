@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using TenonAdmin.Core;
 
 namespace TenonAdmin.Integration;
 
@@ -49,6 +50,7 @@ public class OutboundHttpInvoker(
 
         var callId = NewCallId();
         var started = time.GetTimestamp();
+        using var activity = TenonDiagnostics.StartIntegrationOutboundActivity(request.Target, request.Method.Method);
         var traceId = ResolveTraceId();
         var target = targets.Find(request.Target);
 
@@ -67,6 +69,14 @@ public class OutboundHttpInvoker(
             response = await ExecuteAsync(request, target, uri, callId, started, cancellationToken);
         }
 
+        TenonDiagnostics.RecordIntegrationOutbound(
+            response.Target,
+            request.Method.Method,
+            response.Outcome.ToString(),
+            response.StatusCode,
+            response.Elapsed.TotalMilliseconds,
+            activity,
+            response.ErrorSummary);
         logger.LogDebug("出站调用 {Target} {Method} {Url} → {Outcome} {StatusCode} {ElapsedMs}ms CallId={CallId}",
             response.Target, request.Method.Method, url, response.Outcome, response.StatusCode, (long)response.Elapsed.TotalMilliseconds, callId);
         await RecordAsync(request, url, response, traceId);

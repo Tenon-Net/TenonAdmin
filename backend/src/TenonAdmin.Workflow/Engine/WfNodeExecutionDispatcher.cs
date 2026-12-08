@@ -71,70 +71,88 @@ public class WfNodeExecutionDispatcher(
             return null; // 本拍没领到。
 
         var claimed = tran.Data;
+        var nodeType = claimed.NodeType.ToString();
+        var nodeStarted = time.GetTimestamp();
+        using var activity = TenonDiagnostics.StartWorkflowNodeActivity(nodeType, claimed.NodeId);
 
-        // 无事务:只读快照 + 组上下文;handler 调用不得落在任何事务里。
-        // 先记上下文加载开始时刻——永久坏 execution 也要有一条可审计 attempt。
-        var contextStartedAtUtc = time.GetUtcNow().UtcDateTime;
-        WfNodeExecutionContext context;
         try
         {
-            context = await BuildContextAsync(claimed, leaseDuration, cancellationToken);
-        }
-        catch (Exception ex) when (TryClassifyPermanentContextFailure(ex, out var errorCode))
-        {
-            logger?.LogError(
-                ex,
-                "工作流节点 execution 上下文永久无效，转入隔离终态。ExecutionId={ExecutionId} ErrorCode={ErrorCode} ExceptionType={ExceptionType}",
-                claimed.Id,
-                errorCode,
-                ex.GetType().Name);
+            // 无事务:只读快照 + 组上下文;handler 调用不得落在任何事务里。
+            // 先记上下文加载开始时刻——永久坏 execution 也要有一条可审计 attempt。
+            var contextStartedAtUtc = time.GetUtcNow().UtcDateTime;
+            WfNodeExecutionContext context;
+            try
+            {
+                context = await BuildContextAsync(claimed, leaseDuration, cancellationToken);
+            }
+            catch (Exception ex) when (TryClassifyPermanentContextFailure(ex, out var errorCode))
+            {
+                logger?.LogError(
+                    ex,
+                    "工作流节点 execution 上下文永久无效，转入隔离终态。ExecutionId={ExecutionId} ErrorCode={ErrorCode} ExceptionType={ExceptionType}",
+                    claimed.Id,
+                    errorCode,
+                    ex.GetType().Name);
 
-            var summary = WfNodeExecutionAttemptStore.Truncate(
-                $"节点 execution 上下文不可用，已隔离(错误码:{errorCode})");
+                var summary = WfNodeExecutionAttemptStore.Truncate(
+                    $"节点 execution 上下文不可用，已隔离(错误码:{errorCode})");
+                await engine.ExecuteAsync(
+                    new NodeExecutionQuarantinedCmd
+                    {
+                        ExecutionId = claimed.Id,
+                        Fence = claimed.Fence,
+                        Result = WfNodeExecutionResult.TerminalFailure(errorCode, summary),
+                        StartedAtUtc = contextStartedAtUtc,
+                        EndedAtUtc = time.GetUtcNow().UtcDateTime,
+                    },
+                    cancellationToken);
+
+                var quarantinedStatus = await db.Queryable<WfNodeExecution>()
+                    .Where(e => e.Id == claimed.Id)
+                    .Select(e => e.Status)
+                    .FirstAsync();
+                TenonDiagnostics.RecordWorkflowNode(
+                    nodeType, "Quarantined", time.GetElapsedTime(nodeStarted).TotalMilliseconds, activity);
+                return quarantinedStatus;
+            }
+
+            var handler = ResolveHandler(claimed);
+            var startedAtUtc = time.GetUtcNow().UtcDateTime;
+            var result = handler is null
+                ? WfNodeExecutionResult.TerminalFailure(
+                    errorCode: WorkflowErrorCode.NodeTypeUnsupported,
+                    summary: $"未注册 IWorkflowNodeHandler:{claimed.NodeType}")
+                : await InvokeHandlerAsync(handler, context, cancellationToken);
+            var endedAtUtc = time.GetUtcNow().UtcDateTime;
+
+            // tx2(回写)就是引擎自己的那一个事务——attempt/变量/历史/outbox/token 推进因此自动同一短事务提交,
+            // dispatcher 不必再嵌一层。
             await engine.ExecuteAsync(
-                new NodeExecutionQuarantinedCmd
+                new NodeExecutionCompletedCmd
                 {
                     ExecutionId = claimed.Id,
                     Fence = claimed.Fence,
-                    Result = WfNodeExecutionResult.TerminalFailure(errorCode, summary),
-                    StartedAtUtc = contextStartedAtUtc,
-                    EndedAtUtc = time.GetUtcNow().UtcDateTime,
+                    Result = result,
+                    HandlerType = handler?.GetType().FullName,
+                    StartedAtUtc = startedAtUtc,
+                    EndedAtUtc = endedAtUtc,
                 },
                 cancellationToken);
 
-            return await db.Queryable<WfNodeExecution>()
+            var completedStatus = await db.Queryable<WfNodeExecution>()
                 .Where(e => e.Id == claimed.Id)
                 .Select(e => e.Status)
                 .FirstAsync();
+            TenonDiagnostics.RecordWorkflowNode(
+                nodeType, result.Type.ToString(), time.GetElapsedTime(nodeStarted).TotalMilliseconds, activity);
+            return completedStatus;
         }
-
-        var handler = ResolveHandler(claimed);
-        var startedAtUtc = time.GetUtcNow().UtcDateTime;
-        var result = handler is null
-            ? WfNodeExecutionResult.TerminalFailure(
-                errorCode: WorkflowErrorCode.NodeTypeUnsupported,
-                summary: $"未注册 IWorkflowNodeHandler:{claimed.NodeType}")
-            : await InvokeHandlerAsync(handler, context, cancellationToken);
-        var endedAtUtc = time.GetUtcNow().UtcDateTime;
-
-        // tx2(回写)就是引擎自己的那一个事务——attempt/变量/历史/outbox/token 推进因此自动同一短事务提交,
-        // dispatcher 不必再嵌一层。
-        await engine.ExecuteAsync(
-            new NodeExecutionCompletedCmd
-            {
-                ExecutionId = claimed.Id,
-                Fence = claimed.Fence,
-                Result = result,
-                HandlerType = handler?.GetType().FullName,
-                StartedAtUtc = startedAtUtc,
-                EndedAtUtc = endedAtUtc,
-            },
-            cancellationToken);
-
-        return await db.Queryable<WfNodeExecution>()
-            .Where(e => e.Id == claimed.Id)
-            .Select(e => e.Status)
-            .FirstAsync();
+        catch (Exception ex)
+        {
+            TenonDiagnostics.RecordWorkflowNode(
+                nodeType, "Exception", time.GetElapsedTime(nodeStarted).TotalMilliseconds, activity, ex);
+            throw;
+        }
     }
 
     /// <summary>

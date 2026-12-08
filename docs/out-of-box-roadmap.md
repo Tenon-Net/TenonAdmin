@@ -61,13 +61,13 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 1. **`TenonAdmin.Storage.S3` 对象存储卫星包**
    - 纯 BCL `HttpClient` + AWS SigV4 实现（零第三方运行时依赖，保持核心四包纯净），提供 `IFileStorage`（`S3FileStorage`，自动切换单文件 `PUT` 与流式分片上传并在分片失败时 `Abort` 清理、下载保持流式读取、`KeyPrefix` 与路径穿越防护、Path-Style / Virtual-Hosted-Style 双寻址）与 `IS3FilePresigner`（支持 `PublicEndpoint` 的预签名 GET/PUT URL）；通过 `AddTenonAdminS3Storage(configuration)` 在 `TenonAdmin:Upload:Provider=S3` 时无缝接管本地磁盘实现，已配齐 AWS SigV4 官方向量、DI 可替换性与回环 `FakeS3Server`（含 `FileService` + `FileGcService`）集成测试。
+2. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**
+   - `TenonAdmin.Core` 提供纯 BCL `TenonDiagnostics`（`ActivitySource` + `Meter`，零三方依赖），已在 SqlSugar 慢 SQL / SQL 错误、后台定时任务 `JobExecutor`、工作流 `WorkflowEngine` / `WfNodeExecutionDispatcher` 与集成出站 `OutboundHttpInvoker` 完成埋点（遵循 OTel 安全默认，仅采集低基数 Tag 与异常类型，不向 Span/指标导出原始 SQL 语句或参数值）；
+   - 卫星包提供 `AddTenonAdminOpenTelemetry` 与 `TenonAdmin:Observability` 配置（默认 `Enabled=false` 保持零配置体验；支持 OTLP gRPC / HttpProtobuf 端点规整、采样率、健康端点 `ExcludePaths` 过滤、Console 排查导出、`AdditionalSources` / `AdditionalMeters` 与 `IOpenTelemetryResourceEnricher` 扩展点）。
 
 ### 待补齐能力
 
-1. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**
-   - **痛点**：内置监控页仅覆盖单机进程/磁盘瞬时指标，生产排查分布式链路与慢查询仍需接入外部观测栈。
-   - **方案**：内核基于 .NET 原生 `ActivitySource` / `Meter` 埋入请求、SqlSugar 慢 SQL、定时任务执行、工作流节点与集成出站耗时，通过可选卫星包一键导出 OTLP 到 Prometheus / Grafana / Jaeger。
-2. **飞书外部登录与群机器人告警 / 真实短信卫星包**
+1. **飞书外部登录与群机器人告警 / 真实短信卫星包**
    - 外部登录在企微、钉钉、微信、GitHub 之外补齐 **`TenonAdmin.Auth.Feishu`**；
    - 提供轻量 Webhook 告警实现（企微/钉钉/飞书群机器人，接入定时任务 `Panic` 告警与集成 `IDeliveryAlertSink`），以及阿里云/腾讯云 `ISmsSender` 可选包。
 
@@ -94,10 +94,9 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 ## 五、下一步落地优先级与边界克制
 
-### 推荐优先级（Next Top 2）
+### 推荐优先级（Next Top 1）
 
-1. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**：打通生产链路/慢 SQL 标准化导出。
-2. **飞书外部登录（`TenonAdmin.Auth.Feishu`）与群机器人告警 / 短信卫星包**：补齐国内协同通知与外部身份生态。
+1. **飞书外部登录（`TenonAdmin.Auth.Feishu`）与群机器人告警 / 短信卫星包**：补齐国内协同通知与外部身份生态。
 
 ### 继续坚持不做的边界（避免复杂度回潮）
 
