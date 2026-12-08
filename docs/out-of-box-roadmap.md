@@ -1,9 +1,9 @@
 # TenonAdmin 开箱即用能力扩展建议
 
 > 更新日期：2026-12-07
-> 定位：基于当前内核与卫星包底座（`v0.8.1` + `dev` 已落地的权限视图、对比矩阵及 `ImageUpload` / `RichTextEditor` 业务组件），面向外部团队直接落地真实后台系统的功能盘点，保持既有分层与可替换性契约。
+> 定位：基于当前内核与卫星包底座（`v0.8.1` + `dev` 已落地的权限视图、对比矩阵、未挂载路由批量导入与菜单种子导出、`TenonAdmin.Storage.S3` 及 `ImageUpload` / `RichTextEditor` 业务组件），面向外部团队直接落地真实后台系统的功能盘点，保持既有分层与可替换性契约。
 
-TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设施底座（JWT / Cookie+CSRF 双会话、TOTP 二次认证、路由即权限码、多机构数据范围、多应用门户、分片上传、SignalR 实时推送、集群定时任务、**权限视图双向反查与角色对比矩阵**，以及 Redis、Excel、MailKit、OAuth、AI 原生工作流、第三方集成等卫星包）。
+TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设施底座（JWT / Cookie+CSRF 双会话、TOTP 二次认证、路由即权限码、多机构数据范围、多应用门户、分片上传、SignalR 实时推送、集群定时任务、**权限视图双向反查与角色对比矩阵**、**未挂载路由批量导入与 `ISeedData<SysMenu>` 种子代码导出**，以及 Redis、S3 对象存储、Excel、MailKit、OAuth、AI 原生工作流、第三方集成等卫星包）。
 
 围绕「外部团队拿到即用、从第 10 分钟跑通到第 30 天稳定上生产」的视角，当前已落地项与后续最值得补充的能力如下。
 
@@ -38,14 +38,18 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 ### 已落地基础（`dev`）
 
 1. **未挂载后端路由一键批量导入按钮 + 导出 `ISeedData<SysMenu>` 代码**
-   - 新增单事务批量建菜单端点 `POST /api/v1/sys/menu/batch-add`（`IMenuService.CreateBatchAsync` + 种子按钮 `Id = 165`），双前端菜单管理页内置「导入未挂载路由」弹窗，自动对比 `GET:/api/v1/sys/menu/routes` 与现有菜单树并按前缀分组、智能推荐挂载页面与按钮名称；
-   - 双前端同步提供「导出 Seed 代码 / 导出子树 Seed」，生成 `>= 1000` 消费者保留号段的可编译 `ISeedData<SysMenu>` C# 代码（支持一键复制或下载 `.cs`）。
+   - 新增单事务批量建菜单端点 `POST /api/v1/sys/menu/batch-add`（`IMenuService.CreateBatchAsync` 虚方法保留 `EnsureParentValidAsync` 校验，配套种子按钮 `Id = 165`）；
+   - 双前端菜单管理页内置「导入未挂载路由」弹窗（与 `ButtonManager` 同步接入单事务批建并兼容无批建权限时安全逐条回退）：自动对比 `GET:/api/v1/sys/menu/routes` 与现有菜单树、按前缀分组、智能推荐挂载页面与按钮标题、强制仅允许挂载到 `MenuType.Menu` 页面节点（对齐角色授权矩阵口径）并做整数排序归一化；
+   - 双前端同步提供「导出 Seed 代码 / 导出子树 Seed」，支持 `preserve` / `renumber` 双策略与对齐后端 `SnowflakeIdGenerator.EPOCH` 的动态雪花地板越界阻断、子树未含非内置父节点自动晋升为根并继承 `ModuleId`、C# 保留关键字 `@` 转义及一键复制或下载 `.cs`。
 
 ### 待补齐能力
 
 1. **全栈脚手架选项补齐**
    - **痛点**：目前 `templates/content/tenon-app/.template.config/template.json` 仅生成后端且仅有 `--integration` 开关，前端模板仍需手工拉取与裁剪。
    - **方案**：为 `dotnet new tenon-app` 补齐 `--workflow`、`--excel`、`--redis`、`--s3` 等参数；配套轻量前端脚手架按所选模板（`web/` Vue 或 `web-react/` React）与卫星包生成开箱即跑的项目骨架。
+2. **`site/` 消费方文档站同步**
+   - **痛点**：`TenonAdmin.Storage.S3` 已同步至 `site/`，但 `dev` 新增的权限视图与对比矩阵、`ImageUpload` / `RichTextEditor` 业务组件、未挂载路由批量导入与菜单 Seed 代码导出尚未补齐多语言文档页。
+   - **方案**：参照中文母版先补齐指南页，再同步英文（及必要语种）文档，保持消费方入口与 `dev` 实际能力一致。
 
 ---
 
