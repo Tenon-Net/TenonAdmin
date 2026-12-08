@@ -126,6 +126,15 @@ import { AppIcon } from '@/components/AppIcon'
 | `ImportWizard` | `components/ImportWizard.tsx` | 四步 Excel 导入向导（上传 → 列映射 → 可编辑预览改错 → 导入结果），支持重复数据警示与单元格错误高亮。 |
 | `ExportColumnsModal` | `components/ExportColumnsModal.tsx` | Excel 导出选列弹窗，勾选列后配合当前查询筛选条件下载文件。 |
 
+### 图片上传与富文本接入要点
+
+`ImageUpload`、`RichTextEditor` 与 `RichTextView` 按离线与 XSS 防护约定封装，业务页面接入时注意四点约定：
+
+- **离线零外网与 SVG 拦截**：Canvas 裁剪弹窗与 TipTap 3 富文本编辑器全部本地运行，图片上传默认拒绝 `.svg` 文件。
+- **签名直链替代 Base64**：富文本选图、粘贴或拖拽传图统一调用 `fileApi.upload` 插入后端签名 `viewUrl`，禁用 inline base64；空段落统一归一化为空字符串。
+- **通过 `RichTextView` 安全回显**：展示富文本 HTML 时使用 `RichTextView`（内置 DOMPurify 与白名单 DOM 树净化），不要使用未经消毒的 `dangerouslySetInnerHTML`；通知公告等纯 Markdown 场景继续沿用 `MarkdownEditor` / `MarkdownView`。
+- **圆形头像与切页清理**：`ImageUpload` 默认裁剪输出 `image/png`（匹配内核后缀白名单），通过 `shape="circle"` 即可接入头像上传，并在 `KeepAliveOutlet` 缓存页失活或窗口缩放时自动清理状态与重钳制。
+
 ### 常用自定义 Hook
 
 | Hook | 路径 | 适用场景与关键用法 |

@@ -120,6 +120,7 @@ app.Run();
 <div class="tenon-module-list">
 <a class="tenon-pill" href="/zh/backend/auth-security">JWT 与会话吊销</a>
 <a class="tenon-pill" href="/zh/backend/data-scope">多组织数据权限</a>
+<a class="tenon-pill" href="/zh/guide/permission-insight">权限视图与对比矩阵</a>
 <a class="tenon-pill" href="/zh/backend/security-hardening">TOTP / 验证码 / 限流</a>
 <a class="tenon-pill" href="/zh/guide/scheduled-jobs">定时任务调度</a>
 <a class="tenon-pill" href="/zh/backend/realtime">SignalR 实时通知</a>
@@ -136,8 +137,9 @@ app.Run();
 <a class="tenon-pill" href="/zh/guide/workflow">TenonAdmin.Workflow 审批工作流</a>
 <a class="tenon-pill" href="/zh/guide/integration">TenonAdmin.Integration 系统集成</a>
 <a class="tenon-pill" href="/zh/guide/import-export">TenonAdmin.Excel 导入导出</a>
+<a class="tenon-pill" href="/zh/guide/object-storage">TenonAdmin.Storage.S3 对象存储</a>
 <a class="tenon-pill" href="/zh/backend/external-login">Auth.* 企微 / 钉钉 / 微信 / GitHub</a>
-<a class="tenon-pill" href="/zh/guide/deployment/docker">TenonAdmin.Cache.Redis 多副本缓存</a>
+<a class="tenon-pill" href="/zh/guide/deployment/docker">TenonAdmin.Caching.Redis 多副本缓存</a>
 <a class="tenon-pill" href="/zh/components/">Vue 独立组件包（ProTable / IconPicker）</a>
 </div>
 </div>

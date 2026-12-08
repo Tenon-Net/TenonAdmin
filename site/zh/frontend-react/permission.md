@@ -153,6 +153,8 @@ Zustand 选择器每次渲染都会用 `Object.is` 对比返回值。如果在�
 
 [![角色权限配置界面](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
 
+跨角色并排对比、双向反查权限持有用户以及异常配置巡检，可在权限视图（`/system/permission-insight`）和角色对比矩阵中完成，详情见[权限视图与角色对比矩阵](/zh/guide/permission-insight)。
+
 开发完新功能后，建议用两个普通测试角色（一个授予该菜单与接口权限，一个不授予）完成验收：
 
 1. 有权限的账号登录后能看到菜单、工具栏按钮和行内操作，操作成功；

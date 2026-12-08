@@ -41,15 +41,14 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
    - 新增单事务批量建菜单端点 `POST /api/v1/sys/menu/batch-add`（`IMenuService.CreateBatchAsync` 虚方法保留 `EnsureParentValidAsync` 校验，配套种子按钮 `Id = 165`）；
    - 双前端菜单管理页内置「导入未挂载路由」弹窗（与 `ButtonManager` 同步接入单事务批建并兼容无批建权限时安全逐条回退）：自动对比 `GET:/api/v1/sys/menu/routes` 与现有菜单树、按前缀分组、智能推荐挂载页面与按钮标题、强制仅允许挂载到 `MenuType.Menu` 页面节点（对齐角色授权矩阵口径）并做整数排序归一化；
    - 双前端同步提供「导出 Seed 代码 / 导出子树 Seed」，支持 `preserve` / `renumber` 双策略与对齐后端 `SnowflakeIdGenerator.EPOCH` 的动态雪花地板越界阻断、子树未含非内置父节点自动晋升为根并继承 `ModuleId`、C# 保留关键字 `@` 转义及一键复制或下载 `.cs`。
+2. **文档站 `site/` 中英文能力同步**
+   - 已将权限视图与角色对比矩阵（`/guide/permission-insight`）、未挂载路由导入与 Seed 代码导出（`guide/business-module`）、`ImageUpload` / `RichTextEditor` 接入要点（`frontend/appearance`、`frontend-react/appearance`）与导航入口同步至双语文档站。
 
 ### 待补齐能力
 
 1. **全栈脚手架选项补齐**
    - **痛点**：目前 `templates/content/tenon-app/.template.config/template.json` 仅生成后端且仅有 `--integration` 开关，前端模板仍需手工拉取与裁剪。
    - **方案**：为 `dotnet new tenon-app` 补齐 `--workflow`、`--excel`、`--redis`、`--s3` 等参数；配套轻量前端脚手架按所选模板（`web/` Vue 或 `web-react/` React）与卫星包生成开箱即跑的项目骨架。
-2. **`site/` 消费方文档站同步**
-   - **痛点**：`TenonAdmin.Storage.S3` 已同步至 `site/`，但 `dev` 新增的权限视图与对比矩阵、`ImageUpload` / `RichTextEditor` 业务组件、未挂载路由批量导入与菜单 Seed 代码导出尚未补齐多语言文档页。
-   - **方案**：参照中文母版先补齐指南页，再同步英文（及必要语种）文档，保持消费方入口与 `dev` 实际能力一致。
 
 ---
 

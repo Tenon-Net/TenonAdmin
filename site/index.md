@@ -120,6 +120,7 @@ app.Run();
 <div class="tenon-module-list">
 <a class="tenon-pill" href="/backend/auth-security">JWT & Session Revocation</a>
 <a class="tenon-pill" href="/backend/data-scope">Multi-Org Data Scope</a>
+<a class="tenon-pill" href="/guide/permission-insight">Permission Insight & Role Matrix</a>
 <a class="tenon-pill" href="/backend/security-hardening">TOTP / Captcha / Rate Limit</a>
 <a class="tenon-pill" href="/guide/scheduled-jobs">Scheduled Jobs</a>
 <a class="tenon-pill" href="/backend/realtime">SignalR Realtime</a>
@@ -136,8 +137,9 @@ app.Run();
 <a class="tenon-pill" href="/guide/workflow">TenonAdmin.Workflow Approvals</a>
 <a class="tenon-pill" href="/guide/integration">TenonAdmin.Integration Open API & Delivery</a>
 <a class="tenon-pill" href="/guide/import-export">TenonAdmin.Excel Import & Export</a>
+<a class="tenon-pill" href="/guide/object-storage">TenonAdmin.Storage.S3 Object Storage</a>
 <a class="tenon-pill" href="/backend/external-login">Auth.* WeCom / DingTalk / WeChat / GitHub</a>
-<a class="tenon-pill" href="/guide/deployment/docker">TenonAdmin.Cache.Redis Scaling</a>
+<a class="tenon-pill" href="/guide/deployment/docker">TenonAdmin.Caching.Redis Scaling</a>
 <a class="tenon-pill" href="/components/">Standalone Vue Packages (ProTable / IconPicker)</a>
 </div>
 </div>

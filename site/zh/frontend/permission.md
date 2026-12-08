@@ -155,6 +155,8 @@ TenonAdmin 不维护第二套抽象权限标识，权限码直接就是规范化
 
 [![在角色权限树中同时检查菜单与接口权限](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
 
+如果需要在用户、角色与权限之间双向反查，或并排比对多个角色的差异并批量保存，可在权限视图（`/system/permission-insight`）与角色对比矩阵中操作，详见[权限视图与角色对比矩阵](/zh/guide/permission-insight)。
+
 ### 登录态与权限态分离
 
 模板将登录信息与授权信息拆在两个 Pinia store 中，持久化策略各不相同：

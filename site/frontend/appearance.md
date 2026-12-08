@@ -120,6 +120,15 @@ Detailed props and usage examples for each built-in component live in its direct
 
 For the standalone `ProTable` and `IconPicker` npm packages, see [Vue Standalone Component Packages](/components/).
 
+### Image Upload and Rich Text Notes
+
+`ImageUpload`, `RichTextEditor`, and `RichTextView` are built for air-gapped deployments and strict XSS safety. Keep four usage boundaries in mind:
+
+- **Offline and SVG rejection**: Both the Canvas cropper and TipTap 3 rich-text editor run locally with zero external CDN requests, and image uploads reject `.svg` files by default.
+- **Signed URLs instead of inline base64**: Selecting, pasting, or dropping images in `RichTextEditor` uploads through `fileApi.upload` and inserts signed `viewUrl` links rather than inline base64 blobs.
+- **Always render via `RichTextView`**: Display stored HTML only through `RichTextView` (backed by DOMPurify plus an allowlist DOM-tree sanitizer) rather than raw `v-html`. Keep announcements on `MarkdownEditor` / `MarkdownView`.
+- **Canvas cropping and KeepAlive cleanup**: `ImageUpload` crops via HTML5 Canvas with `image/png` output by default (matching backend extension rules), supports lightbox navigation and drag/button reordering, and clamps or resets transient crop state on KeepAlive deactivation and resize.
+
 ## Verification Checklist
 
 1. **Theme switching**: in the settings drawer, cycle through light mode, dark mode, accent presets, and compact density; verify custom-styled regions match Naive UI buttons and modals, and that text and borders stay legible in dark mode.

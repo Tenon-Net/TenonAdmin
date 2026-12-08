@@ -200,7 +200,7 @@ For regular users to call the new endpoints, add a menu entry and grant permissi
    - Set **Path** to `/sample/doc`
    - Set **Component** to `sample/doc/index` (relative frontend view path without `.vue` or `.tsx`)
    - Select `GET:/api/v1/sample/doc` as the permission route
-2. To control individual buttons, add "Button" child nodes under that menu bound to `POST:/api/v1/sample/doc`, `PUT:/api/v1/sample/doc/{id}`, and `DELETE:/api/v1/sample/doc/{id}`.
+2. To create button permissions in bulk or individually, open **Import Unmounted Routes** from the Menu Management toolbar (or **Batch Add from Routes** inside a page's Button Manager). The tool compares `GET:/api/v1/sys/menu/routes` against the current menu tree, groups endpoints by route prefix, suggests button titles and target pages, and submits through `POST /api/v1/sys/menu/batch-add` (seed `Id = 165`) inside one transaction—falling back to sequential per-item creation if only single-add permission is granted. Only "Menu" page nodes are offered as targets so imported buttons remain visible in Role Management, and sort values are normalized to non-negative integers. You can still add "Button" child nodes manually for `POST:/api/v1/sample/doc`, `PUT:/api/v1/sample/doc/{id}`, and `DELETE:/api/v1/sample/doc/{id}`.
 3. Open **Role Management**, assign those menu and button permissions to a test role, and set the role's data scope (for example, "Own Org Only"). Permission changes take effect immediately.
 4. Sign in with two regular accounts belonging to different organizations under that role and confirm that neither can see, rename, or delete the other's documents. Never validate permissions solely with a super administrator account, as it skips role permission checks.
 
@@ -278,6 +278,11 @@ Follow these ID ranges when assigning fixed seed IDs:
 | Large 18–19 digit integers | Runtime Snowflake ID range—do not use in seeds to avoid primary key collisions |
 
 When adding new seed rows later, continue incrementing from the highest ID ever used for that entity. Never reuse a previously deleted seed ID, or upgrading existing databases can collide with legacy rows.
+
+Once catalogs, pages, and buttons are arranged in **Menu Management**, click **Export Seed Code** on the toolbar (or **Export Subtree Seed** in row actions) to generate a compilable `ISeedData<SysMenu>` C# class directly from the live tree:
+
+- **ID strategy and Snowflake floor guard**: Choose between preserving valid consumer seed IDs (preventing drift on re-exports) or renumbering sequentially from a custom start ID (`>= 1000`, `TenonSeedIds.ConsumerMin`); allocation fails fast before reaching the backend's dynamic Snowflake ID floor.
+- **Self-contained subtrees and keyword escaping**: When exporting a subtree whose custom parent was excluded, the generator promotes it to `ParentId = 0` with its inherited `ModuleId` so fresh databases never receive dangling parent references. Reserved C# keywords in namespace or class names are automatically `@`-escaped, ready to copy or download as `.cs` and register with `TryAddEnumerable`.
 
 ::: warning Seed ID collisions fail fast at startup
 At startup, `DatabaseInitializer` validates all seed IDs for each entity. If it finds duplicate IDs, values inside the reserved `1–999` framework range, or out-of-range values, the application refuses to start and logs the exact seed class and ID so you can fix it immediately.

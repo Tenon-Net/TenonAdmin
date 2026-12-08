@@ -24,6 +24,7 @@ const enGuideSidebar = [
   {
     text: 'Common Capabilities',
     items: [
+      { text: 'Permission Insight & Role Matrix', link: '/guide/permission-insight' },
       { text: 'Excel Import & Export', link: '/guide/import-export' },
       { text: 'Object Storage (S3 / OSS / MinIO)', link: '/guide/object-storage' },
       { text: 'Scheduled Jobs', link: '/guide/scheduled-jobs' },
@@ -232,6 +233,7 @@ const zhGuideSidebar = [
   {
     text: '常用业务能力',
     items: [
+      { text: '权限视图与角色对比矩阵', link: '/zh/guide/permission-insight' },
       { text: 'Excel 导入与导出', link: '/zh/guide/import-export' },
       { text: '对象存储（S3 / OSS / MinIO）', link: '/zh/guide/object-storage' },
       { text: '定时任务', link: '/zh/guide/scheduled-jobs' },

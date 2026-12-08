@@ -153,6 +153,8 @@ Endpoint permission codes map one-to-one to backend route templates using `{HTTP
 
 [![Role permissions configuration UI](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
 
+For three-way permission tracing, anomaly checks, and side-by-side matrix updates, see [Permission Insight & Role Matrix](/guide/permission-insight).
+
 After implementing a new feature, verify it with two regular test roles—one granted the menu and endpoint permissions, and one without them:
 
 1. Sign in with the authorized account and confirm that the menu, toolbar buttons, and row actions appear and work.

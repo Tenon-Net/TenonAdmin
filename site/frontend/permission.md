@@ -155,6 +155,8 @@ Route parameter placeholders such as `{id}` must match the backend controller ro
 
 [![Check both menu and API permissions in the role permission tree](/screenshots/role-permissions.png)](/screenshots/role-permissions.png)
 
+For three-way lookup across users, roles, and permissions, or side-by-side matrix editing, see [Permission Insight & Role Matrix](/guide/permission-insight).
+
 ### Separating Auth Session from Permission State
 
 The template splits authentication state and authorization state into two Pinia stores with different persistence policies:

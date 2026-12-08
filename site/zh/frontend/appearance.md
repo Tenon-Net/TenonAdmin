@@ -120,6 +120,15 @@ import AppIcon from '@/components/AppIcon.vue'
 
 列表表格组件 `ProTable` 与图标选择器 `IconPicker` 已拆分为独立 npm 包，完整用法见 [Vue 独立组件包概览](/zh/components/)。
 
+### 图片上传与富文本接入要点
+
+`ImageUpload`、`RichTextEditor` 与 `RichTextView` 开箱即兼容内网离线与 XSS 防护约定，接入表单或详情页时注意四点限制：
+
+- **离线零外网与 SVG 拦截**：裁剪弹窗与 TipTap 3 富文本编辑器全部本地运行，不依赖外部 CDN；两者默认拒绝上传 `.svg` 文件，防止内嵌脚本风险。
+- **签名直链替代 Base64**：富文本选图、粘贴或拖拽上传图片时自动走 `fileApi.upload` 并回填签名访问地址 `viewUrl`，不在正文里写入 inline base64。
+- **通过 `RichTextView` 安全渲染**：回显富文本 HTML 时始终使用 `RichTextView`（内置 DOMPurify 与白名单 DOM 树净化），不要在业务页面直接写裸 `v-html`；公告类纯 Markdown 场景继续使用 `MarkdownEditor` / `MarkdownView`。
+- **Canvas 裁剪与状态清理**：`ImageUpload` 使用原生 HTML5 Canvas 裁剪并默认输出 `image/png`（匹配内核上传后缀白名单），支持灯箱前后翻页与拖拽或按钮排序，并在路由切换或窗口缩放时自动重钳制与清理状态。
+
 ## 改动后的验收清单
 
 1. **主题切换**：在设置抽屉依次切换亮色、暗色、不同主色和紧凑密度，确认手写样式区域与 Naive UI 按钮、弹窗配色一致，暗色下文字与边框清晰可读。

@@ -126,6 +126,15 @@ import { AppIcon } from '@/components/AppIcon'
 | `ImportWizard` | `components/ImportWizard.tsx` | Four-step Excel import wizard (upload → column mapping → editable preview and inline fixes → import summary) with duplicate warnings and cell-level error highlights. |
 | `ExportColumnsModal` | `components/ExportColumnsModal.tsx` | Column-selection modal for Excel exports that downloads files using the selected columns and active query filters. |
 
+### Image Upload and Rich Text Notes
+
+`ImageUpload`, `RichTextEditor`, and `RichTextView` ship with offline asset handling and XSS protection built in. Follow four integration boundaries when wiring them into pages:
+
+- **Offline and SVG blocking**: The Canvas crop modal and TipTap 3 editor require zero external CDNs, and uploads reject `.svg` files by default.
+- **Signed URLs instead of inline base64**: Picker, paste, and drag-and-drop image uploads go through `fileApi.upload` to embed signed `viewUrl` links (never inline base64), and empty paragraphs normalize to `''`.
+- **Always render through `RichTextView`**: Render stored HTML with `RichTextView` (DOMPurify plus an allowlist DOM-tree sanitizer) rather than raw `dangerouslySetInnerHTML`. Keep Markdown announcements on `MarkdownEditor` / `MarkdownView`.
+- **Avatar mode and KeepAlive cleanup**: `ImageUpload` defaults to `image/png` Canvas output to satisfy backend upload allowlists, supports circular avatar forms via `shape="circle"`, and cleans up crop state on `KeepAliveOutlet` deactivation or window resize.
+
 ### Common Custom Hooks
 
 | Hook | Path | Use Cases and Key Usage |
