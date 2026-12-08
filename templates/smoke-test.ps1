@@ -175,7 +175,7 @@ try {
         }
 
         # All optional modules stay opt-in: the default scaffold must not carry satellite packages or generated helpers.
-        if ($csproj -match 'TenonAdmin\.(Workflow|Excel|Caching\.Redis|Storage\.S3|Email\.MailKit|Integration)' -or
+        if ($csproj -match 'TenonAdmin\.(Workflow|Excel|Caching\.Redis|Storage\.S3|Email\.MailKit|Observability\.OpenTelemetry|Alerting\.Webhook|Sms|Integration)' -or
             (Test-Path (Join-Path $out 'Integrations')) -or
             (Test-Path (Join-Path $out 'init-frontend.mjs'))) {
             throw 'FAILED: the default scaffold references optional satellite packages or contains Integrations/ or init-frontend.mjs; all optional modules must stay opt-in.'
@@ -261,7 +261,7 @@ try {
 
         # Full combination: all optional backend satellites + Vue frontend initializer.
         Write-Host "== scaffold tenon-app full combo -> $fullOut"
-        dotnet new tenon-app -n $fullName -o $fullOut --workflow --excel --redis --s3 --mailkit --integration --frontend vue
+        dotnet new tenon-app -n $fullName -o $fullOut --workflow --excel --redis --s3 --mailkit --otel --alerting --sms --integration --frontend vue
         Check 'dotnet new (full combo) + automatic restore'
         $fullCsproj = Get-Content (Join-Path $fullOut "$fullName.csproj") -Raw
         foreach ($pkg in @(
@@ -271,6 +271,9 @@ try {
             'TenonAdmin.Caching.Redis',
             'TenonAdmin.Storage.S3',
             'TenonAdmin.Email.MailKit',
+            'TenonAdmin.Observability.OpenTelemetry',
+            'TenonAdmin.Alerting.Webhook',
+            'TenonAdmin.Sms',
             'TenonAdmin.Integration'
         )) {
             if ($fullCsproj -notmatch [regex]::Escape("Include=`"$pkg`" Version=`"$ver`"")) {

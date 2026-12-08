@@ -33,6 +33,18 @@
     <!-- MailKit SMTP 邮件发送通道(支持 STARTTLS 与 465 隐式 TLS)。 -->
     <PackageReference Include="TenonAdmin.Email.MailKit" Version="TENON_PKG_VERSION" />
 <!--#endif -->
+<!--#if (otel) -->
+    <!-- OpenTelemetry 链路追踪与运行指标可观测性卫星包。 -->
+    <PackageReference Include="TenonAdmin.Observability.OpenTelemetry" Version="TENON_PKG_VERSION" />
+<!--#endif -->
+<!--#if (alerting) -->
+    <!-- 群机器人 Webhook 告警卫星包(企业微信 / 钉钉 / 飞书)。 -->
+    <PackageReference Include="TenonAdmin.Alerting.Webhook" Version="TENON_PKG_VERSION" />
+<!--#endif -->
+<!--#if (sms) -->
+    <!-- 真实短信验证码通道卫星包(阿里云 / 腾讯云)。 -->
+    <PackageReference Include="TenonAdmin.Sms" Version="TENON_PKG_VERSION" />
+<!--#endif -->
 <!--#if (integration) -->
     <!-- 第三方接入:开放接口、普通第三方调用与可靠投递(Integrations/ 下是示例)。 -->
     <PackageReference Include="TenonAdmin.Integration" Version="TENON_PKG_VERSION" />

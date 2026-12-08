@@ -65,6 +65,24 @@
       "defaultValue": "false",
       "description": "为 true 时接入 MailKit 邮件发送通道(TenonAdmin.Email.MailKit),支持 STARTTLS 与 465 隐式 TLS。"
     },
+    "otel": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "为 true 时接入 OpenTelemetry 可观测性卫星包(TenonAdmin.Observability.OpenTelemetry);默认 Enabled=false 保持零配置运行。"
+    },
+    "alerting": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "为 true 时接入群机器人告警卫星包(TenonAdmin.Alerting.Webhook,企业微信/钉钉/飞书);默认 Enabled=false 保持零配置运行。"
+    },
+    "sms": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "为 true 时接入真实短信卫星包(TenonAdmin.Sms,阿里云/腾讯云);默认 Provider=None 时仍沿用内核日志通道。"
+    },
     "frontend": {
       "type": "parameter",
       "datatype": "choice",

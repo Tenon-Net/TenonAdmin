@@ -43,6 +43,9 @@ dotnet run
 - `--redis`：Redis 分布式缓存（`TenonAdmin.Caching.Redis`，默认 `Provider=Memory`，在 `appsettings.json` 切换 `Redis` 后生效）
 - `--s3`：S3 兼容对象存储（`TenonAdmin.Storage.S3`，默认 `Provider=Local`，切至 `S3` 并通过环境变量注入 AK/SK 后生效）
 - `--mailkit`：MailKit 邮件发送通道（`TenonAdmin.Email.MailKit`，`Host` 留空时仅写日志）
+- `--otel`：OpenTelemetry 可观测性（`TenonAdmin.Observability.OpenTelemetry`，默认 `Enabled=false`，开启后对接 OTLP/Console）
+- `--alerting`：群机器人 Webhook 告警（`TenonAdmin.Alerting.Webhook`，支持企业微信 / 钉钉 / 飞书群机器人推送任务 Panic 与集成投递告警）
+- `--sms`：真实短信验证码通道（`TenonAdmin.Sms`，支持阿里云 ACS3 与腾讯云 TC3，默认 `Provider=None` 沿用日志通道）
 - `--integration`：第三方系统接入（`TenonAdmin.Integration` + `Integrations/` 开放接口/出站调用/可靠投递示例，见 `Integrations/README.md`）
 - `--frontend vue|react`：生成 `init-frontend.mjs` 一键拉取版本匹配的 Vue 3 (`web/`) 或 React 19 (`web-react/`) 前端项目（`TenonApp.csproj` 已自动排除 `./web/**`）
 

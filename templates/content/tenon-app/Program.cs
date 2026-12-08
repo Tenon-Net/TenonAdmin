@@ -1,4 +1,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+#if (alerting)
+using TenonAdmin.Alerting.Webhook;
+#endif
 using TenonAdmin.AspNetCore;
 #if (redis)
 using TenonAdmin.Caching.Redis;
@@ -11,6 +14,12 @@ using TenonAdmin.Excel;
 #endif
 #if (integration)
 using TenonAdmin.Integration;
+#endif
+#if (otel)
+using TenonAdmin.Observability.OpenTelemetry;
+#endif
+#if (sms)
+using TenonAdmin.Sms;
 #endif
 #if (s3)
 using TenonAdmin.Storage.S3;
@@ -45,6 +54,21 @@ builder.Services.AddTenonAdminExcel();
 #if (mailkit)
 // 可选卫星包 MailKit SMTP 通道(须在 AddTenonAdmin 之前调用;Host 留空时仅写开发日志)。
 builder.Services.AddTenonAdminMailKit();
+
+#endif
+#if (sms)
+// 可选卫星包真实短信通道(须在 AddTenonAdmin 之前调用才赢 TryAdd;Provider=None 时沿用内核日志通道)。
+builder.Services.AddTenonAdminSms(builder.Configuration);
+
+#endif
+#if (alerting)
+// 可选卫星包群机器人 Webhook 告警(企微 / 钉钉 / 飞书;Enabled=false 时为空操作)。
+builder.Services.AddTenonAdminWebhookAlerting(builder.Configuration);
+
+#endif
+#if (otel)
+// 可选卫星包 OpenTelemetry 可观测性(Enabled=false 时为空操作)。
+builder.Services.AddTenonAdminOpenTelemetry(builder.Configuration);
 
 #endif
 #if (workflow)
