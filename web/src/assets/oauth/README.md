@@ -9,6 +9,7 @@
 | `wechat.svg` 或 `wechat.png` | 个人微信 |
 | `wecom.svg` 或 `wecom.png` | 企业微信 |
 | `dingtalk.svg` 或 `dingtalk.png` | 钉钉 |
+| `feishu.svg` 或 `feishu.png` | 飞书 |
 | `github.svg` 或 `github.png` | GitHub |
 | `gitee.svg` 或 `gitee.png` | Gitee |
 | `qq.svg` 或 `qq.png` | QQ |

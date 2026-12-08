@@ -12,10 +12,12 @@ describe('buildConfigProviderRows', () => {
     const rows = buildConfigProviderRows([
       { code: 'github', displayName: 'GH', enabled: true },
       { code: 'wecom', displayName: '企微', enabled: false },
+      { code: 'feishu', displayName: '飞书SSO', enabled: true },
     ])
     const gh = rows.find((r) => r.code === 'github')!
     const wx = rows.find((r) => r.code === 'wechat')!
     const wc = rows.find((r) => r.code === 'wecom')!
+    const fs = rows.find((r) => r.code === 'feishu')!
     expect(gh.registered).toBe(true)
     expect(gh.enabled).toBe(true)
     expect(gh.displayName).toBe('GH')
@@ -23,6 +25,9 @@ describe('buildConfigProviderRows', () => {
     expect(wx.enabled).toBe(false)
     expect(wc.registered).toBe(true)
     expect(wc.enabled).toBe(false)
+    expect(fs.registered).toBe(true)
+    expect(fs.enabled).toBe(true)
+    expect(fs.displayName).toBe('飞书SSO')
   })
 
   it('appends extra registered codes after brands', () => {

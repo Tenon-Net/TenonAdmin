@@ -5,7 +5,7 @@
 export const SSO_VISIBLE_MAX = 4
 
 /** 预置精修品牌标的 provider code(大小写不敏感)。 */
-export const BRAND_CODES = ['github', 'wechat', 'wecom', 'dingtalk', 'gitee', 'qq'] as const
+export const BRAND_CODES = ['github', 'wechat', 'wecom', 'dingtalk', 'feishu', 'gitee', 'qq'] as const
 export type BrandCode = (typeof BRAND_CODES)[number]
 
 const BRAND_SET = new Set<string>(BRAND_CODES)
@@ -15,6 +15,7 @@ export const BRAND_DISPLAY_NAMES: Record<BrandCode, string> = {
   wechat: '微信',
   wecom: '企业微信',
   dingtalk: '钉钉',
+  feishu: '飞书',
   gitee: 'Gitee',
   qq: 'QQ',
 }

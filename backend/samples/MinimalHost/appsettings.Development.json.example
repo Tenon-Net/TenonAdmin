@@ -45,6 +45,12 @@
         "AppId": "",
         "AppSecret": "",
         "DisplayName": "微信"
+      },
+      "Feishu": {
+        "_note": "飞书开放平台 OAuth2 登录;填 AppId+AppSecret 即启用。国际版(Lark)可覆盖 AuthorizeEndpoint (https://accounts.larksuite.com/open-apis/authen/v1/authorize) 与 ApiBaseUrl (https://open.larksuite.com)。",
+        "AppId": "",
+        "AppSecret": "",
+        "DisplayName": "飞书"
       }
     }
   }

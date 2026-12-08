@@ -64,11 +64,13 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 2. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**
    - `TenonAdmin.Core` 提供纯 BCL `TenonDiagnostics`（`ActivitySource` + `Meter`，零三方依赖），已在 SqlSugar 慢 SQL / SQL 错误、后台定时任务 `JobExecutor`、工作流 `WorkflowEngine` / `WfNodeExecutionDispatcher` 与集成出站 `OutboundHttpInvoker` 完成埋点（遵循 OTel 安全默认，仅采集低基数 Tag 与异常类型，不向 Span/指标导出原始 SQL 语句或参数值）；
    - 卫星包提供 `AddTenonAdminOpenTelemetry` 与 `TenonAdmin:Observability` 配置（默认 `Enabled=false` 保持零配置体验；支持 OTLP gRPC / HttpProtobuf 端点规整、采样率、健康端点 `ExcludePaths` 过滤、Console 排查导出、`AdditionalSources` / `AdditionalMeters` 与 `IOpenTelemetryResourceEnricher` 扩展点）。
+3. **`TenonAdmin.Auth.Feishu` 飞书外部登录卫星包**
+   - 纯 BCL `HttpClient` 实现 `IExternalAuthProvider`（`Code = "feishu"`），遵循飞书 OAuth2 授权码流程（`/open-apis/authen/v2/oauth/token` + `/open-apis/authen/v1/user_info`，优先 `union_id` 并回退 `open_id`，支持国际版 Lark `AuthorizeEndpoint` / `ApiBaseUrl` 覆盖及全异常映射至 `ErrorCode.OAuthExchangeFailed`）；
+   - 配套 `ConfigSeed` 开关 `sys.externalauth.feishu.enabled`、`MinimalHost` 示例配置及双前端 `oauthBrand` / `BrandIcon` / `feishu.svg` 独立品牌图标与单测。
 
 ### 待补齐能力
 
-1. **飞书外部登录与群机器人告警 / 真实短信卫星包**
-   - 外部登录在企微、钉钉、微信、GitHub 之外补齐 **`TenonAdmin.Auth.Feishu`**；
+1. **群机器人告警与真实短信卫星包（`ISmsSender`）**
    - 提供轻量 Webhook 告警实现（企微/钉钉/飞书群机器人，接入定时任务 `Panic` 告警与集成 `IDeliveryAlertSink`），以及阿里云/腾讯云 `ISmsSender` 可选包。
 
 ---
@@ -96,7 +98,7 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 ### 推荐优先级（Next Top 1）
 
-1. **飞书外部登录（`TenonAdmin.Auth.Feishu`）与群机器人告警 / 短信卫星包**：补齐国内协同通知与外部身份生态。
+1. **群机器人 Webhook 告警与短信卫星包（`ISmsSender`）**：补齐国内协同告警通知与真实短信通道。
 
 ### 继续坚持不做的边界（避免复杂度回潮）
 

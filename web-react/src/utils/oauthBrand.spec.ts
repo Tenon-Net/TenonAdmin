@@ -39,6 +39,7 @@ describe('resolveProviderIcon / isIconifyName (I-A)', () => {
     expect(resolveProviderIcon('GitHub', 'mdi:something')).toEqual({ kind: 'brand', code: 'github' })
     expect(resolveProviderIcon('wechat')).toEqual({ kind: 'brand', code: 'wechat' })
     expect(resolveProviderIcon('wecom')).toEqual({ kind: 'brand', code: 'wecom' })
+    expect(resolveProviderIcon('Feishu', 'ph:paper-plane')).toEqual({ kind: 'brand', code: 'feishu' })
   })
 
   it('accepts Iconify names only', () => {

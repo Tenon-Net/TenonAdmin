@@ -4,7 +4,7 @@
 
 ## 文件名
 
-`wechat` / `wecom` / `dingtalk` / `github` / `gitee` / `qq` 的 `.svg` 或 `.png`。
+`wechat` / `wecom` / `dingtalk` / `feishu` / `github` / `gitee` / `qq` 的 `.svg` 或 `.png`。
 
 ## 规格
 

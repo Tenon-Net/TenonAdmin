@@ -70,5 +70,6 @@ internal sealed class ConfigSeed : ISeedData<SysConfig>
         new SysConfig { Id = 32, ConfigKey = "sys.externalauth.dingtalk.enabled", ConfigValue = "true", Name = "钉钉-登录页显示", GroupCode = "externalauth", Sort = 71, Remark = "关闭后登录页不显示该按钮;authorize 同步拒绝" },
         new SysConfig { Id = 33, ConfigKey = "sys.externalauth.github.enabled", ConfigValue = "true", Name = "GitHub-登录页显示", GroupCode = "externalauth", Sort = 72, Remark = "关闭后登录页不显示该按钮;需已注册 Auth.GitHub 包" },
         new SysConfig { Id = 34, ConfigKey = "sys.externalauth.wechat.enabled", ConfigValue = "true", Name = "微信-登录页显示", GroupCode = "externalauth", Sort = 73, Remark = "个人微信开放平台;关闭后登录页不显示" },
+        new SysConfig { Id = 35, ConfigKey = "sys.externalauth.feishu.enabled", ConfigValue = "true", Name = "飞书-登录页显示", GroupCode = "externalauth", Sort = 74, Remark = "关闭后登录页不显示该按钮;需已注册 Auth.Feishu 包" },
     ];
 }

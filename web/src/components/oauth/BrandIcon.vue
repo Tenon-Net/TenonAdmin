@@ -64,6 +64,7 @@ const fallbackColor: Partial<Record<BrandCode, string>> = {
   wechat: '#07c160',
   wecom: '#2b7de9',
   dingtalk: '#0089ff',
+  feishu: '#3370ff',
   qq: '#12b7f5',
   gitee: '#c71d23',
 }
