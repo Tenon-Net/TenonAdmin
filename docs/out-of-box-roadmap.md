@@ -70,11 +70,12 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 4. **`TenonAdmin.Alerting.Webhook` 群机器人告警卫星包**
    - `TenonAdmin.Core` 提供纯契约 `IAlertSink` / `AlertMessage` / `AlertSeverity`，已打通定时任务连续失败转 Panic（无邮件收件人时同样触发）与集成投递 `AlertSinkDeliveryBridge` 出口；
    - 卫星包纯 BCL 实现企业微信 / 钉钉（HMAC-SHA256 URL 加签） / 飞书（HMAC-SHA256 签名）自定义群机器人推送，支持按级别、分类通配、自定义关键词、@人、企业微信 UTF-8 2048 字节安全截断及通道级故障隔离。
+5. **`TenonAdmin.Sms` 真实短信卫星包**
+   - 纯 BCL HTTP + V3 签名实现 `ISmsSender`（阿里云 Dysmsapi `ACS3-HMAC-SHA256` 与腾讯云 SMS `TC3-HMAC-SHA256`，零云厂商 SDK 依赖），支持按用途映射模板编码与 `DefaultTemplate*` 兜底、腾讯云 E.164 区号补齐、防日志/防追踪泄露，并在 `AddTenonAdmin()` 前调用 `AddTenonAdminSms` 即无感接管内核日志通道。
 
 ### 待补齐能力
 
-1. **真实短信卫星包（`ISmsSender`）**
-   - 提供阿里云 / 腾讯云 `ISmsSender` 可选卫星包（纯 BCL HTTP 签名实现，零云厂商重型 SDK 依赖）。
+- 本路线图规划的生产就绪卫星包已全部补齐；后续新增厂商通道按 `ISmsSender` / `IAlertSink` / `IExternalAuthProvider` 同模式按需扩展。
 
 ---
 
@@ -99,9 +100,9 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
 
 ## 五、下一步落地优先级与边界克制
 
-### 推荐优先级（Next Top 1）
+### 当前状态（路线图已全部落地）
 
-1. **真实短信卫星包（`ISmsSender`，阿里云 / 腾讯云）**：补齐国内登录短信加固与验证码免密登录通道。
+- 本轮盘点的权限与组织纵深、工程脚手架、生产就绪卫星包（S3 / OpenTelemetry / 飞书登录 / 群机器人告警 / 阿里云与腾讯云短信）及双前端通用业务组件（富文本 / 图片裁剪 / CopyText & SensitiveText / 离线省市区级联）已全部落地 `dev`。后续以实际消费者接入反馈驱动迭代。
 
 ### 继续坚持不做的边界（避免复杂度回潮）
 

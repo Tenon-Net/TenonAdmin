@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\src\TenonAdmin.Email.MailKit\TenonAdmin.Email.MailKit.csproj" />
     <ProjectReference Include="..\..\src\TenonAdmin.Excel\TenonAdmin.Excel.csproj" />
     <ProjectReference Include="..\..\src\TenonAdmin.Observability.OpenTelemetry\TenonAdmin.Observability.OpenTelemetry.csproj" />
+    <ProjectReference Include="..\..\src\TenonAdmin.Sms\TenonAdmin.Sms.csproj" />
     <ProjectReference Include="..\..\src\TenonAdmin.Storage.S3\TenonAdmin.Storage.S3.csproj" />
     <ProjectReference Include="..\..\src\TenonAdmin.Workflow\TenonAdmin.Workflow.csproj" />
     <ProjectReference Include="..\..\tools\ExpenseAiDecisionEval\ExpenseAiDecisionEval.csproj" />

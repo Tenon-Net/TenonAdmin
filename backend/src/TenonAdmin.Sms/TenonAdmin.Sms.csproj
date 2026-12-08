@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 可选卫星包:真实短信验证码发送（阿里云 Dysmsapi ACS3 V3 / 腾讯云 SMS TC3 V3）。
+       仅依赖 TenonAdmin.Core + Microsoft.*（纯 BCL HttpClient + HMAC-SHA256 签名，零云厂商 SDK）。 -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>TenonAdmin 短信发送可选包：纯 BCL 实现 ISmsSender（阿里云 V3 ACS3-HMAC-SHA256 / 腾讯云 V3 TC3-HMAC-SHA256），在 AddTenonAdmin() 前调用 AddTenonAdminSms 即接管内核日志通道。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TenonAdmin.Core\TenonAdmin.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" />
+    <PackageReference Include="Microsoft.Extensions.Http" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+</Project>
