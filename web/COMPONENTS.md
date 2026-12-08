@@ -61,6 +61,8 @@ tenon 内接入约定:
 | RichTextEditor / RichTextView | 所见即所得富文本编辑/只读展示(封 TipTap 3,纯离线);DOMPurify + 白名单树 XSS 消毒、空段落归一 `''`、`fileApi.upload` 插入签名直链 `viewUrl`、安全链接 Popover | `src/components/RichTextEditor/README.md` |
 | Chart(+ LineChart/PieChart) | ECharts 封装(封 vue-echarts);自动跟随明暗主题/accent、按需注册图种、自带 autoresize;预设传 data、BaseChart 传 option;工作台已落地 | `src/components/Chart/README.md` |
 | CodeBlock | 代码/JSON 只读展示;NCode + `hljs/lib/core` 按需注册(现仅 json),复制按钮 + 自动换行,配色随 Naive 主题;操作日志详情已落地 | `src/components/CodeBlock/README.md` |
+| CopyText | 行内可复制文本;支持 `copyValue` 覆盖、单行省略/等宽、点击 `@click.stop` 与剪贴板降级 | `src/components/CopyText/README.md` |
+| SensitiveText | 敏感字段受控脱敏/揭敏展示;未揭敏禁复制,支持权限门控异步审计揭敏/本地分类脱敏与自动隐藏;用户管理已落地 | `src/components/SensitiveText/README.md` |
 | DetailPage | 详情页外壳:返回 + 标题 + actions/body 插槽;`@back` 交父级(路由态关标签回列表 / 就地态清状态),补偿非菜单详情路由的空面包屑;配 `useTabTitle` 设动态标签标题。用法/骨架见 `skills/create-page-variant.md` 变体四 | `src/components/DetailPage/README.md` |
 | ImportWizard | 导入四步向导(`n-steps`):上传 → 列映射 → 预览改错(**裸 `n-data-table`**,可编辑+错误红底 tooltip)→ 结果;api 注入,用户管理已落地。**「已存在」(46010)按重复策略呈现**,不是硬错误 —— 判定在 `src/utils/importDup.ts` | `src/components/ImportWizard/README.md` |
 | ExportColumnsModal | 导出选列弹窗;默认按 `defaultSelected` 勾选,确认后父级带 **ProTable 当前筛选** 请求 blob 下载;用户管理 / 操作日志已落地 | `src/components/ExportColumnsModal/README.md` |

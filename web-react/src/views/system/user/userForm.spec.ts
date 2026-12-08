@@ -1,13 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import {
-  blankForm, buildRoleAssignments, canDelete, canEdit, canReset, canToggleEnabled, detailToForm, toAddInput, toUpdateInput,
+  blankForm, buildRoleAssignments, canDelete, canEdit, canReset, canRevealSensitive, canToggleEnabled,
+  detailToForm, toAddInput, toUpdateInput,
   type UserForm,
 } from './userForm'
 import type { UserDetail } from '@/types/api'
 
 const filled: UserForm = {
   account: 'alice', password: 's3cret', name: 'Alice', nickname: 'A', phone: '13800000000', email: 'a@b.com',
-  gender: 'M', enabled: true, forceTotp: true, totpEnabled: false, roleIds: [1, 2], roleExpiries: {},
+  gender: 'M', enabled: true, forceTotp: true, totpEnabled: false, sensitiveMasked: false,
+  roleIds: [1, 2], roleExpiries: {},
   orgId: 7, positionId: 3, directorId: 9, avatar: 'a.png',
 }
 
@@ -127,11 +129,30 @@ describe('行内动作判据:超管自锁保护', () => {
     expect(canToggleEnabled({ isSuperAdmin: false }, yes)).toBe(true)
     expect(canToggleEnabled({ isSuperAdmin: false }, no)).toBe(false)
   })
-  it('canEdit / canReset:超管可编辑/可重置(只看权限码,不受自锁保护)', () => {
+  it('canEdit / canReset / canRevealSensitive 看对应权限码', () => {
     expect(canEdit({ isSuperAdmin: true }, yes)).toBe(true)
     expect(canReset({ isSuperAdmin: true }, yes)).toBe(true)
+    expect(canRevealSensitive(yes)).toBe(true)
     expect(canEdit({ isSuperAdmin: false }, no)).toBe(false)
     expect(canReset({ isSuperAdmin: false }, no)).toBe(false)
+    expect(canRevealSensitive(no)).toBe(false)
+  })
+})
+
+describe('sensitiveMasked 回显与透传隔离', () => {
+  it('detailToForm 回显 sensitiveMasked 且 toUpdateInput 置 preserveSensitiveFields=true 并清空掩码回传', () => {
+    expect(blankForm().sensitiveMasked).toBe(false)
+    const f = detailToForm({
+      id: 1, account: 'bob', name: 'Bob', phone: '138****8000', email: 'al***@example.com',
+      enabled: true, isSuperAdmin: false, roleIds: [], sensitiveMasked: true,
+    })
+    expect(f.sensitiveMasked).toBe(true)
+    const input = toUpdateInput(f)
+    expect('sensitiveMasked' in input).toBe(false)
+    expect(input.preserveSensitiveFields).toBe(true)
+    expect(input.phone).toBeNull()
+    expect(input.email).toBeNull()
+    expect(toUpdateInput({ ...f, sensitiveMasked: false, phone: '13900139000' }).preserveSensitiveFields).toBe(false)
   })
 })
 

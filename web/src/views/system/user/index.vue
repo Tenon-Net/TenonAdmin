@@ -10,6 +10,7 @@ import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pr
 import AppIcon from '@/components/AppIcon.vue'
 import StatusSwitch from '@/components/StatusSwitch/index.vue'
 import DictTag from '@/components/DictTag/index.vue'
+import SensitiveText from '@/components/SensitiveText/index.vue'
 import ImportWizard, { type ImportWizardApi } from '@/components/ImportWizard/index.vue'
 import ExportColumnsModal from '@/components/ExportColumnsModal/index.vue'
 import UserFormModal from './components/UserFormModal.vue'
@@ -189,7 +190,29 @@ const columns: ProTableColumn<UserItem>[] = [
   },
   { key: 'account', title: () => t('user.account'), search: true, sorter: true },
   { key: 'name', title: () => t('user.name'), search: true },
-  { key: 'phone', title: () => t('user.phone'), render: (r) => r.phone || '—' },
+  {
+    key: 'phone',
+    title: () => t('user.phone'),
+    render: (r) =>
+      h(SensitiveText, {
+        key: `phone-${String(r.id)}`,
+        value: r.phone,
+        canReveal: authStore.hasPerm('GET:/api/v1/sys/user/{id}/sensitive'),
+        reveal: async () => (await userApi.revealSensitive(r.id)).phone,
+      }),
+  },
+  {
+    key: 'email',
+    title: () => t('user.email'),
+    hideInTable: true, // 次要敏感列:默认隐藏收窄整表,可在列设置开启并受审计揭敏
+    render: (r) =>
+      h(SensitiveText, {
+        key: `email-${String(r.id)}`,
+        value: r.email,
+        canReveal: authStore.hasPerm('GET:/api/v1/sys/user/{id}/sensitive'),
+        reveal: async () => (await userApi.revealSensitive(r.id)).email,
+      }),
+  },
   {
     key: 'gender',
     title: () => t('user.gender'),

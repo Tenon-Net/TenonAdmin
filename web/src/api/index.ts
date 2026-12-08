@@ -1,7 +1,7 @@
 import { client } from './client'
 import type { components } from './schema'
 import { fileNameFromContentDisposition } from '@/utils/download'
-import type { AddUserInput, AddUserOutput, ApiId, ChunkInitOutput, ConfigInput, CronPreviewOutput, DashboardSummary, DataScopeType, DictItem, DictItemInput, DictTypeInput, DuplicateStrategy, FileUploadOutput, ImportCommitResult, ImportPreview, ImportRow, InsightUserItem, JobDashboard, JobHandlersOutput, JobInput, LoginOutput, MenuPermissionTrace, ModuleInput, ModuleRow, MyModulesOutput, MySessionItem, NoticeMineItem, NoticePublishInput, OnlineSessionItem, OrgInput, PagedList, PermissionInsightOverview, PermissionRouteItem, PositionInput, RoleCopyInput, RoleInput, RolePermissionTrace, ServerInfoOutput, SetRoleMenusBatchItem, SysConfig, SysDictItem, SysDictType, SysExceptionLog, SysFile, SysJob, SysJobLog, SysLoginLog, SysNotice, SysOpLog, SysOrg, SysPosition, SysRole, SysRoleDataScope, UpdateUserInput, UserDetail, UserItem, UserPermissionTrace, UserProfile } from '@/types/api'
+import type { AddUserInput, AddUserOutput, ApiId, ChunkInitOutput, ConfigInput, CronPreviewOutput, DashboardSummary, DataScopeType, DictItem, DictItemInput, DictTypeInput, DuplicateStrategy, FileUploadOutput, ImportCommitResult, ImportPreview, ImportRow, InsightUserItem, JobDashboard, JobHandlersOutput, JobInput, LoginOutput, MenuPermissionTrace, ModuleInput, ModuleRow, MyModulesOutput, MySessionItem, NoticeMineItem, NoticePublishInput, OnlineSessionItem, OrgInput, PagedList, PermissionInsightOverview, PermissionRouteItem, PositionInput, RoleCopyInput, RoleInput, RolePermissionTrace, ServerInfoOutput, SetRoleMenusBatchItem, SysConfig, SysDictItem, SysDictType, SysExceptionLog, SysFile, SysJob, SysJobLog, SysLoginLog, SysNotice, SysOpLog, SysOrg, SysPosition, SysRole, SysRoleDataScope, UpdateUserInput, UserDetail, UserItem, UserPermissionTrace, UserProfile, UserSensitiveOutput } from '@/types/api'
 import type { MenuInput, MenuNode, MenuTreeNode } from '@/types/menu'
 
 /** 业务错误(含后端 code / msgKey);视图 catch 后经 translateError 展示。 */
@@ -320,6 +320,8 @@ export const userApi = {
       .then((r) => toPage<UserItem>(r)),
   /** 用户详情(含 roleIds,编辑回显 + 提交时原样带回避免清空角色)。 */
   detail: (id: ApiId) => client.GET('/api/v1/sys/user/{id}', { params: { path: { id } } }).then((r) => unwrap<UserDetail>(r)),
+  /** 按需查看单个用户的敏感信息明文(手机号/邮箱);受独立权限码门控并记入操作日志。 */
+  revealSensitive: (id: ApiId) => client.GET('/api/v1/sys/user/{id}/sensitive', { params: { path: { id } } }).then((r) => unwrap<UserSensitiveOutput>(r)),
   /** 新增用户;返回新 Id + 实际生效的初始口令(留空 password 时后端随机生成,不接住就没人知道这个号的密码)。 */
   add: (body: AddUserInput) => client.POST('/api/v1/sys/user', { body }).then((r) => unwrap<AddUserOutput>(r)),
   update: (id: ApiId, body: UpdateUserInput) =>

@@ -33,11 +33,19 @@ public class UserController(
     public async Task<Result<PagedList<UserItem>>> Page([FromQuery] UserPageInput input) =>
         Result<PagedList<UserItem>>.Ok(await users.PageAsync(input));
 
-    /// <summary>用户详情(含角色 Id)</summary>
+    /// <summary>用户详情(含角色 Id；有敏权时返回明文联系方式，记入操作日志防绕过审计)</summary>
     [HttpGet("{id}")]
     [RolePermission]
+    [OperationLog("查看用户详情")]
     public async Task<Result<UserDetail>> Get(long id) =>
         Result<UserDetail>.Ok(await users.GetAsync(id));
+
+    /// <summary>按需查看单个用户的敏感字段明文（手机号、邮箱）；独立权限码门控并强制记入操作日志。</summary>
+    [HttpGet("{id}/sensitive")]
+    [RolePermission]
+    [OperationLog("查看用户敏感信息")]
+    public async Task<Result<UserSensitiveOutput>> RevealSensitive(long id) =>
+        Result<UserSensitiveOutput>.Ok(await users.GetSensitiveAsync(id));
 
     /// <summary>新增用户,返回新用户 Id + 实际生效的初始口令(留空口令时由系统随机生成,不回传则无人知晓)</summary>
     [HttpPost]

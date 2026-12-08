@@ -43,12 +43,23 @@ const initial = (name?: string | null) => (name || '?').slice(0, 1)
 const show = shallowRef(false)
 const formRef = useTemplateRef<FormInst | null>('formRef')
 const editingId = shallowRef<ApiId | null>(null)
+const sensitiveMasked = shallowRef(false)
 const rules: FormRules = {
   account: { required: true, whitespace: true, message: () => t('user.accountRequired'), trigger: ['input', 'blur'] },
   name: { required: true, whitespace: true, message: () => t('user.nameRequired'), trigger: ['input', 'blur'] },
-  // 手机/邮箱选填,填了才校验格式(前端信任边界;后端存自由字符串)
-  phone: { validator: (_r, v: string) => !v || /^1[3-9]\d{9}$/.test(v), message: () => t('user.phoneInvalid'), trigger: ['input', 'blur'] },
-  email: { validator: (_r, v: string) => !v || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v), message: () => t('user.emailInvalid'), trigger: ['input', 'blur'] },
+  // 手机/邮箱选填,填了才校验格式(前端信任边界;后端存自由字符串);脱敏只读回显时跳过格式校验以便保存其余字段
+  phone: {
+    validator: (_r, v: string) =>
+      (editingId.value !== null && sensitiveMasked.value) || !v || /^1[3-9]\d{9}$/.test(v),
+    message: () => t('user.phoneInvalid'),
+    trigger: ['input', 'blur'],
+  },
+  email: {
+    validator: (_r, v: string) =>
+      (editingId.value !== null && sensitiveMasked.value) || !v || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v),
+    message: () => t('user.emailInvalid'),
+    trigger: ['input', 'blur'],
+  },
 }
 interface UserForm {
   account: string
@@ -99,6 +110,7 @@ function setRoleExpiry(key: string, ts: number | null) {
 
 function openAdd() {
   editingId.value = null
+  sensitiveMasked.value = false
   Object.assign(form, blank())
   resetRoleExpiries()
   show.value = true
@@ -108,6 +120,7 @@ async function openEdit(r: UserItem) {
   try {
     const d = await userApi.detail(r.id)
     editingId.value = r.id
+    sensitiveMasked.value = Boolean(d.sensitiveMasked)
     Object.assign(form, {
       account: d.account, password: '', name: d.name,
       nickname: d.nickname ?? '', phone: d.phone ?? '', email: d.email ?? '',
@@ -147,10 +160,13 @@ async function save() {
     } else {
       const body: UpdateUserInput = {
         name: form.name,
-        nickname: form.nickname || null, phone: form.phone || null, email: form.email || null,
+        nickname: form.nickname || null,
+        phone: sensitiveMasked.value ? null : form.phone || null,
+        email: sensitiveMasked.value ? null : form.email || null,
         gender: form.gender, avatar: form.avatar,
         orgId: form.orgId, positionId: form.positionId, directorId: form.directorId, enabled: form.enabled,
         forceTotp: form.forceTotp,
+        preserveSensitiveFields: sensitiveMasked.value,
         roleIds: form.roleIds,
         roleAssignments,
       }
@@ -194,11 +210,19 @@ async function save() {
         <n-form-item-gi :label="t('user.gender')">
           <DictSelect v-model:value="form.gender" type-code="gender" clearable :placeholder="t('user.genderPlaceholder')" />
         </n-form-item-gi>
-        <n-form-item-gi :label="t('user.phone')" path="phone">
-          <n-input v-model:value="form.phone" :placeholder="t('user.phonePlaceholder')" />
+        <n-form-item-gi
+          :label="t('user.phone')"
+          path="phone"
+          :feedback="editingId !== null && sensitiveMasked ? t('user.sensitiveMaskedHint') : undefined"
+        >
+          <n-input v-model:value="form.phone" :disabled="editingId !== null && sensitiveMasked" :placeholder="t('user.phonePlaceholder')" />
         </n-form-item-gi>
-        <n-form-item-gi :label="t('user.email')" path="email">
-          <n-input v-model:value="form.email" :placeholder="t('user.emailPlaceholder')" />
+        <n-form-item-gi
+          :label="t('user.email')"
+          path="email"
+          :feedback="editingId !== null && sensitiveMasked ? t('user.sensitiveMaskedHint') : undefined"
+        >
+          <n-input v-model:value="form.email" :disabled="editingId !== null && sensitiveMasked" :placeholder="t('user.emailPlaceholder')" />
         </n-form-item-gi>
         <n-form-item-gi :label="t('user.org')">
           <OrgTreeSelect v-model:value="form.orgId" :placeholder="t('user.orgPlaceholder')" />

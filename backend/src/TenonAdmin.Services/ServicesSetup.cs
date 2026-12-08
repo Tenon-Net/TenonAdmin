@@ -33,6 +33,9 @@ public static class ServicesSetup
         // 密码哈希:PBKDF2 默认实现,无状态 → Singleton;用户可前置注册替换(§5.2)
         services.TryAddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
 
+        // 敏感字段展示脱敏器:无状态 → Singleton;消费方可在 AddTenonAdmin() 前注册自定义脱敏规则
+        services.TryAddSingleton<ISensitiveFieldMasker, DefaultSensitiveFieldMasker>();
+
         // 安全档访问器(Level3 Profile):部署配置只读,Singleton
         services.TryAddSingleton<ISecurityProfileAccessor, SecurityProfileAccessor>();
 

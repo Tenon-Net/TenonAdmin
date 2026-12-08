@@ -64,6 +64,7 @@ internal sealed class DefaultMenuSeed : ISeedData<SysMenu>
         new SysMenu { Id = 128, ParentId = 15, Type = MenuType.Button, Title = "用户-导入错误报告", Permission = "POST:/api/v1/sys/user/import/error-report", Sort = 19, Enabled = true },
         new SysMenu { Id = 129, ParentId = 15, Type = MenuType.Button, Title = "用户-导入提交",   Permission = "POST:/api/v1/sys/user/import/commit",       Sort = 20, Enabled = true },
         new SysMenu { Id = 130, ParentId = 15, Type = MenuType.Button, Title = "用户-导出",       Permission = "GET:/api/v1/sys/user/export",               Sort = 21, Enabled = true },
+        new SysMenu { Id = 167, ParentId = 15, Type = MenuType.Button, Title = "用户-查看敏感信息", Permission = "GET:/api/v1/sys/user/{id}/sensitive", Sort = 22, Enabled = true },
 
         // 角色管理页(SysRoleController:CRUD + 授菜单权限 + 配数据范围)。
         // 授权抽屉读菜单树复用菜单管理页的「菜单-树」锚点(Id=41);授菜单/数据范围锚点 Id 3/4 归此页。

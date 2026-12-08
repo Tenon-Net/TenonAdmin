@@ -23,6 +23,10 @@ public interface IUserService
     /// <summary>取用户详情(含角色 Id 集合);不存在抛 <see cref="ErrorCode.UserNotFound"/></summary>
     Task<UserDetail> GetAsync(long id);
 
+    /// <summary>按需获取单个用户的敏感字段明文（手机号、邮箱）；受权限与机构数据范围约束，调用记入操作日志。</summary>
+    Task<UserSensitiveOutput> GetSensitiveAsync(long id) =>
+        throw new NotSupportedException($"IUserService implementation {GetType().Name} does not implement GetSensitiveAsync.");
+
     /// <summary>
     /// 新增用户(账号唯一;分配初始角色)。返回新用户 Id + <b>实际生效的初始口令明文</b>——
     /// 口令留空时由系统随机生成,不回传就没人知道这个号的密码(见 <see cref="AddUserOutput"/>)。

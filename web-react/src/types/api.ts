@@ -466,6 +466,7 @@ export interface UpdateUserInput {
   directorId?: ApiId | null
   enabled: boolean
   forceTotp?: boolean
+  preserveSensitiveFields?: boolean
   roleIds: ApiId[]
   roleAssignments?: UserRoleAssignment[] | null
 }
@@ -489,7 +490,15 @@ export interface UserDetail {
   totpEnabled?: boolean
   roleIds: ApiId[]
   roleAssignments?: UserRoleAssignment[]
+  sensitiveMasked?: boolean
   createTime?: string
+}
+
+/** 用户敏感字段明文出参(按需受审计揭敏返回)。 */
+export interface UserSensitiveOutput {
+  id: ApiId
+  phone?: string | null
+  email?: string | null
 }
 
 /** 通知类型(后端 NoticeType;存库 int,枚举值须与后端一致)。 */

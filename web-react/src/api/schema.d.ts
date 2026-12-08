@@ -6024,7 +6024,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 用户详情(含角色 Id) */
+        /** 用户详情(含角色 Id；有敏权时返回明文联系方式，记入操作日志防绕过审计) */
         get: {
             parameters: {
                 query?: never;
@@ -6106,6 +6106,46 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sys/user/{id}/sensitive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按需查看单个用户的敏感字段明文（手机号、邮箱）；独立权限码门控并强制记入操作日志。 */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number | string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfUserSensitiveOutput"];
+                        "application/json": components["schemas"]["ResultOfUserSensitiveOutput"];
+                        "text/json": components["schemas"]["ResultOfUserSensitiveOutput"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -13966,6 +14006,27 @@ export interface components {
          *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
          *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
          */
+        ResultOfUserSensitiveOutput: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["UserSensitiveOutput"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
         ResultOfWfDefinitionDetailOutput: {
             /**
              * Format: int32
@@ -15007,6 +15068,8 @@ export interface components {
             enabled?: boolean;
             /** @description 管理员显式强制 TOTP(只能加严;关断不解除超管/高敏自动强制)。 */
             forceTotp?: boolean;
+            /** @description 为 true 时保留库中原有手机号与邮箱不变（供前端脱敏只读表单防竞态误覆盖）。 */
+            preserveSensitiveFields?: boolean;
             roleIds?: (number | string)[];
             /** @description 可选带有效期角色分配列表；提供时优先于 IReadOnlyCollection&lt;long&gt; UpdateUserInput.RoleIds 生效。 */
             roleAssignments?: null | components["schemas"]["UserRoleAssignment"][];
@@ -15016,6 +15079,8 @@ export interface components {
             roleIds?: (number | string)[];
             /** @description 当前生效的角色分配明细（含可选临时授权到期时间 `ExpiresAt`）。 */
             roleAssignments?: components["schemas"]["UserRoleAssignment"][];
+            /** @description 当前详情中的手机号/邮箱是否已脱敏（调用方缺少查看敏感信息权限时为 true）。 */
+            sensitiveMasked?: boolean;
             /** Format: int64 */
             id: number | string;
             account: string;
@@ -15138,6 +15203,13 @@ export interface components {
              * @description 授权到期时间（UTC，可空；null 表示永久有效）
              */
             expiresAt?: null | string;
+        };
+        /** @description 用户敏感信息明文出参（仅由受审计的独立揭敏端点按需返回）。 */
+        UserSensitiveOutput: {
+            /** Format: int64 */
+            id: number | string;
+            phone?: null | string;
+            email?: null | string;
         };
         WfActorStatus: number;
         WfAdminForceTransferInput: {

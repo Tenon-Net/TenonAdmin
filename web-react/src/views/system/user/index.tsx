@@ -13,6 +13,7 @@ import type { ProColumns } from '@ant-design/pro-components'
 import { Can } from '@/components/Can'
 import { FormContainer } from '@/components/FormContainer'
 import { ImageUpload } from '@/components/ImageUpload'
+import { SensitiveText } from '@/components/SensitiveText'
 import { StatusSwitch } from '@/components/StatusSwitch'
 import { DictSelect } from '@/components/DictSelect'
 import { DictTag } from '@/components/DictTag'
@@ -28,12 +29,12 @@ import { translateError } from '@/utils/error'
 import { triggerBlobDownload } from '@/utils/download'
 import type { ApiId, ExportColumnDef, SysOrg, UserItem } from '@/types/api'
 import {
-  blankForm, canDelete, canEdit, canReset, canToggleEnabled, detailToForm, roleIdKey, toAddInput, toUpdateInput,
+  blankForm, canDelete, canEdit, canReset, canRevealSensitive, canToggleEnabled, detailToForm, roleIdKey, toAddInput, toUpdateInput,
   type UserForm,
 } from './userForm'
 
-/** 弹窗表单里有编辑控件的字段；avatar 与 roleExpiries 经受控 state 管理，save 时并回。 */
-type EditableFields = Omit<UserForm, 'avatar' | 'roleExpiries'>
+/** 弹窗表单里有编辑控件的字段；avatar、roleExpiries 与 sensitiveMasked 经受控 state 管理，save 时并回。 */
+type EditableFields = Omit<UserForm, 'avatar' | 'roleExpiries' | 'sensitiveMasked'>
 
 export default function UserPage() {
   const { t } = useTranslation()
@@ -179,6 +180,7 @@ export default function UserPage() {
   // 头像现有上传控件,升级为受控 state(开弹窗同步、上传写回、save 并入 full)。存 viewUrl 签名直链,不存 id/storagePath。
   const [avatar, setAvatar] = useState<string | null>(null)
   const [roleExpiries, setRoleExpiries] = useState<Record<string, string | null>>({})
+  const [sensitiveMasked, setSensitiveMasked] = useState(false)
   const watchedName = Form.useWatch('name', form) // 头像占位字母跟随姓名
   const watchedRoleIds = Form.useWatch('roleIds', form)
   const roleLabelMap = useMemo(() => {
@@ -202,6 +204,7 @@ export default function UserPage() {
     const b = blankForm()
     setAvatar(b.avatar)
     setRoleExpiries(b.roleExpiries)
+    setSensitiveMasked(false)
     form.setFieldsValue(b)
     setOpen(true)
   }
@@ -212,6 +215,7 @@ export default function UserPage() {
         const f = detailToForm(await userApi.detail(r.id))
         setAvatar(f.avatar)
         setRoleExpiries(f.roleExpiries)
+        setSensitiveMasked(f.sensitiveMasked)
         form.setFieldsValue(f)
         setEditingId(r.id)
         setOpen(true)
@@ -229,7 +233,7 @@ export default function UserPage() {
   const save = async () => {
     const v = await form.validateFields() // 校验失败抛 → FormContainer 不关
     // v 含除头像与有效期外的全部字段;blankForm 补默认(编辑态 password 无控件)、受控 state 最后并入。
-    const full: UserForm = { ...blankForm(), ...v, avatar, roleExpiries }
+    const full: UserForm = { ...blankForm(), ...v, avatar, roleExpiries, sensitiveMasked }
     try {
       if (editingId === null) {
         const out = await userApi.add(toAddInput(full))
@@ -305,7 +309,35 @@ export default function UserPage() {
     () => [
       { title: t('user.account'), dataIndex: 'account', sorter: true, ellipsis: true },
       { title: t('user.name'), dataIndex: 'name' },
-      { title: t('user.phone'), dataIndex: 'phone', search: false, render: (_, r) => r.phone || '—' },
+      {
+        title: t('user.phone'),
+        dataIndex: 'phone',
+        search: false,
+        render: (_, r) => (
+          <SensitiveText
+            key={`phone-${String(r.id)}`}
+            resetKey={String(r.id)}
+            value={r.phone}
+            canReveal={canRevealSensitive(has)}
+            reveal={async () => (await userApi.revealSensitive(r.id)).phone}
+          />
+        ),
+      },
+      {
+        title: t('user.email'),
+        dataIndex: 'email',
+        search: false,
+        hideInTable: true,
+        render: (_, r) => (
+          <SensitiveText
+            key={`email-${String(r.id)}`}
+            resetKey={String(r.id)}
+            value={r.email}
+            canReveal={canRevealSensitive(has)}
+            reveal={async () => (await userApi.revealSensitive(r.id)).email}
+          />
+        ),
+      },
       { title: t('user.gender'), dataIndex: 'gender', search: false, width: 80, render: (_, r) => <DictTag typeCode="gender" value={r.gender} /> },
       {
         title: t('common.status'), dataIndex: 'enabled', search: false, width: 90,
@@ -462,18 +494,30 @@ export default function UserPage() {
             </Col>
             <Col xs={24} sm={12}>
               <Form.Item
-                name="phone" label={t('user.phone')}
-                rules={[{ validator: (_, v: string) => (!v || /^1[3-9]\d{9}$/.test(v) ? Promise.resolve() : Promise.reject(new Error(t('user.phoneInvalid')))) }]}
+                name="phone"
+                label={t('user.phone')}
+                extra={editingId !== null && sensitiveMasked ? t('user.sensitiveMaskedHint') : undefined}
+                rules={
+                  editingId !== null && sensitiveMasked
+                    ? []
+                    : [{ validator: (_, v: string) => (!v || /^1[3-9]\d{9}$/.test(v) ? Promise.resolve() : Promise.reject(new Error(t('user.phoneInvalid')))) }]
+                }
               >
-                <Input placeholder={t('user.phonePlaceholder')} />
+                <Input disabled={editingId !== null && sensitiveMasked} placeholder={t('user.phonePlaceholder')} />
               </Form.Item>
             </Col>
             <Col xs={24} sm={12}>
               <Form.Item
-                name="email" label={t('user.email')}
-                rules={[{ validator: (_, v: string) => (!v || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) ? Promise.resolve() : Promise.reject(new Error(t('user.emailInvalid')))) }]}
+                name="email"
+                label={t('user.email')}
+                extra={editingId !== null && sensitiveMasked ? t('user.sensitiveMaskedHint') : undefined}
+                rules={
+                  editingId !== null && sensitiveMasked
+                    ? []
+                    : [{ validator: (_, v: string) => (!v || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) ? Promise.resolve() : Promise.reject(new Error(t('user.emailInvalid')))) }]
+                }
               >
-                <Input placeholder={t('user.emailPlaceholder')} />
+                <Input disabled={editingId !== null && sensitiveMasked} placeholder={t('user.emailPlaceholder')} />
               </Form.Item>
             </Col>
             <Col xs={24} sm={12}>

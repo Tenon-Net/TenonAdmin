@@ -71,6 +71,17 @@ public record UserDetail : UserItem
 
     /// <summary>当前生效的角色分配明细（含可选临时授权到期时间 <c>ExpiresAt</c>）。</summary>
     public IReadOnlyList<UserRoleAssignment> RoleAssignments { get; init; } = [];
+
+    /// <summary>当前详情中的手机号/邮箱是否已脱敏（调用方缺少查看敏感信息权限时为 true）。</summary>
+    public bool SensitiveMasked { get; init; }
+}
+
+/// <summary>用户敏感信息明文出参（仅由受审计的独立揭敏端点按需返回）。</summary>
+public record UserSensitiveOutput
+{
+    public required long Id { get; init; }
+    public string? Phone { get; init; }
+    public string? Email { get; init; }
 }
 
 /// <summary>新增用户入参</summary>
@@ -147,6 +158,9 @@ public record UpdateUserInput
 
     /// <summary>管理员显式强制 TOTP(只能加严;关断不解除超管/高敏自动强制)。</summary>
     public bool ForceTotp { get; init; }
+
+    /// <summary>为 true 时保留库中原有手机号与邮箱不变（供前端脱敏只读表单防竞态误覆盖）。</summary>
+    public bool PreserveSensitiveFields { get; init; }
 
     public IReadOnlyCollection<long> RoleIds { get; init; } = [];
 

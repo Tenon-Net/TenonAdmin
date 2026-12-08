@@ -35,8 +35,14 @@ public class UserService(
     IAvatarUrlValidator? avatarValidator = null,
     // QA08:数据范围(非超管只能管理范围内机构的用户)+ 当前用户上下文
     IDataScopeContext? dataScope = null,
-    ICurrentUser? currentUser = null) : IUserService
+    ICurrentUser? currentUser = null,
+    // 敏感字段脱敏与按需查看权限校验:尾随可选参数,消费者子类省略也能编译
+    ISensitiveFieldMasker? sensitiveMasker = null,
+    IPermissionProvider? permissionProvider = null) : IUserService
 {
+    /// <summary>查看用户明文手机号/邮箱所需权限码。</summary>
+    public const string REVEAL_SENSITIVE_PERMISSION = "GET:/api/v1/sys/user/{id}/sensitive";
+
     // 生成随机初始口令的字符集:去掉易混字符(0/O、1/l/I),含大小写+数字+符号。
     private const string PASSWORD_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%^&*";
 
@@ -45,6 +51,28 @@ public class UserService(
     private DateTime UtcNow => (time ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     private AdminExcelOptions Excel => excel ?? new AdminExcelOptions();
+    private ISensitiveFieldMasker Masker => sensitiveMasker ?? DefaultSensitiveFieldMasker.Instance;
+
+    /// <summary>
+    /// 当前调用方是否允许直接读取用户明文敏感字段（详情/导出/编辑覆盖判别）。
+    /// 未登录上下文（纯服务单测）与超管放行；已登录非超管需显式持有揭敏权限码（无提供者时 fail-closed）。
+    /// </summary>
+    protected virtual async Task<bool> CanViewSensitiveAsync()
+    {
+        if (currentUser is null || !currentUser.IsAuthenticated || currentUser.IsSuperAdmin)
+            return true;
+        if (permissionProvider is null || currentUser.UserId is not long uid)
+            return false;
+        var codes = await permissionProvider.GetPermissionCodesAsync(uid);
+        return codes.Contains(REVEAL_SENSITIVE_PERMISSION, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>对列表/导出行中的手机号和邮箱按默认规则脱敏。</summary>
+    protected virtual UserItem MaskUserItem(UserItem item) => item with
+    {
+        Phone = Masker.Mask(item.Phone, SensitiveMaskKind.Phone),
+        Email = Masker.Mask(item.Email, SensitiveMaskKind.Email),
+    };
 
     /// <summary>
     /// 解析初始口令:显式给定 → 用之;否则用配置的默认口令;都没有 → 密码学随机强口令(安全默认,不落公开常量)。
@@ -66,12 +94,14 @@ public class UserService(
             return new PagedList<UserItem> { Current = input.Current, Size = input.Size, Total = 0, Items = [] };
 
         var page = await BuildListQuery(input, holders).ToPagedListAsync(input.Current, input.Size);
+        var filled = await FillOrgPositionNamesAsync(page.Items);
+        // 列表默认一律返回脱敏手机号与邮箱（含超管），防批量截屏/拖库；需要查看单人明文走审计端点 GetSensitiveAsync。
         return new PagedList<UserItem>
         {
             Current = page.Current,
             Size = page.Size,
             Total = page.Total,
-            Items = await FillOrgPositionNamesAsync(page.Items),
+            Items = filled.Select(MaskUserItem).ToList(),
         };
     }
 
@@ -86,7 +116,9 @@ public class UserService(
         var max = Excel.MaxExportRows;
         var items = await BuildListQuery(input, holders).Take(max + 1).ToListAsync();
         AdminException.ThrowIf(items.Count > max, ErrorCode.ExportRowLimitExceeded);
-        return await FillOrgPositionNamesAsync(items);
+        var filled = await FillOrgPositionNamesAsync(items);
+        var canViewSensitive = await CanViewSensitiveAsync();
+        return canViewSensitive ? filled : filled.Select(MaskUserItem).ToList();
     }
 
     /// <summary>
@@ -215,14 +247,15 @@ public class UserService(
                 ExpiresAt = expiryByRole.GetValueOrDefault(rid),
             })
             .ToList();
+        var canViewSensitive = await CanViewSensitiveAsync();
         return new UserDetail
         {
             Id = u!.Id,
             Account = u.Account,
             Name = u.Name,
             Nickname = u.Nickname,
-            Phone = u.Phone,
-            Email = u.Email,
+            Phone = canViewSensitive ? u.Phone : Masker.Mask(u.Phone, SensitiveMaskKind.Phone),
+            Email = canViewSensitive ? u.Email : Masker.Mask(u.Email, SensitiveMaskKind.Email),
             Gender = u.Gender,
             Avatar = u.Avatar,
             OrgId = u.OrgId,
@@ -235,6 +268,21 @@ public class UserService(
             CreateTime = u.CreateTime,
             RoleIds = effectiveRoleIds,
             RoleAssignments = assignments,
+            SensitiveMasked = !canViewSensitive,
+        };
+    }
+
+    /// <inheritdoc />
+    public virtual async Task<UserSensitiveOutput> GetSensitiveAsync(long id)
+    {
+        var u = await users.GetByIdAsync(id);
+        AdminException.ThrowIf(u is null, ErrorCode.UserNotFound);
+        ValidateUserInScope(u!);
+        return new UserSensitiveOutput
+        {
+            Id = u!.Id,
+            Phone = u.Phone,
+            Email = u.Email,
         };
     }
 
@@ -304,11 +352,17 @@ public class UserService(
             avatarValidator is not null && !avatarValidator.IsValid(input.Avatar),
             ErrorCode.AvatarUrlInvalid);
 
+        var canViewSensitive = await CanViewSensitiveAsync();
         // 只改资料字段;Account/Password/IsSuperAdmin 原样保留(整行更新时未改动即不变)
+        // 若显式标记 PreserveSensitiveFields（脱敏只读编辑态）则始终保留原手机号/邮箱，即使编辑期间目标号码或权限发生变化也不会误覆盖；
+        // 对未传该标记但缺少揭敏权的 API 调用，仍按当前值脱敏回显比对兜底保留。
         user.Name = input.Name;
         user.Nickname = input.Nickname;
-        user.Phone = input.Phone;
-        user.Email = input.Email;
+        if (!input.PreserveSensitiveFields)
+        {
+            user.Phone = PreserveMaskedEcho(user.Phone, input.Phone, SensitiveMaskKind.Phone, canViewSensitive);
+            user.Email = PreserveMaskedEcho(user.Email, input.Email, SensitiveMaskKind.Email, canViewSensitive);
+        }
         user.Gender = input.Gender;
         user.Avatar = input.Avatar;
         user.OrgId = input.OrgId;
@@ -481,6 +535,21 @@ public class UserService(
         }
 
         await rbac.SetUserRoleAssignmentsAsync(userId, valid);
+    }
+
+    private string? PreserveMaskedEcho(
+        string? existing,
+        string? incoming,
+        SensitiveMaskKind kind,
+        bool canViewSensitive)
+    {
+        if (!canViewSensitive && !string.IsNullOrEmpty(existing))
+        {
+            var masked = Masker.Mask(existing, kind);
+            if (string.Equals(incoming, masked, StringComparison.Ordinal))
+                return existing;
+        }
+        return incoming;
     }
 
     protected virtual async Task InTransactionAsync(Func<Task> work)

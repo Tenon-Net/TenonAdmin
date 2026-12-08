@@ -23,6 +23,8 @@ export interface UserForm {
   forceTotp: boolean
   /** 只读回显;不写入 Update 入参 */
   totpEnabled: boolean
+  /** 详情中的手机号/邮箱是否已脱敏(只读回显,不写入 Update 入参) */
+  sensitiveMasked: boolean
   roleIds: ApiId[]
   /** 按 String(roleId) 记录可选 UTC 到期时间（ISO 字符串或 null）；save 时裁剪为当前所选 roleIds 并转为 roleAssignments */
   roleExpiries: Record<string, string | null>
@@ -35,7 +37,8 @@ export interface UserForm {
 
 export const blankForm = (): UserForm => ({
   account: '', password: '', name: '', nickname: '', phone: '', email: '',
-  gender: null, enabled: true, forceTotp: false, totpEnabled: false, roleIds: [], roleExpiries: {},
+  gender: null, enabled: true, forceTotp: false, totpEnabled: false, sensitiveMasked: false,
+  roleIds: [], roleExpiries: {},
   orgId: null, positionId: null, directorId: null, avatar: null,
 })
 
@@ -75,6 +78,7 @@ export function detailToForm(d: UserDetail): UserForm {
     enabled: d.enabled,
     forceTotp: !!d.forceTotp,
     totpEnabled: !!d.totpEnabled,
+    sensitiveMasked: !!d.sensitiveMasked,
     roleIds: d.roleIds ?? [],
     roleExpiries: hydrateRoleExpiries(d.roleAssignments),
     orgId: d.orgId ?? null,
@@ -110,13 +114,13 @@ export function toAddInput(f: UserForm): AddUserInput {
   }
 }
 
-/** 更新入参(全量替换):所有可写字段一并回送,缺一个就被后端置空。 */
+/** 更新入参(全量替换):所有可写字段一并回送,缺一个就被后端置空;脱敏只读态显式传 preserveSensitiveFields=true 保留原联系方式。 */
 export function toUpdateInput(f: UserForm): UpdateUserInput {
   return {
     name: f.name,
     nickname: f.nickname || null,
-    phone: f.phone || null,
-    email: f.email || null,
+    phone: f.sensitiveMasked ? null : f.phone || null,
+    email: f.sensitiveMasked ? null : f.email || null,
     gender: f.gender,
     avatar: f.avatar,
     orgId: f.orgId,
@@ -124,6 +128,7 @@ export function toUpdateInput(f: UserForm): UpdateUserInput {
     directorId: f.directorId,
     enabled: f.enabled,
     forceTotp: f.forceTotp,
+    preserveSensitiveFields: f.sensitiveMasked,
     roleIds: f.roleIds,
     roleAssignments: buildRoleAssignments(f.roleIds, f.roleExpiries),
   }
@@ -147,3 +152,7 @@ export const canDelete = (r: { isSuperAdmin: boolean }, has: (c: string) => bool
 /** 启停:超管行一律不可(自锁保护),叠加启停权限码。 */
 export const canToggleEnabled = (r: { isSuperAdmin: boolean }, has: (c: string) => boolean) =>
   !r.isSuperAdmin && has('PUT:/api/v1/sys/user/{id}/enabled')
+
+/** 列表/详情敏感字段按需揭敏权限判据。 */
+export const canRevealSensitive = (has: (c: string) => boolean) =>
+  has('GET:/api/v1/sys/user/{id}/sensitive')
