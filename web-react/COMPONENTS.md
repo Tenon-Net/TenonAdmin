@@ -57,6 +57,7 @@
 | CronEditor | cron 表达式可视化编辑器(定时任务表单用,自包含于 `src/components/CronEditor/`) | `{value?, onChange?, previewCount?}`(受控;二者声明可选以便直接放进 antd `Form.Item`;previewCount 默认 5)。6 个段页签(秒/分/时/日/月/周),每段:每 · 区间 · 步长 · 指定值;日页签额外 L / L-n / nW / LW 专项,周页签额外 nL / n#m 专项;**日与周互斥**——一侧受限时另一侧自动落 `?`(后端日周同限拒 47003,互斥在 `cronParts.setSegment`)。「表达式」页签直填任意表达式;解析不进已知模式的段(名字/混合列表)显"自定义片段"提示,选模式即覆盖。底部预览防抖 400ms 调 `POST /sys/job/preview-cron`(任何登录用户可用)显示归一化 + 未来时刻;非法显后端 47003 文案;everySecondWarning 出"等效每秒执行"警告(不拦截)。段级解析/组装是纯函数(`cronParts.ts`,变异钉)。 |
 | ImportWizard | 导入四步向导(`Steps`):上传 → 列映射 → 预览改错(**裸 antd `Table`**,可编辑+错误红底 tooltip,勿塞 `DataTable`)→ 结果;api 注入,用户管理已落地。错误格底色用 `--color-danger-bg`(坑 12)。**「已存在」(46010)按重复策略呈现**(警示色 `--color-warning-bg`,不是硬错误)—— 判定在 `src/utils/importDup.ts`。 |
 | ExportColumnsModal | 导出选列弹窗;默认按 `defaultSelected` 勾选,确认后父级带 **当前筛选** 请求 blob 下载;用户管理 / 操作日志已落地。 |
+| RegionCascader | 省市区行政区划级联选择器(基于 `@vant/area-data`,`src/components/RegionCascader/`) | `{value?, onChange?, level?, changeOnSelect?, allowClear?, showSearch?, disabled?, placeholder?, separator?, expandTrigger?, options?, onError?}`。挂载时通过动态 `import()` 独立分包加载区划数据(内网离线可用、失败可重试);`level` 1/2/3 裁剪层级(默认 3),`showSearch` 支持中文名与 6 位区划编码检索,默认输出编码路径数组 `string[] \| null`;树构建与路径格式化辅助在 `src/utils/region.ts`。 |
 
 图标子集由 `npm run gen:icons` 扫描本模板源码生成，dev/build 会自动运行。新增后端菜单种子图标时同步维护本模板的 `scripts/icon-manifest.json`；源码和清单外的自定义图标按前缀加载完整离线集合。
 

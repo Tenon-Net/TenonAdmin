@@ -61,6 +61,12 @@ export default {
     addChecked: 'Add checked',
     clear: 'Clear',
   },
+  region: {
+    placeholder: 'Select province / city / district',
+    placeholderProvince: 'Select province',
+    placeholderCity: 'Select province / city',
+    loadFailed: 'Failed to load region data',
+  },
   app: {
     theme: 'Theme',
     dark: 'Dark',

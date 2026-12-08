@@ -8,6 +8,7 @@ export default {
     more: 'More',
     search: 'Search',
     reset: 'Reset',
+    retry: 'Retry',
     expandAll: 'Expand all',
     collapseAll: 'Collapse all',
     add: 'Add',
@@ -57,6 +58,12 @@ export default {
     added: 'Added',
     addChecked: 'Add checked',
     clear: 'Clear',
+  },
+  region: {
+    placeholder: 'Select province / city / district',
+    placeholderProvince: 'Select province',
+    placeholderCity: 'Select province / city',
+    loadFailed: 'Failed to load region data',
   },
   app: {
     theme: 'Theme',

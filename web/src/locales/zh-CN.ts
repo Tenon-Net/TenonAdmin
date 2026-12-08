@@ -51,6 +51,12 @@ export default {
     addChecked: '添加选中',
     clear: '清空',
   },
+  region: {
+    placeholder: '请选择省 / 市 / 区',
+    placeholderProvince: '请选择省份',
+    placeholderCity: '请选择省 / 市',
+    loadFailed: '行政区划数据加载失败',
+  },
   notFound: {
     desc: '页面不存在',
     back: '返回工作台',

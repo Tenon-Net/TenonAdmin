@@ -27,6 +27,7 @@
     "@tiptap/pm": "^3.35.1",
     "@tiptap/starter-kit": "^3.35.1",
     "@tiptap/vue-3": "^3.35.1",
+    "@vant/area-data": "^2.2.0",
     "@vueuse/core": "^14.4.0",
     "dompurify": "^3.5.1",
     "echarts": "^6.1.0",

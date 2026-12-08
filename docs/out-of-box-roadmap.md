@@ -84,22 +84,20 @@ TenonAdmin 目前在内核与卫星包层面已具备完整的权限与基础设
    - 双前端基于零第三方依赖 HTML5 Canvas 独立实现单图/多图卡片墙上传（拒绝 SVG）、拖拽/键盘/滑块/滚轮缩放旋转裁剪（兼容窄屏响应式尺寸、视口缩放即时重钳制与 KeepAlive 切页清理）、灯箱前后翻页预览及按钮/拖拽排序，并已在个人资料与用户管理表单的圆形头像上传中落地，完成无障碍焦点治理、单测及纳入 CI 的 Playwright 真浏览器 E2E 覆盖。
 3. **行内复制与敏感文本组件（`CopyText` / `SensitiveText`）**
    - 双前端各自独立实现 `utils/maskText`、`CopyText`（支持独立 `copyValue`、剪贴板降级兼容、阻塞冒泡与卸载定时器清理）及 `SensitiveText`（未揭敏态禁复制、支持权限门控的异步受审计揭敏与本地分类脱敏切换、自动隐藏与表格行复用在途失效守卫），均已补充单测并在双前端用户管理表与编辑表单落地。
+4. **省市区行政区划级联（`RegionCascader`）**
+   - 双前端各自独立基于 `@vant/area-data` 实现 `utils/region.ts` 与 `RegionCascader`，首次挂载时通过动态 `import()` 独立分包按需加载离线区划数据（兼顾首屏体积与气隙内网环境，支持失败重试与自定义 `options`），提供 1/2/3 级裁剪、汉字名称与 6 位区划编码模糊搜索及任意级选择（`changeOnSelect`），已补充工具单测、组件单测及双前端 `COMPONENTS.md` 索引。
 
-### 待补齐能力
-
-1. **省市区行政区划级联（`RegionCascader`）**
-   - 国内 B 端地址表单刚需，采用按需加载的离线 JSON 行政区划数据，兼顾气隙内网环境。
+> 截至目前，本节规划的 4 类通用业务前端组件已全部在双前端独立落地。
 
 ---
 
 ## 五、下一步落地优先级与边界克制
 
-### 推荐优先级（Next Top 4）
+### 推荐优先级（Next Top 3）
 
-1. **前端 `RegionCascader`**：补齐国内 B 端地址表单的按需离线省市区三级联动组件。
-2. **`dotnet new tenon-app` 多卫星包开关 / 全栈脚手架**：补齐 `--workflow` / `--excel` / `--redis` / `--s3` 与前端模板联动，压缩新用户的首次上手时间。
-3. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**：打通生产链路/慢 SQL 标准化导出。
-4. **飞书外部登录（`TenonAdmin.Auth.Feishu`）与群机器人告警 / 短信卫星包**：补齐国内协同通知与外部身份生态。
+1. **`dotnet new tenon-app` 多卫星包开关 / 全栈脚手架**：补齐 `--workflow` / `--excel` / `--redis` / `--s3` 与前端模板联动，压缩新用户的首次上手时间。
+2. **`TenonAdmin.Observability.OpenTelemetry` 可观测性卫星包**：打通生产链路/慢 SQL 标准化导出。
+3. **飞书外部登录（`TenonAdmin.Auth.Feishu`）与群机器人告警 / 短信卫星包**：补齐国内协同通知与外部身份生态。
 
 ### 继续坚持不做的边界（避免复杂度回潮）
 

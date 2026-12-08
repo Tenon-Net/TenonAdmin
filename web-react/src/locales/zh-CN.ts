@@ -9,6 +9,7 @@ export default {
     more: '更多',
     search: '查询',
     reset: '重置',
+    retry: '重试',
     expandAll: '展开全部',
     collapseAll: '折叠全部',
     add: '新增',
@@ -50,6 +51,12 @@ export default {
     added: '已选',
     addChecked: '添加选中',
     clear: '清空',
+  },
+  region: {
+    placeholder: '请选择省 / 市 / 区',
+    placeholderProvince: '请选择省份',
+    placeholderCity: '请选择省 / 市',
+    loadFailed: '行政区划数据加载失败',
   },
   notFound: {
     desc: '页面不存在',
