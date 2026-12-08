@@ -387,6 +387,26 @@ export interface RoleInput {
   isDelegatable?: boolean | null
 }
 
+/** 复制角色入参（后端 RoleCopyInput）。 */
+export interface RoleCopyInput {
+  name?: string | null
+  code?: string | null
+  copyMenus?: boolean
+  copyDataScope?: boolean
+}
+
+/** 用户-角色分配条目（支持可选 UTC 到期时间，null 表示永久有效）。 */
+export interface UserRoleAssignment {
+  roleId: ApiId
+  expiresAt?: string | null
+}
+
+/** 角色-用户分配条目（支持可选 UTC 到期时间，null 表示永久有效）。 */
+export interface RoleUserAssignment {
+  userId: ApiId
+  expiresAt?: string | null
+}
+
 /** 数据范围类型(后端 DataScopeType;存库为 int,枚举值须与后端一致)。 */
 export enum DataScopeType {
   All = 1,
@@ -421,6 +441,7 @@ export interface AddUserInput {
   /** 建号即强制 TOTP。 */
   forceTotp?: boolean
   roleIds: ApiId[]
+  roleAssignments?: UserRoleAssignment[] | null
 }
 
 /** 新增用户出参(后端 AddUserOutput):新 Id + 实际生效的初始口令明文——留空口令时是随机生成的,不展示给管理员就没人知道。 */
@@ -446,6 +467,7 @@ export interface UpdateUserInput {
   enabled: boolean
   forceTotp?: boolean
   roleIds: ApiId[]
+  roleAssignments?: UserRoleAssignment[] | null
 }
 
 /** 用户详情(后端 UserDetail;列表字段 + roleIds,编辑回显用)。 */
@@ -466,6 +488,7 @@ export interface UserDetail {
   forceTotp?: boolean
   totpEnabled?: boolean
   roleIds: ApiId[]
+  roleAssignments?: UserRoleAssignment[]
   createTime?: string
 }
 
@@ -838,6 +861,7 @@ export interface InsightUserRoleDetail {
   code: string
   enabled: boolean
   isDelegatable?: boolean | null
+  expiresAt?: string | null
   scopeType?: DataScopeType | null
   customOrgIds: ApiId[]
   grantedMenuIds: ApiId[]

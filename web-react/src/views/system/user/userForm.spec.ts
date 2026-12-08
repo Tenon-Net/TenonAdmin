@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import {
-  blankForm, canDelete, canEdit, canReset, canToggleEnabled, detailToForm, toAddInput, toUpdateInput,
+  blankForm, buildRoleAssignments, canDelete, canEdit, canReset, canToggleEnabled, detailToForm, toAddInput, toUpdateInput,
   type UserForm,
 } from './userForm'
 import type { UserDetail } from '@/types/api'
 
 const filled: UserForm = {
   account: 'alice', password: 's3cret', name: 'Alice', nickname: 'A', phone: '13800000000', email: 'a@b.com',
-  gender: 'M', enabled: true, forceTotp: true, totpEnabled: false, roleIds: [1, 2],
+  gender: 'M', enabled: true, forceTotp: true, totpEnabled: false, roleIds: [1, 2], roleExpiries: {},
   orgId: 7, positionId: 3, directorId: 9, avatar: 'a.png',
 }
 
@@ -75,6 +75,42 @@ describe('detailToForm 回显', () => {
   it('roleIds 缺省 → 空数组(不是 undefined)', () => {
     const f = detailToForm({ ...detail, roleIds: undefined as unknown as number[] })
     expect(f.roleIds).toEqual([])
+  })
+  it('roleAssignments 回显永久与临时授权，并保留大雪花字符串 Id', () => {
+    const bigId = '9007199254740993'
+    const f = detailToForm({
+      ...detail,
+      roleIds: [3, bigId],
+      roleAssignments: [
+        { roleId: 3, expiresAt: null },
+        { roleId: bigId, expiresAt: '2027-03-01T00:00:00.000Z' },
+      ],
+    })
+    expect(f.roleExpiries['3']).toBeNull()
+    expect(f.roleExpiries[bigId]).toBe('2027-03-01T00:00:00.000Z')
+  })
+})
+
+describe('buildRoleAssignments 临时角色分配裁剪与透传', () => {
+  it('剔除已取消勾选的角色残留期限，并同步写入 add / update 入参', () => {
+    const bigId = '9007199254740995'
+    const form: UserForm = {
+      ...filled,
+      roleIds: [1, bigId],
+      roleExpiries: { '1': null, [bigId]: '2027-08-01T08:00:00.000Z', '999': '2027-09-01T00:00:00.000Z' },
+    }
+    expect(buildRoleAssignments(form.roleIds, form.roleExpiries)).toEqual([
+      { roleId: 1, expiresAt: null },
+      { roleId: bigId, expiresAt: '2027-08-01T08:00:00.000Z' },
+    ])
+    expect(toAddInput(form).roleAssignments).toEqual([
+      { roleId: 1, expiresAt: null },
+      { roleId: bigId, expiresAt: '2027-08-01T08:00:00.000Z' },
+    ])
+    expect(toUpdateInput(form).roleAssignments).toEqual([
+      { roleId: 1, expiresAt: null },
+      { roleId: bigId, expiresAt: '2027-08-01T08:00:00.000Z' },
+    ])
   })
 })
 

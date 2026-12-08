@@ -84,7 +84,8 @@ public class MultiLeaderApproverProvider(IRepository<SysUser> users) : ApproverP
 /// <summary>角色下全体启用用户。<c>params.roleId</c> 或 <c>params.roleIds</c>。</summary>
 public class RoleApproverProvider(
     IRepository<SysUser> users,
-    IRepository<SysUserRole> userRoles) : ApproverProviderBase(users)
+    IRepository<SysUserRole> userRoles,
+    TimeProvider? timeProvider = null) : ApproverProviderBase(users)
 {
     public override string Key => ApproverProviderKeys.Role;
 
@@ -97,8 +98,9 @@ public class RoleApproverProvider(
         if (roleIds.Count == 0)
             return [];
 
+        var nowUtc = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var userIds = await userRoles.AsQueryable()
-            .Where(ur => roleIds.Contains(ur.RoleId))
+            .Where(ur => roleIds.Contains(ur.RoleId) && (ur.ExpiresAt == null || ur.ExpiresAt > nowUtc))
             .Select(ur => ur.UserId)
             .ToListAsync();
         return await FilterEnabledAsync(userIds, cancellationToken);

@@ -14,20 +14,26 @@ public class MenuService(
     IRepository<SysModule> modules,
     IRbacService rbac,
     ICacheProvider cache,
-    AdminCacheOptions cacheOptions) : IMenuService
+    AdminCacheOptions cacheOptions,
+    TimeProvider? timeProvider = null) : IMenuService
 {
+    private static readonly AsyncLocal<RoleExpiryHelper.ExpiryCapture?> CurrentExpiryCapture = new();
+
+    private DateTime NowUtc => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
     /// <summary>上溯 ParentId 链到根目录的最大步数(防断链/环)。菜单层级远小于此。</summary>
     private const int WalkGuard = 64;
 
     /// <summary>
-    /// 当前用户启用中的角色 Id。与 <see cref="RbacPermissionProvider"/> 同口径(停用角色不授码),
-    /// 门户模块/菜单树必须同样过滤,否则停用角色后接口 403、侧栏仍显示入口。
+    /// 当前用户启用中且未过期的角色 Id。与 <see cref="RbacPermissionProvider"/> 同口径(停用或过期角色不授码),
+    /// 门户模块/菜单树必须同样过滤,否则停用或到期后接口 403、侧栏仍显示入口。
     /// </summary>
-    protected virtual async Task<List<long>> ResolveEnabledRoleIdsAsync(long userId) =>
-        await userRoles.AsQueryable()
-            .InnerJoin<SysRole>((ur, r) => ur.RoleId == r.Id && r.Enabled)
-            .Where((ur, r) => ur.UserId == userId)
-            .Select((ur, r) => ur.RoleId).ToListAsync();
+    protected virtual async Task<List<long>> ResolveEnabledRoleIdsAsync(long userId)
+    {
+        var (roleIds, earliest) = await RoleExpiryHelper.GetActiveRolesSnapshotAsync(userRoles, userId, NowUtc);
+        RoleExpiryHelper.RecordCapturedExpiry(CurrentExpiryCapture, earliest);
+        return roleIds;
+    }
 
     // 门户缓存 TTL:仅作孤儿回收 + 直连改库的兜底(正确性由 CUD 自增 PortalGeneration 保证);复用权限缓存过期配置。
     private TimeSpan? PortalTtl => cacheOptions.PermissionMinutes > 0 ? TimeSpan.FromMinutes(cacheOptions.PermissionMinutes) : null;
@@ -43,8 +49,20 @@ public class MenuService(
         var cached = await cache.GetAsync<List<ModuleItem>>(key);
         if (cached is not null) return cached;                              // 命中(含缓存的空列表,与未缓存可区分)
 
-        var result = await ComputeMyModulesAsync(userId, isSuperAdmin);
-        await cache.SetAsync(key, result, PortalTtl);
+        if (isSuperAdmin)
+        {
+            var adminModules = await ComputeMyModulesAsync(userId, true);
+            await CachePortalEntryAsync(key, adminModules, true, null);
+            return adminModules;
+        }
+
+        var (result, earliest) = await RoleExpiryHelper.RunWithExpiryCaptureAsync(
+            CurrentExpiryCapture,
+            () => ComputeMyModulesAsync(userId, false),
+            userRoles,
+            userId,
+            NowUtc);
+        await CachePortalEntryAsync(key, result, false, earliest);
         return result;
     }
 
@@ -79,9 +97,33 @@ public class MenuService(
         var cached = await cache.GetAsync<List<MenuNode>>(key);
         if (cached is not null) return cached;
 
-        var result = await ComputeMyMenuTreeAsync(userId, isSuperAdmin, moduleId);
-        await cache.SetAsync(key, result, PortalTtl);
+        if (isSuperAdmin)
+        {
+            var adminTree = await ComputeMyMenuTreeAsync(userId, true, moduleId);
+            await CachePortalEntryAsync(key, adminTree, true, null);
+            return adminTree;
+        }
+
+        var (result, earliest) = await RoleExpiryHelper.RunWithExpiryCaptureAsync(
+            CurrentExpiryCapture,
+            () => ComputeMyMenuTreeAsync(userId, false, moduleId),
+            userRoles,
+            userId,
+            NowUtc);
+        await CachePortalEntryAsync(key, result, false, earliest);
         return result;
+    }
+
+    private async Task CachePortalEntryAsync<T>(string key, T value, bool isSuperAdmin, DateTime? earliestExpiryUtc)
+    {
+        if (isSuperAdmin)
+        {
+            await cache.SetAsync(key, value, PortalTtl);
+            return;
+        }
+        var ttl = RoleExpiryHelper.ClampTtl(PortalTtl, earliestExpiryUtc, NowUtc, out var shouldCache);
+        if (shouldCache)
+            await cache.SetAsync(key, value, ttl);
     }
 
     /// <summary>聚合查库计算用户在某模块下的菜单树(仅缓存未命中时执行)。</summary>

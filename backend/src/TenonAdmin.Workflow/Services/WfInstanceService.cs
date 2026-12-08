@@ -1127,9 +1127,10 @@ public class WfInstanceService(
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var nowUtc = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var ids = await userRoles.Db.Queryable<SysUserRole>()
             .InnerJoin<SysRole>((ur, r) => ur.RoleId == r.Id && r.Enabled)
-            .Where((ur, r) => ur.UserId == userId)
+            .Where((ur, r) => ur.UserId == userId && (ur.ExpiresAt == null || ur.ExpiresAt > nowUtc))
             .Select((ur, r) => ur.RoleId)
             .ToListAsync();
         return ids.ToHashSet();

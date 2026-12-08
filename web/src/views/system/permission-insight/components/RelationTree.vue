@@ -42,7 +42,21 @@ const emit = defineEmits<{
   openDetailModule: [moduleKey: string]
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+function formatExpiry(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return iso
+  return new Date(ms).toLocaleString(locale.value || undefined, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+}
 
 // 展开中的分支键集合（角色分支或模块分支）
 const expandedKeys = ref<Set<string>>(new Set())
@@ -110,6 +124,7 @@ interface UserRoleBranch {
   name: string
   code: string
   enabled: boolean
+  expiresAt?: string | null
   scopeType?: DataScopeType | null
   grantedCount: number
   modules: RoleMenuModuleBranch[]
@@ -125,6 +140,7 @@ const userRoleBranches = computed<UserRoleBranch[]>(() => {
     name: r.name,
     code: r.code,
     enabled: r.enabled,
+    expiresAt: r.expiresAt ?? null,
     scopeType: r.scopeType,
     grantedCount: countEffectiveRoleMenus(r.grantedMenuIds, enabledActionMenuIds.value),
     modules: buildRoleMenuGroups(
@@ -343,6 +359,9 @@ function goMenu(id: ApiId) {
                 </button>
                 <div class="role-node-right">
                   <n-tag size="tiny" :bordered="false">{{ scopeLabel(role.scopeType) }}</n-tag>
+                  <n-tag v-if="role.expiresAt" size="tiny" type="warning" :bordered="false">
+                    {{ t('permissionInsight.tempRoleUntil', { time: formatExpiry(role.expiresAt) }) }}
+                  </n-tag>
                   <n-tag v-if="!role.enabled" size="tiny" type="error" :bordered="false">
                     {{ t('permissionInsight.graph.disabled') }}
                   </n-tag>

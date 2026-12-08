@@ -68,6 +68,9 @@ public record UserItem
 public record UserDetail : UserItem
 {
     public IReadOnlyCollection<long> RoleIds { get; init; } = [];
+
+    /// <summary>当前生效的角色分配明细（含可选临时授权到期时间 <c>ExpiresAt</c>）。</summary>
+    public IReadOnlyList<UserRoleAssignment> RoleAssignments { get; init; } = [];
 }
 
 /// <summary>新增用户入参</summary>
@@ -95,6 +98,9 @@ public record AddUserInput
 
     /// <summary>初始分配的角色 Id 集合</summary>
     public IReadOnlyCollection<long> RoleIds { get; init; } = [];
+
+    /// <summary>可选带有效期角色分配列表；提供时优先于 <see cref="RoleIds"/> 生效。</summary>
+    public IReadOnlyCollection<UserRoleAssignment>? RoleAssignments { get; init; }
 }
 
 /// <summary>
@@ -143,4 +149,7 @@ public record UpdateUserInput
     public bool ForceTotp { get; init; }
 
     public IReadOnlyCollection<long> RoleIds { get; init; } = [];
+
+    /// <summary>可选带有效期角色分配列表；提供时优先于 <see cref="RoleIds"/> 生效。</summary>
+    public IReadOnlyCollection<UserRoleAssignment>? RoleAssignments { get; init; }
 }

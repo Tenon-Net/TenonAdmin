@@ -43,6 +43,7 @@ beforeEach(() => {
   confirmMock.mockImplementation(async (o: { action: () => Promise<unknown> }) => { await o.action(); return true })
   vi.spyOn(roleApi, 'update').mockResolvedValue(true)
   vi.spyOn(roleApi, 'add').mockResolvedValue(88)
+  vi.spyOn(roleApi, 'copy').mockResolvedValue(99)
   vi.spyOn(roleApi, 'remove').mockResolvedValue(true)
   vi.spyOn(roleApi, 'getMenus').mockResolvedValue([2, 4])
   vi.spyOn(roleApi, 'setMenus').mockResolvedValue(true)
@@ -92,12 +93,40 @@ describe('RolePage 接线', () => {
     expect(callRender(col('enabled'), ROLES[0]).props.disabled).toBe(true)
   })
 
-  it('操作列 更多▾:超管含 授权菜单/数据范围/授权用户', async () => {
+  it('操作列 更多▾:超管含 复制/授权菜单/数据范围/授权用户；非超管不含复制', async () => {
     mount()
     await waitFor(() => expect(dt.columns).toBeTruthy())
     const cell = callRender(col('op'), ROLES[0])
     const dropdown = cell.props.children[2] as AnyEl
-    expect(dropdown.props.menu.items.map((i: { key: string }) => i.key)).toEqual(['menus', 'scope', 'users'])
+    expect(dropdown.props.menu.items.map((i: { key: string }) => i.key)).toEqual(['copy', 'menus', 'scope', 'users'])
+
+    cleanup()
+    useAuthStore.setState({
+      isSuperAdmin: false,
+      permissionsLoaded: true,
+      permissionCodes: ['POST:/api/v1/sys/role/{id}/copy', 'PUT:/api/v1/sys/role/users'],
+    })
+    mount()
+    await waitFor(() => expect(dt.columns).toBeTruthy())
+    const nonSaCell = callRender(col('op'), ROLES[0])
+    const nonSaDropdown = nonSaCell.props.children[2] as AnyEl
+    expect(nonSaDropdown.props.menu.items.map((i: { key: string }) => i.key)).toEqual(['users'])
+  })
+
+  it('复制角色弹窗:默认预填并提交 copy 入参', async () => {
+    mount()
+    await waitFor(() => expect(dt.columns).toBeTruthy())
+    const dropdown = callRender(col('op'), ROLES[0]).props.children[2] as AnyEl
+    dropdown.props.menu.onClick({ key: 'copy' })
+    expect(await screen.findByDisplayValue('管理员-副本')).toBeTruthy()
+    expect(screen.getByDisplayValue('admin_copy')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }))
+    await waitFor(() => expect(roleApi.copy).toHaveBeenCalledWith(1, {
+      name: '管理员-副本',
+      code: 'admin_copy',
+      copyMenus: true,
+      copyDataScope: true,
+    }))
   })
 
   it('更多▾ 授权菜单 → 拉菜单树 + 已授菜单', async () => {
@@ -156,7 +185,7 @@ describe('RolePage 接线', () => {
     dropdown.props.menu.onClick({ key: 'users' })
     await waitFor(() => expect(upOpen).toHaveBeenCalledWith([11, 12])) // 回显已关联用户
     await upConfirmRef.fn!([11, 20])
-    expect(roleApi.setUsers).toHaveBeenCalledWith(1, [11, 20])
+    expect(roleApi.setUsers).toHaveBeenCalledWith(1, [11, 20], [20])
   })
 
   it('数据范围:自定义时回显 customOrgIds(逗号串→数组);保存带上', async () => {

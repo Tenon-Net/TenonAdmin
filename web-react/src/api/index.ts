@@ -1,7 +1,7 @@
 import { client } from './client'
 import type { components } from './schema'
 import { fileNameFromContentDisposition } from '@/utils/download'
-import type { AddUserInput, AddUserOutput, ApiId, ChunkInitOutput, ConfigInput, CronPreviewOutput, DashboardSummary, DataScopeType, DictItem, DictItemInput, DictTypeInput, DuplicateStrategy, FileUploadOutput, ImportCommitResult, ImportPreview, ImportRow, InsightUserItem, JobDashboard, JobHandlersOutput, JobInput, LoginOutput, MenuPermissionTrace, ModuleInput, ModuleRow, MyModulesOutput, MySessionItem, NoticeMineItem, NoticePublishInput, OnlineSessionItem, OrgInput, PagedList, PermissionInsightOverview, PermissionRouteItem, PositionInput, RoleInput, RolePermissionTrace, ServerInfoOutput, SetRoleMenusBatchItem, SysConfig, SysDictItem, SysDictType, SysExceptionLog, SysFile, SysJob, SysJobLog, SysLoginLog, SysNotice, SysOpLog, SysOrg, SysPosition, SysRole, SysRoleDataScope, UpdateUserInput, UserDetail, UserItem, UserPermissionTrace, UserProfile } from '@/types/api'
+import type { AddUserInput, AddUserOutput, ApiId, ChunkInitOutput, ConfigInput, CronPreviewOutput, DashboardSummary, DataScopeType, DictItem, DictItemInput, DictTypeInput, DuplicateStrategy, FileUploadOutput, ImportCommitResult, ImportPreview, ImportRow, InsightUserItem, JobDashboard, JobHandlersOutput, JobInput, LoginOutput, MenuPermissionTrace, ModuleInput, ModuleRow, MyModulesOutput, MySessionItem, NoticeMineItem, NoticePublishInput, OnlineSessionItem, OrgInput, PagedList, PermissionInsightOverview, PermissionRouteItem, PositionInput, RoleCopyInput, RoleInput, RolePermissionTrace, ServerInfoOutput, SetRoleMenusBatchItem, SysConfig, SysDictItem, SysDictType, SysExceptionLog, SysFile, SysJob, SysJobLog, SysLoginLog, SysNotice, SysOpLog, SysOrg, SysPosition, SysRole, SysRoleDataScope, UpdateUserInput, UserDetail, UserItem, UserPermissionTrace, UserProfile } from '@/types/api'
 import type { MenuInput, MenuNode, MenuTreeNode } from '@/types/menu'
 
 /** 业务错误(含后端 code / msgKey);视图 catch 后经 translateError 展示。 */
@@ -461,6 +461,8 @@ export const roleApi = {
       })
       .then((r) => toPage<SysRole>(r)),
   add: (body: RoleInput) => client.POST('/api/v1/sys/role/add', { body }).then((r) => unwrap<ApiId>(r)),
+  copy: (id: ApiId, body: RoleCopyInput = {}) =>
+    client.POST('/api/v1/sys/role/{id}/copy', { params: { path: { id } }, body }).then((r) => unwrap<ApiId>(r)),
   update: (id: ApiId, body: RoleInput) =>
     client.PUT('/api/v1/sys/role/{id}', { params: { path: { id } }, body }).then((r) => unwrap<boolean>(r)),
   remove: (id: ApiId) =>
@@ -484,9 +486,13 @@ export const roleApi = {
   /** 某角色当前关联的用户 Id 集合(授权用户抽屉回显)。 */
   getUsers: (id: ApiId) =>
     client.GET('/api/v1/sys/role/{id}/users', { params: { path: { id } } }).then((r) => unwrap<ApiId[]>(r)),
-  /** 全量设置角色关联的用户(空数组 = 收回全部)。 */
-  setUsers: (roleId: ApiId, userIds: ApiId[]) =>
-    client.PUT('/api/v1/sys/role/users', { body: { roleId, userIds } }).then((r) => unwrap<boolean>(r)),
+  /** 全量设置角色关联的用户(空数组 = 收回全部);传入 explicitUserIds 区分新显式勾选用户与未变动保留用户。 */
+  setUsers: (roleId: ApiId, userIds: ApiId[], explicitUserIds?: ApiId[]) =>
+    client
+      .PUT('/api/v1/sys/role/users', {
+        body: explicitUserIds && explicitUserIds.length > 0 ? { roleId, userIds, explicitUserIds } : { roleId, userIds },
+      })
+      .then((r) => unwrap<boolean>(r)),
 }
 
 export const moduleApi = {

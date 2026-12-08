@@ -33,3 +33,19 @@ public record RolePageInput : PageInputBase
     /// <summary>角色名称(模糊匹配,可选)</summary>
     public string? Name { get; init; }
 }
+
+/// <summary>复制角色入参：保留源角色定义，并可按需克隆菜单权限与机构数据范围配置。</summary>
+public record RoleCopyInput
+{
+    /// <summary>新角色名称（留空自动追加“-副本”后缀）</summary>
+    public string? Name { get; init; }
+
+    /// <summary>新角色编码（留空基于源编码自动生成唯一编码）</summary>
+    public string? Code { get; init; }
+
+    /// <summary>是否同时复制源角色的菜单与按钮授权（默认 true）</summary>
+    public bool CopyMenus { get; init; } = true;
+
+    /// <summary>是否同时复制源角色的数据范围配置（默认 true）</summary>
+    public bool CopyDataScope { get; init; } = true;
+}

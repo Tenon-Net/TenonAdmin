@@ -25,4 +25,7 @@ public interface IRoleService
 
     /// <summary>批量删除角色(逐个复用 <see cref="DeleteAsync"/> 的级联;空集合视为无操作)。</summary>
     Task DeleteBatchAsync(IReadOnlyCollection<long> ids);
+
+    /// <summary>复制角色本体，并按选项克隆源角色的菜单授权与数据范围配置（不复制关联用户）。</summary>
+    Task<long> CopyAsync(long id, RoleCopyInput? input = null) => throw new NotSupportedException();
 }

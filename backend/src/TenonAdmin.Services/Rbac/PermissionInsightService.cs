@@ -19,14 +19,21 @@ public class PermissionInsightService(
     IRepository<SysRoleDataScope> roleScopes,
     IMfaPolicyService? mfaPolicy = null,
     IDataScopeContext? dataScope = null,
-    ICurrentUser? currentUser = null) : IPermissionInsightService
+    ICurrentUser? currentUser = null,
+    TimeProvider? timeProvider = null) : IPermissionInsightService
 {
     private const int WalkGuard = 64;
     private const int HolderDisplayLimit = 200;
 
+    private DateTime NowUtc => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
+    private ISugarQueryable<SysUserRole> ActiveUserRoles(DateTime nowUtc) =>
+        userRoles.AsQueryable().Where(ur => ur.ExpiresAt == null || ur.ExpiresAt > nowUtc);
+
     /// <inheritdoc />
     public virtual async Task<PermissionInsightOverview> GetOverviewAsync(CancellationToken cancellationToken = default)
     {
+        var nowUtc = NowUtc;
         var allModules = await modules.AsQueryable().OrderBy(m => m.Sort).OrderBy(m => m.Id).ToListAsync();
         var allMenus = await menus.AsQueryable().OrderBy(m => m.Sort).OrderBy(m => m.Id).ToListAsync();
         var allOrgs = await orgs.AsQueryable().OrderBy(o => o.Sort).OrderBy(o => o.Id).ToListAsync();
@@ -54,7 +61,7 @@ public class PermissionInsightService(
 
         var allUserRoles = activeUserRows.Count == 0
             ? []
-            : (await userRoles.AsQueryable()
+            : (await ActiveUserRoles(nowUtc)
                 .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
                 .ToListAsync())
                 .Where(ur => validUserIds.Contains(ur.UserId) && validRoleIds.Contains(ur.RoleId))
@@ -160,13 +167,14 @@ public class PermissionInsightService(
     /// <inheritdoc />
     public virtual async Task<PagedList<InsightUserItem>> SearchUsersAsync(InsightUserQueryInput input, CancellationToken cancellationToken = default)
     {
+        var nowUtc = NowUtc;
         var allRoles = await roles.AsQueryable().OrderBy(r => r.Sort).OrderBy(r => r.Id).ToListAsync();
         var enabledRoleIds = allRoles.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();
         var disabledRoleIds = allRoles.Where(r => !r.Enabled).Select(r => r.Id).ToHashSet();
         var validRoleIds = allRoles.Select(r => r.Id).ToHashSet();
 
         var roleHolders = input.RoleId is long filterRoleId
-            ? await userRoles.AsQueryable().Where(x => x.RoleId == filterRoleId).Select(x => x.UserId).ToListAsync()
+            ? await ActiveUserRoles(nowUtc).Where(x => x.RoleId == filterRoleId).Select(x => x.UserId).ToListAsync()
             : null;
         if (roleHolders is { Count: 0 })
             return EmptyPage(input);
@@ -199,7 +207,7 @@ public class PermissionInsightService(
             if (candidateRows.Count <= 500)
             {
                 var candidateIds = candidateRows.Select(u => u.Id).ToList();
-                candidateLinks = (await userRoles.AsQueryable()
+                candidateLinks = (await ActiveUserRoles(nowUtc)
                     .Where(ur => candidateIds.Contains(ur.UserId))
                     .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
                     .ToListAsync())
@@ -209,7 +217,7 @@ public class PermissionInsightService(
             else
             {
                 var candidateIdSet = candidateRows.Select(u => u.Id).ToHashSet();
-                candidateLinks = (await userRoles.AsQueryable()
+                candidateLinks = (await ActiveUserRoles(nowUtc)
                     .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
                     .ToListAsync())
                     .Where(ur => candidateIdSet.Contains(ur.UserId) && validRoleIds.Contains(ur.RoleId))
@@ -259,7 +267,11 @@ public class PermissionInsightService(
             .ToListAsync();
         var allRoleScopes = await roleScopes.AsQueryable().ToListAsync();
 
-        var userLinks = await userRoles.AsQueryable().Where(ur => ur.UserId == userId).ToListAsync();
+        var nowUtc = NowUtc;
+        var userLinks = await ActiveUserRoles(nowUtc).Where(ur => ur.UserId == userId).ToListAsync();
+        var expiryByRoleId = new Dictionary<long, DateTime?>();
+        foreach (var l in userLinks)
+            expiryByRoleId[l.RoleId] = RoleExpiryHelper.NormalizeUtc(l.ExpiresAt);
         var roleById = allRoles.ToDictionary(r => r.Id);
         var attachedRoles = userLinks
             .Select(ur => ur.RoleId)
@@ -299,6 +311,7 @@ public class PermissionInsightService(
                 Code = r.Code,
                 Enabled = r.Enabled,
                 IsDelegatable = r.IsDelegatable,
+                ExpiresAt = expiryByRoleId.GetValueOrDefault(r.Id),
                 ScopeType = scope?.ScopeType,
                 CustomOrgIds = scope is { ScopeType: DataScopeType.Custom } ? ParseOrgIds(scope.CustomOrgIds) : [],
                 GrantedMenuIds = granted,
@@ -370,7 +383,8 @@ public class PermissionInsightService(
             ? grantedIds.Where(mid => enabledActionMenuIds.Contains(mid) && menuGrantingRoles.GetValueOrDefault(mid) == 1).ToList()
             : [];
 
-        var holderIds = (await userRoles.AsQueryable()
+        var nowUtc = NowUtc;
+        var holderIds = (await ActiveUserRoles(nowUtc)
             .Where(ur => ur.RoleId == roleId)
             .Select(ur => ur.UserId)
             .ToListAsync())
@@ -434,6 +448,7 @@ public class PermissionInsightService(
             .Where(u => u.Enabled == true && u.IsSuperAdmin == true)
             .CountAsync();
 
+        var nowUtc = NowUtc;
         List<UserRolePair> grantingLinks;
         if (grantingRoleIds.Count == 0)
         {
@@ -442,14 +457,14 @@ public class PermissionInsightService(
         else if (grantingRoleIds.Count <= 500)
         {
             var grantingRoleIdList = grantingRoleIds.ToList();
-            grantingLinks = await userRoles.AsQueryable()
+            grantingLinks = await ActiveUserRoles(nowUtc)
                 .Where(ur => grantingRoleIdList.Contains(ur.RoleId))
                 .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
                 .ToListAsync();
         }
         else
         {
-            grantingLinks = (await userRoles.AsQueryable()
+            grantingLinks = (await ActiveUserRoles(nowUtc)
                 .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
                 .ToListAsync())
                 .Where(ur => grantingRoleIds.Contains(ur.RoleId))
@@ -631,7 +646,8 @@ public class PermissionInsightService(
             : (await orgs.AsQueryable().Where(o => orgIds.Contains(o.Id)).Select(o => new { o.Id, o.Name }).ToListAsync())
                 .ToDictionary(o => o.Id, o => o.Name);
 
-        var links = await userRoles.AsQueryable()
+        var nowUtc = NowUtc;
+        var links = await ActiveUserRoles(nowUtc)
             .Where(ur => uids.Contains(ur.UserId))
             .ToListAsync();
         var roleMap = links.GroupBy(x => x.UserId).ToDictionary(g => g.Key, g => g.Select(x => x.RoleId).Distinct().ToList());

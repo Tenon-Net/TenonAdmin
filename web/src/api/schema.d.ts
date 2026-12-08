@@ -5537,6 +5537,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sys/role/{id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 复制角色（克隆源角色本体及可选的菜单权限与数据范围配置，不复制关联用户）。 */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number | string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["RoleCopyInput"];
+                    "text/json": null | components["schemas"]["RoleCopyInput"];
+                    "application/*+json": null | components["schemas"]["RoleCopyInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOflong"];
+                        "application/json": components["schemas"]["ResultOflong"];
+                        "text/json": components["schemas"]["ResultOflong"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sys/role/{id}/menus": {
         parameters: {
             query?: never;
@@ -9562,6 +9608,8 @@ export interface components {
             forceTotp?: boolean;
             /** @description 初始分配的角色 Id 集合 */
             roleIds?: (number | string)[];
+            /** @description 可选带有效期角色分配列表；提供时优先于 IReadOnlyCollection&lt;long&gt; AddUserInput.RoleIds 生效。 */
+            roleAssignments?: null | components["schemas"]["UserRoleAssignment"][];
         };
         /**
          * @description 新增用户出参:新用户 Id + <b>实际生效的初始口令明文</b>。
@@ -10333,6 +10381,11 @@ export interface components {
             enabled?: boolean;
             /** @description 是否可转授 */
             isDelegatable?: null | boolean;
+            /**
+             * Format: date-time
+             * @description 授权到期时间（UTC，可空；null 表示永久有效）
+             */
+            expiresAt?: null | string;
             scopeType?: null | components["schemas"]["DataScopeType"];
             /** @description 该角色配置的自定义机构 Id */
             customOrgIds?: (number | string)[];
@@ -14032,6 +14085,17 @@ export interface components {
             message?: null | string;
             data?: null | components["schemas"]["WfStartableDefinitionDetailOutput"];
         };
+        /** @description 复制角色入参：保留源角色定义，并可按需克隆菜单权限与机构数据范围配置。 */
+        RoleCopyInput: {
+            /** @description 新角色名称（留空自动追加“-副本”后缀） */
+            name?: null | string;
+            /** @description 新角色编码（留空基于源编码自动生成唯一编码） */
+            code?: null | string;
+            /** @description 是否同时复制源角色的菜单与按钮授权（默认 true） */
+            copyMenus?: boolean;
+            /** @description 是否同时复制源角色的数据范围配置（默认 true） */
+            copyDataScope?: boolean;
+        };
         /** @description 角色新增/编辑入参(增改共用同一份字段)。 */
         RoleInput: {
             /** @description 角色名称 */
@@ -14073,6 +14137,19 @@ export interface components {
             hiddenHolderCount?: number | string;
             /** @description 结构化诊断建议列表 */
             diagnostics?: components["schemas"]["InsightDiagnosticCard"][];
+        };
+        /** @description 角色-用户分配条目（支持可选 UTC 过期时间，null 表示永久有效） */
+        RoleUserAssignment: {
+            /**
+             * Format: int64
+             * @description 用户 Id
+             */
+            userId?: number | string;
+            /**
+             * Format: date-time
+             * @description 授权到期时间（UTC，可空；null 表示永久有效）
+             */
+            expiresAt?: null | string;
         };
         /** @description 单条预检项(机器可读;不含密钥/连接串明文)。 */
         SecurityBaselinePrecheckItem: {
@@ -14232,6 +14309,10 @@ export interface components {
             roleId?: number | string;
             /** @description 关联的用户 Id 列表(全量替换;空列表 = 收回全部) */
             userIds?: (number | string)[];
+            /** @description 可选带有效期分配列表；提供时优先于 IReadOnlyCollection&lt;long&gt; SetRoleUsersInput.UserIds 生效，否则保留已有未过期项的到期时间。 */
+            assignments?: null | components["schemas"]["RoleUserAssignment"][];
+            /** @description 搭配 IReadOnlyCollection&lt;long&gt; SetRoleUsersInput.UserIds 使用时，标记管理员新显式勾选的用户 Id（允许重新授予曾过期项，未列出但已过期的陈旧项仍拒绝）。 */
+            explicitUserIds?: null | (number | string)[];
         };
         /** @description 站点信息(匿名可读的展示类配置白名单;登录前/无配置读权限的用户也能取)。 */
         SiteInfoOutput: {
@@ -14927,10 +15008,14 @@ export interface components {
             /** @description 管理员显式强制 TOTP(只能加严;关断不解除超管/高敏自动强制)。 */
             forceTotp?: boolean;
             roleIds?: (number | string)[];
+            /** @description 可选带有效期角色分配列表；提供时优先于 IReadOnlyCollection&lt;long&gt; UpdateUserInput.RoleIds 生效。 */
+            roleAssignments?: null | components["schemas"]["UserRoleAssignment"][];
         };
         /** @description 用户详情:列表字段 + 当前所属角色 Id 集合(编辑表单回显用) */
         UserDetail: {
             roleIds?: (number | string)[];
+            /** @description 当前生效的角色分配明细（含可选临时授权到期时间 `ExpiresAt`）。 */
+            roleAssignments?: components["schemas"]["UserRoleAssignment"][];
             /** Format: int64 */
             id: number | string;
             account: string;
@@ -15040,6 +15125,19 @@ export interface components {
             /** @description 头像(文件签名直链 ViewUrl,直接进 img)。 */
             avatar?: null | string;
             isSuperAdmin: boolean;
+        };
+        /** @description 用户-角色分配条目（支持可选 UTC 过期时间，null 表示永久有效） */
+        UserRoleAssignment: {
+            /**
+             * Format: int64
+             * @description 角色 Id
+             */
+            roleId?: number | string;
+            /**
+             * Format: date-time
+             * @description 授权到期时间（UTC，可空；null 表示永久有效）
+             */
+            expiresAt?: null | string;
         };
         WfActorStatus: number;
         WfAdminForceTransferInput: {

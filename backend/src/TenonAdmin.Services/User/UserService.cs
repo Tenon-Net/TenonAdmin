@@ -42,6 +42,7 @@ public class UserService(
 
     // LastPasswordChangeTime 是与审计字段同类的持久化业务时间戳,走本地时钟(与 SqlSugarSetup 的 GetLocalNow 审计口径一致)
     private DateTime Now => (time ?? TimeProvider.System).GetLocalNow().DateTime;
+    private DateTime UtcNow => (time ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     private AdminExcelOptions Excel => excel ?? new AdminExcelOptions();
 
@@ -147,10 +148,15 @@ public class UserService(
     /// 对继承它的消费者是源码破坏性变更(替换性契约由 ReplaceabilityTests 守住)。</para>
     /// ponytail: 持有者多时 IN 列表会很长;真撞上再换 EXISTS 子查询并补齐四方言测试。
     /// </summary>
-    protected virtual async Task<List<long>?> ResolveRoleHolderIdsAsync(long? roleId) =>
-        roleId.HasValue
-            ? await users.Db.Queryable<SysUserRole>().Where(x => x.RoleId == roleId.Value).Select(x => x.UserId).ToListAsync()
-            : null;
+    protected virtual async Task<List<long>?> ResolveRoleHolderIdsAsync(long? roleId)
+    {
+        if (!roleId.HasValue) return null;
+        var nowUtc = UtcNow;
+        return await users.Db.Queryable<SysUserRole>()
+            .Where(x => x.RoleId == roleId.Value && (x.ExpiresAt == null || x.ExpiresAt > nowUtc))
+            .Select(x => x.UserId)
+            .ToListAsync();
+    }
 
     /// <summary>按本页出现的机构/职位/主管 Id 各去重批量查一次名称回填(避免逐行 N+1)。已删/未分配则名称留 null。</summary>
     protected virtual async Task<IReadOnlyList<UserItem>> FillOrgPositionNamesAsync(IReadOnlyList<UserItem> items)
@@ -185,7 +191,30 @@ public class UserService(
         var u = await users.GetByIdAsync(id);
         AdminException.ThrowIf(u is null, ErrorCode.UserNotFound);
         ValidateUserInScope(u!);
-        var roleIds = await rbac.GetUserRoleIdsAsync(id);
+        // 保留 GetUserRoleIdsAsync 的权威性（消费方仅继承覆写该方法返回外部角色时仍生效），再用明细补齐 ExpiresAt
+        var roleIds = (await rbac.GetUserRoleIdsAsync(id)).ToList();
+        var expiryByRole = (await rbac.GetUserRoleAssignmentsAsync(id))
+            .ToDictionary(a => a.RoleId, a => a.ExpiresAt);
+        // 若角色在 GetUserRoleIdsAsync 与 GetUserRoleAssignmentsAsync 两次读取之间刚过期，
+        // 本地库仍存在已到期记录，必须剔除而非经 GetValueOrDefault 当作永久角色返回。
+        var missingIds = roleIds.Where(rid => !expiryByRole.ContainsKey(rid)).Distinct().ToList();
+        var expiredMissing = missingIds.Count == 0
+            ? []
+            : (await users.Db.Queryable<SysUserRole>()
+                .Where(ur => ur.UserId == id && missingIds.Contains(ur.RoleId) && ur.ExpiresAt != null && ur.ExpiresAt <= UtcNow)
+                .Select(ur => ur.RoleId)
+                .ToListAsync())
+                .ToHashSet();
+        var effectiveRoleIds = expiredMissing.Count == 0
+            ? roleIds
+            : roleIds.Where(rid => !expiredMissing.Contains(rid)).ToList();
+        var assignments = effectiveRoleIds
+            .Select(rid => new UserRoleAssignment
+            {
+                RoleId = rid,
+                ExpiresAt = expiryByRole.GetValueOrDefault(rid),
+            })
+            .ToList();
         return new UserDetail
         {
             Id = u!.Id,
@@ -204,7 +233,8 @@ public class UserService(
             ForceTotp = u.ForceTotp,
             TotpEnabled = u.TotpEnabled,
             CreateTime = u.CreateTime,
-            RoleIds = roleIds,
+            RoleIds = effectiveRoleIds,
+            RoleAssignments = assignments,
         };
     }
 
@@ -251,7 +281,7 @@ public class UserService(
         await InTransactionAsync(async () =>
         {
             await users.InsertAsync(user);  // 插入后 AOP 已把雪花 Id 回填到 user.Id
-            if (input.RoleIds.Count > 0) await rbac.SetUserRolesAsync(user.Id, input.RoleIds);
+            await ApplyUserRolesAsync(user.Id, input.RoleIds, input.RoleAssignments, isNewUser: true);
         });
         await (passwordHistory?.AppendAsync(user.Id, user.Password) ?? Task.CompletedTask);   // 记录初始口令(建号只记录不校验;策略关/未注入时空操作)
         return new AddUserOutput { Id = user.Id, InitialPassword = initialPassword };
@@ -289,7 +319,7 @@ public class UserService(
         await InTransactionAsync(async () =>
         {
             await users.UpdateAsync(user);
-            await rbac.SetUserRolesAsync(id, input.RoleIds);   // 全量重设角色 + 失效其权限缓存
+            await ApplyUserRolesAsync(id, input.RoleIds, input.RoleAssignments, isNewUser: false);
             // 经通用更新面停用 → 也要下线其会话(否则原访问令牌到期前仍可用;刷新已被 RefreshAsync 挡)
             if (!input.Enabled) await sessions.RevokeAllForUserAsync(id);
         });
@@ -411,6 +441,48 @@ public class UserService(
     /// 内层 <see cref="IRbacService.SetUserRolesAsync"/> 的写与缓存失效随本事务;失败整体回滚。
     /// (缓存失效即便发生在最终回滚前也无害:清缓存后下次读从库回填未变数据。)
     /// </summary>
+    protected virtual async Task ApplyUserRolesAsync(
+        long userId,
+        IReadOnlyCollection<long> roleIds,
+        IReadOnlyCollection<UserRoleAssignment>? roleAssignments,
+        bool isNewUser)
+    {
+        if (roleAssignments is null)
+        {
+            if (!isNewUser || roleIds.Count > 0)
+                await rbac.SetUserRolesAsync(userId, roleIds);
+            return;
+        }
+
+        var valid = roleAssignments.Where(a => a is not null).ToList();
+        if (isNewUser && valid.Count == 0) return;
+
+        // 纯永久分配且不涉及将已有临时授权清回永久或重授已过期角色时，优先走旧扩展点 SetUserRolesAsync，
+        // 以保留消费方仅继承覆写 SetUserRolesAsync 的逻辑（如外部校验/同步）。
+        if (!valid.Any(a => a.ExpiresAt is not null))
+        {
+            var targetRoleIds = valid.Select(a => a.RoleId).Distinct().ToList();
+            if (isNewUser)
+            {
+                await rbac.SetUserRolesAsync(userId, targetRoleIds);
+                return;
+            }
+
+            var active = await rbac.GetUserRoleAssignmentsAsync(userId);
+            var clearingActiveExpiry = active.Any(a => a.ExpiresAt is not null && targetRoleIds.Contains(a.RoleId));
+            var hasExpiredTarget = targetRoleIds.Count > 0 && await users.Db.Queryable<SysUserRole>()
+                .Where(ur => ur.UserId == userId && targetRoleIds.Contains(ur.RoleId) && ur.ExpiresAt != null && ur.ExpiresAt <= UtcNow)
+                .AnyAsync();
+            if (!clearingActiveExpiry && !hasExpiredTarget)
+            {
+                await rbac.SetUserRolesAsync(userId, targetRoleIds);
+                return;
+            }
+        }
+
+        await rbac.SetUserRoleAssignmentsAsync(userId, valid);
+    }
+
     protected virtual async Task InTransactionAsync(Func<Task> work)
     {
         var result = await users.Db.Ado.UseTranAsync(work);

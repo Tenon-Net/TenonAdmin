@@ -1,7 +1,10 @@
 // 用户新增/编辑表单的**纯逻辑**:表单模型、空值语义映射、超管/权限判据。
 // 抽出来是为了能被 userForm.spec 变异钉死 —— 页面 index.tsx 只做接线(弹窗/表格),
 // 真正会静默出错的两处(空值语义、超管自锁保护)在这里,单测覆盖。
-import type { AddUserInput, ApiId, UpdateUserInput, UserDetail } from '@/types/api'
+import type { AddUserInput, ApiId, UpdateUserInput, UserDetail, UserRoleAssignment } from '@/types/api'
+
+/** 将 ApiId 统一规整为字符串 Map 键，禁止 Number()/parseInt() 转换导致大雪花 ID 精度丢失。 */
+export const roleIdKey = (id: ApiId): string => String(id)
 
 /**
  * 编辑弹窗的字段模型。账号/姓名/昵称/手机/邮箱/性别/机构/职位/主管/角色/状态都有编辑控件;
@@ -21,6 +24,8 @@ export interface UserForm {
   /** 只读回显;不写入 Update 入参 */
   totpEnabled: boolean
   roleIds: ApiId[]
+  /** 按 String(roleId) 记录可选 UTC 到期时间（ISO 字符串或 null）；save 时裁剪为当前所选 roleIds 并转为 roleAssignments */
+  roleExpiries: Record<string, string | null>
   orgId: ApiId | null
   positionId: ApiId | null
   directorId: ApiId | null
@@ -30,9 +35,32 @@ export interface UserForm {
 
 export const blankForm = (): UserForm => ({
   account: '', password: '', name: '', nickname: '', phone: '', email: '',
-  gender: null, enabled: true, forceTotp: false, totpEnabled: false, roleIds: [],
+  gender: null, enabled: true, forceTotp: false, totpEnabled: false, roleIds: [], roleExpiries: {},
   orgId: null, positionId: null, directorId: null, avatar: null,
 })
+
+function hydrateRoleExpiries(assignments?: readonly UserRoleAssignment[] | null): Record<string, string | null> {
+  const result: Record<string, string | null> = {}
+  if (!assignments) return result
+  for (const item of assignments)
+    result[roleIdKey(item.roleId)] = item.expiresAt ?? null
+  return result
+}
+
+export function buildRoleAssignments(
+  roleIds: readonly ApiId[],
+  roleExpiries: Readonly<Record<string, string | null | undefined>>,
+): UserRoleAssignment[] {
+  const seen = new Set<string>()
+  const result: UserRoleAssignment[] = []
+  for (const roleId of roleIds) {
+    const key = roleIdKey(roleId)
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push({ roleId, expiresAt: roleExpiries[key] || null })
+  }
+  return result
+}
 
 /** detail → 编辑回显。password 永远空(编辑不改密,改密走专用重置端点);可空文本 null → '' 便于绑 input。 */
 export function detailToForm(d: UserDetail): UserForm {
@@ -48,6 +76,7 @@ export function detailToForm(d: UserDetail): UserForm {
     forceTotp: !!d.forceTotp,
     totpEnabled: !!d.totpEnabled,
     roleIds: d.roleIds ?? [],
+    roleExpiries: hydrateRoleExpiries(d.roleAssignments),
     orgId: d.orgId ?? null,
     positionId: d.positionId ?? null,
     directorId: d.directorId ?? null,
@@ -77,6 +106,7 @@ export function toAddInput(f: UserForm): AddUserInput {
     enabled: f.enabled,
     forceTotp: f.forceTotp,
     roleIds: f.roleIds,
+    roleAssignments: buildRoleAssignments(f.roleIds, f.roleExpiries),
   }
 }
 
@@ -95,6 +125,7 @@ export function toUpdateInput(f: UserForm): UpdateUserInput {
     enabled: f.enabled,
     forceTotp: f.forceTotp,
     roleIds: f.roleIds,
+    roleAssignments: buildRoleAssignments(f.roleIds, f.roleExpiries),
   }
 }
 

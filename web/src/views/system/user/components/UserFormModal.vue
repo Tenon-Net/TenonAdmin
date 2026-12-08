@@ -2,9 +2,9 @@
 // 用户「新增/编辑」弹窗 —— 从 user/index.vue 抽出。职位/角色/主管下拉由父页拉好经 props 传入(避免重复请求);
 // 编辑回显走 userApi.detail 拿 roleIds;保存后 emit('saved') 交回父页刷新表格。
 // 新增留空口令时后端生成随机强口令,经 emit('passwordGenerated') 交回父页用同一结果弹层展示(明文仅此一次)。
-import { reactive, shallowRef, useTemplateRef } from 'vue'
+import { computed, reactive, shallowRef, useTemplateRef } from 'vue'
 import {
-  NInput, NForm, NFormItemGi, NGrid, NSelect, NSwitch,
+  NButton, NDatePicker, NInput, NForm, NFormItemGi, NGrid, NSelect, NSpace, NSwitch, NText,
   useMessage, type FormInst, type FormRules,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
@@ -15,6 +15,13 @@ import DictSelect from '@/components/DictSelect/index.vue'
 import ImageUpload from '@/components/ImageUpload/index.vue'
 import { userApi } from '@/api'
 import { translateError } from '@/utils/error'
+import {
+  addDaysTimestamp,
+  buildUserRoleAssignments,
+  hydrateRoleExpiries,
+  isDateBeforeToday,
+  roleIdKey,
+} from '../roleAssignments'
 import type { AddUserInput, ApiId, UpdateUserInput, UserItem } from '@/types/api'
 
 const props = defineProps<{
@@ -66,13 +73,37 @@ const blank = (): UserForm => ({
   enabled: true, forceTotp: false, totpEnabled: false, roleIds: [],
 })
 const form = reactive<UserForm>(blank())
+const roleExpiries = reactive<Record<string, number | null>>({})
+
+const roleLabelMap = computed(() => {
+  const map = new Map<string, string>()
+  for (const opt of props.roleOptions) map.set(roleIdKey(opt.value), opt.label)
+  return map
+})
+
+const selectedRoleItems = computed(() =>
+  form.roleIds.map((id) => {
+    const key = roleIdKey(id)
+    return { id, key, label: roleLabelMap.value.get(key) ?? key }
+  }),
+)
+
+function resetRoleExpiries(next: Record<string, number | null> = {}) {
+  for (const k of Object.keys(roleExpiries)) delete roleExpiries[k]
+  Object.assign(roleExpiries, next)
+}
+
+function setRoleExpiry(key: string, ts: number | null) {
+  roleExpiries[key] = ts
+}
 
 function openAdd() {
   editingId.value = null
   Object.assign(form, blank())
+  resetRoleExpiries()
   show.value = true
 }
-/** 编辑:先取 detail(拿 roleIds + 回显),成功再开弹层;失败弹码不开。 */
+/** 编辑:先取 detail(拿 roleIds + roleAssignments 回显),成功再开弹层;失败弹码不开。 */
 async function openEdit(r: UserItem) {
   try {
     const d = await userApi.detail(r.id)
@@ -85,6 +116,7 @@ async function openEdit(r: UserItem) {
       enabled: d.enabled, forceTotp: !!d.forceTotp, totpEnabled: !!d.totpEnabled,
       roleIds: d.roleIds ?? [],
     })
+    resetRoleExpiries(hydrateRoleExpiries(d.roleAssignments))
     show.value = true
   } catch (e) {
     message.error(translateError(e))
@@ -94,6 +126,7 @@ defineExpose({ openAdd, openEdit })
 
 async function save() {
   await formRef.value?.validate()
+  const roleAssignments = buildUserRoleAssignments(form.roleIds, roleExpiries)
   try {
     if (editingId.value === null) {
       const body: AddUserInput = {
@@ -105,6 +138,7 @@ async function save() {
         orgId: form.orgId, positionId: form.positionId, directorId: form.directorId, enabled: form.enabled,
         forceTotp: form.forceTotp,
         roleIds: form.roleIds,
+        roleAssignments,
       }
       const out = await userApi.add(body)
       // 管理员没自己指定口令时,系统生成的随机口令只有这一次机会展示——不弹出来这个号谁也登不进去。
@@ -118,6 +152,7 @@ async function save() {
         orgId: form.orgId, positionId: form.positionId, directorId: form.directorId, enabled: form.enabled,
         forceTotp: form.forceTotp,
         roleIds: form.roleIds,
+        roleAssignments,
       }
       await userApi.update(editingId.value, body)
     }
@@ -177,6 +212,39 @@ async function save() {
         <n-form-item-gi :label="t('user.roles')">
           <n-select v-model:value="form.roleIds" :options="props.roleOptions" multiple clearable :placeholder="t('user.rolesPlaceholder')" />
         </n-form-item-gi>
+        <n-form-item-gi v-if="selectedRoleItems.length > 0" :span="2" :label="t('user.roleExpiry')">
+          <div class="role-expiry-list">
+            <div v-for="item in selectedRoleItems" :key="item.key" class="role-expiry-row">
+              <n-text class="role-expiry-name">{{ item.label }}</n-text>
+              <n-space :size="6" align="center" :wrap="false">
+                <n-date-picker
+                  type="datetime"
+                  size="small"
+                  clearable
+                  :value="roleExpiries[item.key] ?? null"
+                  :is-date-disabled="(ts: number) => isDateBeforeToday(ts)"
+                  :placeholder="t('user.roleExpiryPlaceholder')"
+                  style="width: 210px"
+                  @update:value="(v) => setRoleExpiry(item.key, v)"
+                />
+                <n-button size="tiny" secondary @click="setRoleExpiry(item.key, addDaysTimestamp(7))">
+                  {{ t('user.roleExpiryPreset7d') }}
+                </n-button>
+                <n-button size="tiny" secondary @click="setRoleExpiry(item.key, addDaysTimestamp(30))">
+                  {{ t('user.roleExpiryPreset30d') }}
+                </n-button>
+                <n-button
+                  v-if="roleExpiries[item.key] != null"
+                  size="tiny"
+                  quaternary
+                  @click="setRoleExpiry(item.key, null)"
+                >
+                  {{ t('user.roleExpiryClear') }}
+                </n-button>
+              </n-space>
+            </div>
+          </div>
+        </n-form-item-gi>
         <n-form-item-gi :label="t('common.status')">
           <n-switch v-model:value="form.enabled" />
         </n-form-item-gi>
@@ -205,5 +273,25 @@ async function save() {
 .pw-field {
   flex: 1;
   min-width: 0;
+}
+.role-expiry-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--n-color-embedded);
+}
+.role-expiry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.role-expiry-name {
+  font-size: 13px;
+  font-weight: 500;
 }
 </style>

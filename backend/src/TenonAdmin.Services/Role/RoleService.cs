@@ -104,4 +104,98 @@ public class RoleService(IRepository<SysRole> roles, IRbacService rbac, ICurrent
         });
         if (!result.IsSuccess) throw result.ErrorException;
     }
+
+    /// <inheritdoc />
+    public virtual async Task<long> CopyAsync(long id, RoleCopyInput? input = null)
+    {
+        EnsureSuperAdmin();   // QA36:角色定义与复制均属超管专属
+        var source = await GetAsync(id);
+
+        // 编码唯一（库有 idx_sys_role_code 唯一索引）：纳入软删行避免撞唯一约束
+        var usedCodes = (await roles.AsQueryable().ClearFilter<ISoftDelete>().Select(r => r.Code).ToListAsync())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        string targetCode;
+        if (!string.IsNullOrWhiteSpace(input?.Code))
+        {
+            targetCode = input!.Code!.Trim();
+            AdminException.ThrowIf(usedCodes.Contains(targetCode), ErrorCode.RoleCodeExists);
+        }
+        else
+        {
+            targetCode = NextUniqueCode(source.Code, usedCodes);
+        }
+
+        var targetName = !string.IsNullOrWhiteSpace(input?.Name)
+            ? input!.Name!.Trim()
+            : BuildCopyName(source.Name);
+
+        var copyMenus = input?.CopyMenus ?? true;
+        var copyDataScope = input?.CopyDataScope ?? true;
+
+        var menuIds = copyMenus
+            ? (await rbac.GetRoleMenuIdsAsync(id)).Distinct().ToList()
+            : [];
+        var sourceScope = copyDataScope
+            ? await rbac.GetRoleDataScopeAsync(id)
+            : null;
+        var sourceCustomOrgIds = sourceScope is null ? [] : ParseCustomOrgIds(sourceScope.CustomOrgIds);
+
+        var clone = new SysRole
+        {
+            Name = targetName,
+            Code = targetCode,
+            Sort = source.Sort,
+            Enabled = source.Enabled,
+            Remark = source.Remark,
+            IsDelegatable = source.IsDelegatable,
+        };
+
+        // 角色本体、菜单授权、数据范围经由 rbac 在单事务内克隆，兼顾 IRbacService 可替换性与全回滚；不复制用户绑定
+        var result = await roles.Db.Ado.UseTranAsync(async () =>
+        {
+            await roles.InsertAsync(clone);
+            if (menuIds.Count > 0)
+                await rbac.SetRoleMenusAsync(clone.Id, menuIds);
+            if (sourceScope is not null)
+                await rbac.SetRoleDataScopeAsync(clone.Id, sourceScope.ScopeType, sourceCustomOrgIds);
+        });
+        if (!result.IsSuccess) throw result.ErrorException;
+        return clone.Id;
+    }
+
+    private static IReadOnlyCollection<long> ParseCustomOrgIds(string? csv)
+    {
+        if (string.IsNullOrWhiteSpace(csv)) return [];
+        var list = new List<long>();
+        foreach (var part in csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (long.TryParse(part, out var orgId))
+                list.Add(orgId);
+        }
+        return list;
+    }
+
+    private static string BuildCopyName(string sourceName)
+    {
+        const string suffix = "-副本";
+        const int maxLen = 64;
+        if (sourceName.Length + suffix.Length <= maxLen) return sourceName + suffix;
+        return sourceName[..Math.Max(0, maxLen - suffix.Length)] + suffix;
+    }
+
+    private static string NextUniqueCode(string baseCode, HashSet<string> used)
+    {
+        const int maxLen = 64;
+        static string Fit(string raw, string suffix) =>
+            raw.Length + suffix.Length <= maxLen
+                ? raw + suffix
+                : raw[..Math.Max(0, maxLen - suffix.Length)] + suffix;
+
+        var candidate = Fit(baseCode, "_copy");
+        for (var i = 2; used.Contains(candidate); i++)
+            candidate = Fit(baseCode, $"_copy{i}");
+        used.Add(candidate);
+        return candidate;
+    }
 }

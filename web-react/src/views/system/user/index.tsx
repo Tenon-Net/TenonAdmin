@@ -4,8 +4,9 @@
 // 导入导出(G7):ImportWizard 四步向导 + ExportColumnsModal 选列导出(带当前筛选)。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { App, Button, Card, Col, Dropdown, Form, Input, Modal, Row, Select, Space, Switch, Tag, Tree, type MenuProps } from 'antd'
+import { App, Button, Card, Col, DatePicker, Dropdown, Form, Input, Modal, Row, Select, Space, Switch, Tag, Tree, Typography, type MenuProps } from 'antd'
 import type { TreeDataNode } from 'antd'
+import dayjs from 'dayjs'
 import { useTranslation } from 'react-i18next'
 import { DataTable, type DataTableHandle, type PageFetcher } from '@/components/DataTable'
 import type { ProColumns } from '@ant-design/pro-components'
@@ -27,12 +28,12 @@ import { translateError } from '@/utils/error'
 import { triggerBlobDownload } from '@/utils/download'
 import type { ApiId, ExportColumnDef, SysOrg, UserItem } from '@/types/api'
 import {
-  blankForm, canDelete, canEdit, canReset, canToggleEnabled, detailToForm, toAddInput, toUpdateInput,
+  blankForm, canDelete, canEdit, canReset, canToggleEnabled, detailToForm, roleIdKey, toAddInput, toUpdateInput,
   type UserForm,
 } from './userForm'
 
-/** 弹窗表单里**有编辑控件**的字段;仅头像不进 Form(受控 state 挂上传组件),save 时并回。 */
-type EditableFields = Omit<UserForm, 'avatar'>
+/** 弹窗表单里有编辑控件的字段；avatar 与 roleExpiries 经受控 state 管理，save 时并回。 */
+type EditableFields = Omit<UserForm, 'avatar' | 'roleExpiries'>
 
 export default function UserPage() {
   const { t } = useTranslation()
@@ -177,12 +178,30 @@ export default function UserPage() {
   const [editingId, setEditingId] = useState<ApiId | null>(null)
   // 头像现有上传控件,升级为受控 state(开弹窗同步、上传写回、save 并入 full)。存 viewUrl 签名直链,不存 id/storagePath。
   const [avatar, setAvatar] = useState<string | null>(null)
+  const [roleExpiries, setRoleExpiries] = useState<Record<string, string | null>>({})
   const watchedName = Form.useWatch('name', form) // 头像占位字母跟随姓名
+  const watchedRoleIds = Form.useWatch('roleIds', form)
+  const roleLabelMap = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const opt of roleOptions) map.set(roleIdKey(opt.value), opt.label)
+    return map
+  }, [roleOptions])
+  const selectedRoleItems = useMemo(
+    () => (watchedRoleIds ?? []).map((id) => {
+      const key = roleIdKey(id)
+      return { id, key, label: roleLabelMap.get(key) ?? key }
+    }),
+    [watchedRoleIds, roleLabelMap],
+  )
+  const setRoleExpiry = useCallback((key: string, iso: string | null) => {
+    setRoleExpiries((prev) => ({ ...prev, [key]: iso }))
+  }, [])
 
   const openAdd = () => {
     setEditingId(null)
     const b = blankForm()
     setAvatar(b.avatar)
+    setRoleExpiries(b.roleExpiries)
     form.setFieldsValue(b)
     setOpen(true)
   }
@@ -192,6 +211,7 @@ export default function UserPage() {
       try {
         const f = detailToForm(await userApi.detail(r.id))
         setAvatar(f.avatar)
+        setRoleExpiries(f.roleExpiries)
         form.setFieldsValue(f)
         setEditingId(r.id)
         setOpen(true)
@@ -208,8 +228,8 @@ export default function UserPage() {
    */
   const save = async () => {
     const v = await form.validateFields() // 校验失败抛 → FormContainer 不关
-    // v 含除头像外全部字段;blankForm 补默认(编辑态 password 无控件)、avatar 受控值最后并入,合成完整 UserForm 再映射入参。
-    const full: UserForm = { ...blankForm(), ...v, avatar }
+    // v 含除头像与有效期外的全部字段;blankForm 补默认(编辑态 password 无控件)、受控 state 最后并入。
+    const full: UserForm = { ...blankForm(), ...v, avatar, roleExpiries }
     try {
       if (editingId === null) {
         const out = await userApi.add(toAddInput(full))
@@ -477,6 +497,70 @@ export default function UserPage() {
                 <Select mode="multiple" allowClear placeholder={t('user.rolesPlaceholder')} options={roleOptions} />
               </Form.Item>
             </Col>
+            {selectedRoleItems.length > 0 && (
+              <Col span={24}>
+                <Form.Item label={t('user.roleExpiry')} labelCol={{ span: 3 }} wrapperCol={{ span: 21 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      padding: '8px 10px',
+                      borderRadius: 6,
+                      background: 'var(--ant-color-fill-quaternary)',
+                    }}
+                  >
+                    {selectedRoleItems.map((item) => {
+                      const iso = roleExpiries[item.key] ?? null
+                      return (
+                        <div
+                          key={item.key}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <Typography.Text strong style={{ fontSize: 13 }}>
+                            {item.label}
+                          </Typography.Text>
+                          <Space size={6} wrap>
+                            <DatePicker
+                              showTime
+                              size="small"
+                              allowClear
+                              value={iso ? dayjs(iso) : null}
+                              disabledDate={(d) => d.isBefore(dayjs().startOf('day'))}
+                              placeholder={t('user.roleExpiryPlaceholder')}
+                              onChange={(d) => setRoleExpiry(item.key, d ? d.toDate().toISOString() : null)}
+                            />
+                            <Button
+                              size="small"
+                              onClick={() => setRoleExpiry(item.key, dayjs().add(7, 'day').toDate().toISOString())}
+                            >
+                              {t('user.roleExpiryPreset7d')}
+                            </Button>
+                            <Button
+                              size="small"
+                              onClick={() => setRoleExpiry(item.key, dayjs().add(30, 'day').toDate().toISOString())}
+                            >
+                              {t('user.roleExpiryPreset30d')}
+                            </Button>
+                            {iso && (
+                              <Button size="small" type="text" onClick={() => setRoleExpiry(item.key, null)}>
+                                {t('user.roleExpiryClear')}
+                              </Button>
+                            )}
+                          </Space>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </Form.Item>
+              </Col>
+            )}
             <Col xs={24} sm={12}>
               <Form.Item name="enabled" label={t('common.status')} valuePropName="checked">
                 <Switch />

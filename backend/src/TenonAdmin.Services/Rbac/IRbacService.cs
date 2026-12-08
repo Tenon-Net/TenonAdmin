@@ -19,20 +19,49 @@ public interface IRbacService
             await SetRoleMenusAsync(item.RoleId, item.MenuIds);
     }
 
-    /// <summary>设置某用户拥有的角色(全量替换)。之后失效该用户的权限缓存。</summary>
+    /// <summary>设置某用户拥有的角色(全量替换,对保留的未过期角色沿用其既有到期时间)。之后失效该用户的权限缓存。</summary>
     Task SetUserRolesAsync(long userId, IReadOnlyCollection<long> roleIds);
+
+    /// <summary>设置某用户的角色分配（支持每角色独立 UTC 到期时间）；全部替换并按需触发转授校验。</summary>
+    Task SetUserRoleAssignmentsAsync(long userId, IReadOnlyCollection<UserRoleAssignment> assignments)
+    {
+        // 自定义 IRbacService 未覆写限时授权时拒绝悄然丢弃 ExpiresAt（避免临时授权退化为永久提权）
+        if (assignments.Any(a => a?.ExpiresAt is not null))
+            throw new NotSupportedException("Custom IRbacService must override SetUserRoleAssignmentsAsync to support temporary role expirations.");
+        return SetUserRolesAsync(userId, assignments.Where(a => a is not null).Select(a => a.RoleId).ToList());
+    }
 
     /// <summary>取某角色当前授予的菜单 Id 集合</summary>
     Task<IReadOnlyCollection<long>> GetRoleMenuIdsAsync(long roleId);
 
-    /// <summary>取某用户当前拥有的角色 Id 集合</summary>
+    /// <summary>取某用户当前未过期的角色 Id 集合</summary>
     Task<IReadOnlyCollection<long>> GetUserRoleIdsAsync(long userId);
 
-    /// <summary>取某角色当前关联的用户 Id 集合</summary>
+    /// <summary>取某用户当前未过期的角色分配明细（含 <c>ExpiresAt</c>）。</summary>
+    async Task<IReadOnlyList<UserRoleAssignment>> GetUserRoleAssignmentsAsync(long userId) =>
+        (await GetUserRoleIdsAsync(userId)).Select(rid => new UserRoleAssignment { RoleId = rid }).ToList();
+
+    /// <summary>取某角色当前未过期关联的用户 Id 集合</summary>
     Task<IReadOnlyCollection<long>> GetRoleUserIdsAsync(long roleId);
 
-    /// <summary>设置某角色关联的用户(全量替换)。之后失效所有受影响用户的权限+数据范围缓存。</summary>
+    /// <summary>取某角色当前未过期的用户分配明细（含 <c>ExpiresAt</c>）。</summary>
+    async Task<IReadOnlyList<RoleUserAssignment>> GetRoleUserAssignmentsAsync(long roleId) =>
+        (await GetRoleUserIdsAsync(roleId)).Select(uid => new RoleUserAssignment { UserId = uid }).ToList();
+
+    /// <summary>设置某角色关联的用户(全量替换,对保留的未过期用户沿用其既有到期时间)。之后失效所有受影响用户的权限+数据范围缓存。</summary>
     Task SetRoleUsersAsync(long roleId, IReadOnlyCollection<long> userIds);
+
+    /// <summary>设置某角色关联的用户（通过 <paramref name="explicitUserIds"/> 区分新显式勾选用户与陈旧保留用户）。</summary>
+    Task SetRoleUsersWithExplicitAsync(long roleId, IReadOnlyCollection<long> userIds, IReadOnlyCollection<long>? explicitUserIds) =>
+        SetRoleUsersAsync(roleId, userIds);
+
+    /// <summary>设置某角色关联的用户（支持每用户独立 UTC 到期时间）；全部替换并按需触发转授校验。</summary>
+    Task SetRoleUserAssignmentsAsync(long roleId, IReadOnlyCollection<RoleUserAssignment> assignments)
+    {
+        if (assignments.Any(a => a?.ExpiresAt is not null))
+            throw new NotSupportedException("Custom IRbacService must override SetRoleUserAssignmentsAsync to support temporary role expirations.");
+        return SetRoleUsersAsync(roleId, assignments.Where(a => a is not null).Select(a => a.UserId).ToList());
+    }
 
     /// <summary>设置某角色的数据范围(每角色一条,upsert)。自定义机构仅 <see cref="DataScopeType.Custom"/> 时有意义。
     /// 之后失效所有挂该角色用户的数据范围缓存。</summary>

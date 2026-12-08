@@ -13,4 +13,8 @@ public class SysUserRole : BaseEntity
 
     [SugarColumn(ColumnDescription = "角色 Id")]
     public long RoleId { get; set; }
+
+    /// <summary>授权到期时间（UTC，可空；null 表示永久有效）。到期后权限、数据范围与菜单解析自动忽略该绑定。</summary>
+    [SugarColumn(IsNullable = true, ColumnDescription = "授权到期时间(UTC,空为永久)")]
+    public DateTime? ExpiresAt { get; set; }
 }

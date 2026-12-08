@@ -62,6 +62,14 @@ public class SysRoleController(IRoleService roleService, IRbacService rbac) : Co
         return Result<bool>.Ok(true);
     }
 
+    /// <summary>复制角色（克隆源角色本体及可选的菜单权限与数据范围配置，不复制关联用户）。</summary>
+    [HttpPost("{id}/copy")]
+    [RolePermission]
+    [RequireReauth]
+    [OperationLog("复制角色")]
+    public async Task<Result<long>> Copy(long id, [FromBody] RoleCopyInput? input = null) =>
+        Result<long>.Ok(await roleService.CopyAsync(id, input));
+
     /// <summary>取某角色当前授予的菜单 Id 集合(授权抽屉回显用)。</summary>
     [HttpGet("{id}/menus")]
     [RolePermission]
@@ -86,7 +94,12 @@ public class SysRoleController(IRoleService roleService, IRbacService rbac) : Co
     [RequireReauth]
     public async Task<Result<bool>> SetUsers(SetRoleUsersInput input)
     {
-        await rbac.SetRoleUsersAsync(input.RoleId, input.UserIds);
+        if (input.Assignments is not null)
+            await rbac.SetRoleUserAssignmentsAsync(input.RoleId, input.Assignments);
+        else if (input.ExplicitUserIds is { Count: > 0 })
+            await rbac.SetRoleUsersWithExplicitAsync(input.RoleId, input.UserIds, input.ExplicitUserIds);
+        else
+            await rbac.SetRoleUsersAsync(input.RoleId, input.UserIds);
         return Result<bool>.Ok(true);
     }
 

@@ -5,6 +5,7 @@ import zhCN from '@/locales/zh-CN'
 import RolePage from './index.vue'
 
 const api = vi.hoisted(() => ({
+  copy: vi.fn().mockResolvedValue(99),
   getMenus: vi.fn(),
   setMenus: vi.fn().mockResolvedValue(true),
   getUsers: vi.fn(),
@@ -14,6 +15,7 @@ const api = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api', () => ({
+  ApiError: class ApiError extends Error {},
   roleApi: {
     page: vi.fn(),
     remove: vi.fn(),
@@ -110,6 +112,7 @@ vi.mock('@/components/UserPicker/index.vue', () => ({
       return () => h('div', [
         h('span', { 'data-testid': 'user-ids' }, JSON.stringify(ids.value)),
         h('button', { 'data-testid': 'user-confirm', onClick: () => emit('confirm', [...ids.value]) }, 'confirm'),
+        h('button', { 'data-testid': 'user-confirm-add', onClick: () => emit('confirm', [...ids.value, 999]) }, 'confirm-add'),
       ])
     },
   }),
@@ -145,7 +148,7 @@ function mount() {
   return host
 }
 
-function clickAction(roleId: number, action: 'menus' | 'users' | 'scope') {
+function clickAction(roleId: number, action: 'copy' | 'menus' | 'users' | 'scope') {
   const button = host?.querySelector<HTMLButtonElement>(`[data-role="${roleId}"] [data-action="${action}"]`)
   expect(button).toBeTruthy()
   button!.click()
@@ -186,6 +189,8 @@ describe('角色授权目标竞态', () => {
 
     host?.querySelector<HTMLButtonElement>('[data-testid="user-confirm"]')?.click()
     expect(api.setUsers).toHaveBeenCalledWith(2, [202])
+    host?.querySelector<HTMLButtonElement>('[data-testid="user-confirm-add"]')?.click()
+    expect(api.setUsers).toHaveBeenCalledWith(2, [202, 999], [999])
   })
 
   it('数据范围只显示最后选择的角色，并保存该角色的表单快照', async () => {
@@ -204,5 +209,21 @@ describe('角色授权目标竞态', () => {
 
     host?.querySelector<HTMLButtonElement>('[data-confirm="数据范围"]')?.click()
     expect(api.setDataScope).toHaveBeenCalledWith(2, 5, [20, 21])
+  })
+
+  it('复制角色弹窗预填默认名称与编码并提交复制请求', async () => {
+    mount()
+    clickAction(1, 'copy')
+    await vi.waitFor(() => expect(host?.querySelector('[data-container="复制角色"]')).toBeTruthy())
+    host?.querySelector<HTMLButtonElement>('[data-confirm="复制角色"]')?.click()
+    await vi.waitFor(() =>
+      expect(api.copy).toHaveBeenCalledWith(1, {
+        name: '角色 A-副本',
+        code: 'a_copy',
+        copyMenus: true,
+        copyDataScope: true,
+      }),
+    )
+    await Promise.resolve()
   })
 })

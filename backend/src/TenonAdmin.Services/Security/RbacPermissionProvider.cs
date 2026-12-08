@@ -15,8 +15,13 @@ public class RbacPermissionProvider(
     IRepository<SysRoleMenu> roleMenus,
     IRepository<SysMenu> menus,
     ICacheProvider cache,
-    AdminCacheOptions cacheOptions) : IPermissionProvider
+    AdminCacheOptions cacheOptions,
+    TimeProvider? timeProvider = null) : IPermissionProvider
 {
+    private static readonly AsyncLocal<RoleExpiryHelper.ExpiryCapture?> CurrentExpiryCapture = new();
+
+    private DateTime NowUtc => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
     /// <inheritdoc />
     public virtual async Task<IReadOnlyCollection<string>> GetPermissionCodesAsync(long userId, CancellationToken cancellationToken = default)
     {
@@ -24,22 +29,27 @@ public class RbacPermissionProvider(
         var cached = await cache.GetAsync<string[]>(key, cancellationToken);
         if (cached is not null) return cached;
 
-        var codes = await LoadFromDatabaseAsync(userId);
-        var ttl = cacheOptions.PermissionMinutes > 0 ? TimeSpan.FromMinutes(cacheOptions.PermissionMinutes) : (TimeSpan?)null;
-        await cache.SetAsync(key, codes, ttl, cancellationToken);
+        var (codes, earliest) = await RoleExpiryHelper.RunWithExpiryCaptureAsync(
+            CurrentExpiryCapture,
+            () => LoadFromDatabaseAsync(userId),
+            userRoles,
+            userId,
+            NowUtc);
+        var defaultTtl = cacheOptions.PermissionMinutes > 0 ? TimeSpan.FromMinutes(cacheOptions.PermissionMinutes) : (TimeSpan?)null;
+        var ttl = RoleExpiryHelper.ClampTtl(defaultTtl, earliest, NowUtc, out var shouldCache);
+        if (shouldCache)
+            await cache.SetAsync(key, codes, ttl, cancellationToken);
         return codes;
     }
 
     /// <summary>
-    /// 聚合查库:用户的角色 → 角色的菜单 → 菜单里带路由码且启用的节点的 Permission 去重。
+    /// 聚合查库:用户的有效角色 → 角色的菜单 → 菜单里带路由码且启用的节点的 Permission 去重。
     /// 三步分别短路(无角色/无菜单直接返回空),避免空 IN 查询;仅在缓存未命中时执行。
     /// </summary>
     protected virtual async Task<string[]> LoadFromDatabaseAsync(long userId)
     {
-        var roleIds = await userRoles.AsQueryable()
-            .InnerJoin<SysRole>((ur, r) => ur.RoleId == r.Id && r.Enabled)
-            .Where((ur, r) => ur.UserId == userId)
-            .Select((ur, r) => ur.RoleId).ToListAsync();
+        var (roleIds, earliest) = await RoleExpiryHelper.GetActiveRolesSnapshotAsync(userRoles, userId, NowUtc);
+        RoleExpiryHelper.RecordCapturedExpiry(CurrentExpiryCapture, earliest);
         if (roleIds.Count == 0) return [];
 
         var menuIds = await roleMenus.AsQueryable().Where(x => roleIds.Contains(x.RoleId)).Select(x => x.MenuId).ToListAsync();

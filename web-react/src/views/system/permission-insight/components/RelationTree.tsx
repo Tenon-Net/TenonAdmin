@@ -51,7 +51,20 @@ export function RelationTree({
   onSelectMenu,
   onOpenDetailModule,
 }: RelationTreeProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const formatExpiry = (iso: string | null | undefined): string => {
+    if (!iso) return ''
+    const ms = Date.parse(iso)
+    if (Number.isNaN(ms)) return iso
+    return new Date(ms).toLocaleString(i18n.language || undefined, {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+  }
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set())
 
   const roleModuleBranches = useMemo(() => {
@@ -124,6 +137,7 @@ export function RelationTree({
       name: r.name,
       code: r.code,
       enabled: r.enabled,
+      expiresAt: r.expiresAt ?? null,
       scopeType: r.scopeType,
       grantedCount: countEffectiveRoleMenus(r.grantedMenuIds, enabledActionMenuIds),
       modules: buildRoleMenuGroups(
@@ -295,6 +309,11 @@ export function RelationTree({
                         <Tag variant="filled" style={{ marginInlineEnd: 0 }}>
                           {scopeLabel(role.scopeType)}
                         </Tag>
+                        {role.expiresAt && (
+                          <Tag variant="filled" color="warning" style={{ marginInlineEnd: 0 }}>
+                            {t('permissionInsight.tempRoleUntil', { time: formatExpiry(role.expiresAt) })}
+                          </Tag>
+                        )}
                         {!role.enabled && (
                           <Tag variant="filled" color="error" style={{ marginInlineEnd: 0 }}>
                             {t('permissionInsight.graph.disabled')}

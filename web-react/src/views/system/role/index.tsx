@@ -19,7 +19,7 @@ import { useBatchDelete } from '@/hooks/useBatchDelete'
 import { useAuthStore, useHasPerm } from '@/stores/auth'
 import { menuApi, moduleApi, roleApi, userApi } from '@/api'
 import { translateError } from '@/utils/error'
-import { DataScopeType, type ApiId, type ModuleRow, type RoleInput, type SysRole } from '@/types/api'
+import { DataScopeType, type ApiId, type ModuleRow, type RoleCopyInput, type RoleInput, type SysRole } from '@/types/api'
 import type { MenuTreeNode } from '@/types/menu'
 import { UNASSIGNED } from './grantMenu'
 import { blankRole, roleToInput } from './roleForm'
@@ -137,23 +137,60 @@ export default function RolePage() {
   // ── 授权用户(UserPicker,命令式 ref)──
   const userPickerRef = useRef<UserPickerHandle>(null)
   const [userRoleId, setUserRoleId] = useState<ApiId | null>(null)
+  const userInitialKeysRef = useRef<Set<string>>(new Set())
   const openUsers = useCallback(async (r: SysRole) => {
     setUserRoleId(r.id)
     try {
-      userPickerRef.current?.open(await roleApi.getUsers(r.id))
+      const ids = await roleApi.getUsers(r.id)
+      userInitialKeysRef.current = new Set(ids.map((id) => String(id)))
+      userPickerRef.current?.open(ids)
     } catch (e) {
       message.error(translateError(e))
     }
   }, [message])
   const onUserConfirm = useCallback(async (ids: ApiId[]) => {
     if (userRoleId === null) return
+    const explicitIds = ids.filter((id) => !userInitialKeysRef.current.has(String(id)))
     try {
-      await roleApi.setUsers(userRoleId, ids)
+      if (explicitIds.length > 0) await roleApi.setUsers(userRoleId, ids, explicitIds)
+      else await roleApi.setUsers(userRoleId, ids)
       message.success(t('role.grantUsersSaved'))
     } catch (e) {
       message.error(translateError(e))
     }
   }, [userRoleId, t, message])
+
+  // ── 复制角色弹窗 ──
+  const [copyForm] = Form.useForm<RoleCopyInput>()
+  const [showCopy, setShowCopy] = useState(false)
+  const [copySourceId, setCopySourceId] = useState<ApiId | null>(null)
+  const openCopy = useCallback((r: SysRole) => {
+    setCopySourceId(r.id)
+    copyForm.setFieldsValue({
+      name: `${r.name.slice(0, 61)}-副本`,
+      code: `${r.code.slice(0, 59)}_copy`,
+      copyMenus: true,
+      copyDataScope: true,
+    })
+    setShowCopy(true)
+  }, [copyForm])
+  const saveCopy = async () => {
+    if (copySourceId === null) return
+    const v = await copyForm.validateFields()
+    try {
+      await roleApi.copy(copySourceId, {
+        name: v.name?.trim() || null,
+        code: v.code?.trim() || null,
+        copyMenus: v.copyMenus ?? true,
+        copyDataScope: v.copyDataScope ?? true,
+      })
+      message.success(t('role.copySuccess'))
+      reload()
+    } catch (e) {
+      message.error(translateError(e))
+      return false
+    }
+  }
 
   // ── 数据范围抽屉 ──
   const [showScope, setShowScope] = useState(false)
@@ -212,11 +249,17 @@ export default function RolePage() {
         // QA36:角色定义(编辑/删除)与角色授权面(授权菜单/数据范围)为超管专属;
         // 仅"授权用户"(角色指派面)对普通管理员开放(经 RoleGrantPolicy 收口校验)。
         const moreItems = ([
+          isSuperAdmin && has('POST:/api/v1/sys/role/{id}/copy') ? { key: 'copy', label: t('role.copy') } : null,
           isSuperAdmin && has('PUT:/api/v1/sys/role/menu') ? { key: 'menus', label: t('role.grantMenus') } : null,
           isSuperAdmin && has('PUT:/api/v1/sys/role/datascope') ? { key: 'scope', label: t('role.dataScope') } : null,
           has('PUT:/api/v1/sys/role/users') ? { key: 'users', label: t('role.grantUsers') } : null,
         ] as MenuProps['items'])!.filter(Boolean)
-        const onMore: MenuProps['onClick'] = ({ key }) => (key === 'menus' ? openMenus(r) : key === 'scope' ? openScope(r) : openUsers(r))
+        const onMore: MenuProps['onClick'] = ({ key }) => {
+          if (key === 'copy') void openCopy(r)
+          else if (key === 'menus') void openMenus(r)
+          else if (key === 'scope') void openScope(r)
+          else void openUsers(r)
+        }
         return (
           <Space size={4}>
             {isSuperAdmin && has('PUT:/api/v1/sys/role/{id}') && <Button type="link" size="small" onClick={() => openEdit(r)}>{t('common.edit')}</Button>}
@@ -230,7 +273,7 @@ export default function RolePage() {
         )
       },
     },
-  ], [t, has, isSuperAdmin, reload, openEdit, askDelete, openMenus, openScope, openUsers])
+  ], [t, has, isSuperAdmin, reload, openEdit, askDelete, openCopy, openMenus, openScope, openUsers])
 
   return (
     <>
@@ -301,6 +344,27 @@ export default function RolePage() {
               <OrgTreeSelect multiple value={customOrgIds} onChange={(v) => setCustomOrgIds((v as ApiId[]) ?? [])} placeholder={t('role.customOrgsHint')} style={{ width: '100%' }} />
             </Form.Item>
           )}
+        </Form>
+      </FormContainer>
+
+      {/* 复制角色 */}
+      <FormContainer open={showCopy} onOpenChange={setShowCopy} title={t('role.copyTitle')} width={480} confirmText={t('common.confirm')} onConfirm={saveCopy}>
+        <Form form={copyForm} labelCol={{ span: 7 }} wrapperCol={{ span: 17 }} style={{ marginTop: 12 }}>
+          <Form.Item name="name" label={t('role.copyName')}>
+            <Input placeholder={t('role.copyName')} maxLength={64} />
+          </Form.Item>
+          <Form.Item name="code" label={t('role.copyCode')}>
+            <Input placeholder={t('role.copyCode')} maxLength={64} />
+          </Form.Item>
+          <Form.Item name="copyMenus" label={t('role.copyMenus')} valuePropName="checked">
+            <Switch />
+          </Form.Item>
+          <Form.Item name="copyDataScope" label={t('role.copyDataScope')} valuePropName="checked">
+            <Switch />
+          </Form.Item>
+          <div style={{ fontSize: 12, color: 'var(--ant-color-text-tertiary)', paddingLeft: 4 }}>
+            {t('role.copyHint')}
+          </div>
         </Form>
       </FormContainer>
     </>

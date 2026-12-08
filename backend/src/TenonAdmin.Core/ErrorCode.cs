@@ -294,6 +294,10 @@ public enum ErrorCode
     [MsgKey("error.org.outOfScope")]
     OrgOutOfScope = 42030,
 
+    /// <summary>角色临时授权的到期时间必须晚于当前时间</summary>
+    [MsgKey("error.role.grantExpiryInvalid")]
+    RoleGrantExpiryInvalid = 42031,
+
     // ── 43xxx 字典 / 配置 ────────────────────────────────────────────
 
     /// <summary>字典类型不存在</summary>

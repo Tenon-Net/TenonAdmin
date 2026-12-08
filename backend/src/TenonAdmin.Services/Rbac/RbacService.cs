@@ -22,8 +22,11 @@ public class RbacService(
     IRepository<SysRoleDataScope> roleScopes,
     ICacheProvider cache,
     IRoleGrantPolicy? grantPolicy = null,
-    ICurrentUser? currentUser = null) : IRbacService
+    ICurrentUser? currentUser = null,
+    TimeProvider? timeProvider = null) : IRbacService
 {
+    private DateTime NowUtc => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
     /// <summary>超管专属操作守卫(角色授权面);系统/未认证上下文视为可信,不受限。</summary>
     protected virtual void EnsureSuperAdmin() =>
         AdminException.ThrowIf(
@@ -96,17 +99,56 @@ public class RbacService(
     /// <inheritdoc />
     public virtual async Task SetUserRolesAsync(long userId, IReadOnlyCollection<long> roleIds)
     {
+        var nowUtc = NowUtc;
+        // 仅传 RoleId 列表（兼容旧调用方）：保留既有未过期角色的 ExpiresAt；
+        // 对已过期的绑定拒绝经陈旧 ID 列表静默恢复为永久有效（须显式走 SetUserRoleAssignmentsAsync）。
+        var existingByRole = (await userRoles.AsQueryable().Where(x => x.UserId == userId).ToListAsync())
+            .ToDictionary(x => x.RoleId, x => x.ExpiresAt);
+
+        var assignments = roleIds
+            .Distinct()
+            .Select(rid => new UserRoleAssignment
+            {
+                RoleId = rid,
+                ExpiresAt = ResolveLegacyExpiry(existingByRole, rid, nowUtc),
+            })
+            .ToList();
+        await SetUserRoleAssignmentsAsync(userId, assignments);
+    }
+
+    /// <inheritdoc />
+    public virtual async Task SetUserRoleAssignmentsAsync(long userId, IReadOnlyCollection<UserRoleAssignment> assignments)
+    {
         var user = await users.GetByIdAsync(userId);
         AdminException.ThrowIf(user is null, ErrorCode.UserNotFound);
 
-        // QA36:只对"相对已有关联新增"的角色做转授校验——全量替换语义下,若连同被保留的既有关联一起校验,
-        // 非超管重新提交一份"早先由超管授过某不可转授角色"的既有集合时,即便一个角色都没多加也会被误挡。
-        var oldRoleIds = await userRoles.AsQueryable().Where(x => x.UserId == userId).Select(x => x.RoleId).ToListAsync();
-        var addedRoleIds = roleIds.Except(oldRoleIds).ToList();
-        if (grantPolicy is not null)
-            await grantPolicy.EnsureGrantableAsync(addedRoleIds, userId, user!.OrgId);
+        var nowUtc = NowUtc;
+        var byRole = new Dictionary<long, DateTime?>();
+        foreach (var item in assignments)
+        {
+            if (item is null) continue;
+            var exp = RoleExpiryHelper.NormalizeUtc(item.ExpiresAt);
+            AdminException.ThrowIf(exp is { } dt && dt <= nowUtc, ErrorCode.RoleGrantExpiryInvalid);
+            byRole[item.RoleId] = exp;
+        }
 
-        var links = roleIds.Distinct().Select(rid => new SysUserRole { UserId = userId, RoleId = rid }).ToList();
+        // QA36: 新增、已过期重授或延长有效期的角色均须经过转授策略校验，防止非超管把临时授权偷偷延成永久
+        var oldByRole = (await userRoles.AsQueryable().Where(x => x.UserId == userId).ToListAsync())
+            .ToDictionary(x => x.RoleId, x => x.ExpiresAt);
+        var rolesToCheck = byRole
+            .Where(kv =>
+            {
+                var existed = oldByRole.TryGetValue(kv.Key, out var oldExp);
+                return RoleExpiryHelper.RequiresDelegationCheck(existed, oldExp, kv.Value, nowUtc);
+            })
+            .Select(kv => kv.Key)
+            .ToList();
+        if (grantPolicy is not null && rolesToCheck.Count > 0)
+            await grantPolicy.EnsureGrantableAsync(rolesToCheck, userId, user!.OrgId);
+
+        var links = byRole
+            .Select(kv => new SysUserRole { UserId = userId, RoleId = kv.Key, ExpiresAt = kv.Value })
+            .ToList();
         await ReplaceAsync(
             deleteExisting: () => userRoles.Db.Deleteable<SysUserRole>().Where(x => x.UserId == userId).ExecuteCommandAsync(),
             insertNew: links);
@@ -122,35 +164,162 @@ public class RbacService(
         await roleMenus.AsQueryable().Where(x => x.RoleId == roleId).Select(x => x.MenuId).ToListAsync();
 
     /// <inheritdoc />
-    public virtual async Task<IReadOnlyCollection<long>> GetUserRoleIdsAsync(long userId) =>
-        await userRoles.AsQueryable().Where(x => x.UserId == userId).Select(x => x.RoleId).ToListAsync();
+    public virtual async Task<IReadOnlyCollection<long>> GetUserRoleIdsAsync(long userId)
+    {
+        var nowUtc = NowUtc;
+        return await userRoles.AsQueryable()
+            .Where(x => x.UserId == userId && (x.ExpiresAt == null || x.ExpiresAt > nowUtc))
+            .Select(x => x.RoleId)
+            .ToListAsync();
+    }
 
     /// <inheritdoc />
-    public virtual async Task<IReadOnlyCollection<long>> GetRoleUserIdsAsync(long roleId) =>
-        await userRoles.AsQueryable().Where(x => x.RoleId == roleId).Select(x => x.UserId).ToListAsync();
+    public virtual async Task<IReadOnlyList<UserRoleAssignment>> GetUserRoleAssignmentsAsync(long userId)
+    {
+        var nowUtc = NowUtc;
+        return (await userRoles.AsQueryable()
+            .Where(x => x.UserId == userId && (x.ExpiresAt == null || x.ExpiresAt > nowUtc))
+            .OrderBy(x => x.Id)
+            .ToListAsync())
+            .Select(x => new UserRoleAssignment
+            {
+                RoleId = x.RoleId,
+                ExpiresAt = RoleExpiryHelper.NormalizeUtc(x.ExpiresAt),
+            })
+            .ToList();
+    }
+
+    /// <inheritdoc />
+    public virtual async Task<IReadOnlyCollection<long>> GetRoleUserIdsAsync(long roleId)
+    {
+        var nowUtc = NowUtc;
+        return await userRoles.AsQueryable()
+            .Where(x => x.RoleId == roleId && (x.ExpiresAt == null || x.ExpiresAt > nowUtc))
+            .Select(x => x.UserId)
+            .ToListAsync();
+    }
+
+    /// <inheritdoc />
+    public virtual async Task<IReadOnlyList<RoleUserAssignment>> GetRoleUserAssignmentsAsync(long roleId)
+    {
+        var nowUtc = NowUtc;
+        return (await userRoles.AsQueryable()
+            .Where(x => x.RoleId == roleId && (x.ExpiresAt == null || x.ExpiresAt > nowUtc))
+            .OrderBy(x => x.Id)
+            .ToListAsync())
+            .Select(x => new RoleUserAssignment
+            {
+                UserId = x.UserId,
+                ExpiresAt = RoleExpiryHelper.NormalizeUtc(x.ExpiresAt),
+            })
+            .ToList();
+    }
 
     /// <inheritdoc />
     public virtual async Task SetRoleUsersAsync(long roleId, IReadOnlyCollection<long> userIds)
     {
+        var nowUtc = NowUtc;
+        var existingByUser = (await userRoles.AsQueryable().Where(x => x.RoleId == roleId).ToListAsync())
+            .ToDictionary(x => x.UserId, x => x.ExpiresAt);
+
+        var assignments = userIds
+            .Distinct()
+            .Select(uid => new RoleUserAssignment
+            {
+                UserId = uid,
+                ExpiresAt = ResolveLegacyExpiry(existingByUser, uid, nowUtc),
+            })
+            .ToList();
+        await SetRoleUserAssignmentsAsync(roleId, assignments);
+    }
+
+    /// <inheritdoc />
+    public virtual async Task SetRoleUsersWithExplicitAsync(long roleId, IReadOnlyCollection<long> userIds, IReadOnlyCollection<long>? explicitUserIds)
+    {
+        if (explicitUserIds is null || explicitUserIds.Count == 0)
+        {
+            await SetRoleUsersAsync(roleId, userIds);
+            return;
+        }
+
+        var explicitSet = explicitUserIds.ToHashSet();
+        var existingByUser = (await userRoles.AsQueryable().Where(x => x.RoleId == roleId).ToListAsync())
+            .ToDictionary(x => x.UserId, x => x.ExpiresAt);
+
+        // 若没有任何新勾选用户命中既有计时绑定（含已过期残行），继续走 2 参路径以保留消费方覆写
+        if (!existingByUser.Any(kv => kv.Value is not null && explicitSet.Contains(kv.Key)))
+        {
+            await SetRoleUsersAsync(roleId, userIds);
+            return;
+        }
+
+        var nowUtc = NowUtc;
+        var assignments = userIds
+            .Distinct()
+            .Select(uid => new RoleUserAssignment
+            {
+                UserId = uid,
+                ExpiresAt = explicitSet.Contains(uid)
+                    ? null
+                    : ResolveLegacyExpiry(existingByUser, uid, nowUtc),
+            })
+            .ToList();
+        await SetRoleUserAssignmentsAsync(roleId, assignments);
+    }
+
+    private static DateTime? ResolveLegacyExpiry(IReadOnlyDictionary<long, DateTime?> existingByKey, long key, DateTime nowUtc)
+    {
+        if (!existingByKey.TryGetValue(key, out var oldExp)) return null;
+        AdminException.ThrowIf(!RoleExpiryHelper.IsActive(oldExp, nowUtc), ErrorCode.RoleGrantExpiryInvalid);
+        return RoleExpiryHelper.NormalizeUtc(oldExp);
+    }
+
+    /// <inheritdoc />
+    public virtual async Task SetRoleUserAssignmentsAsync(long roleId, IReadOnlyCollection<RoleUserAssignment> assignments)
+    {
         AdminException.ThrowIf(!await roles.AnyAsync(r => r.Id == roleId), ErrorCode.RoleNotFound);
 
-        var oldUserIds = await userRoles.AsQueryable().Where(x => x.RoleId == roleId).Select(x => x.UserId).ToListAsync();
-
-        // QA36:只对"新增"的用户做转授校验(同 SetUserRolesAsync 的理由);每个新增用户各自的机构决定是否在范围内。
-        var addedUserIds = userIds.Except(oldUserIds).ToList();
-        if (grantPolicy is not null && addedUserIds.Count > 0)
+        var nowUtc = NowUtc;
+        var byUser = new Dictionary<long, DateTime?>();
+        foreach (var item in assignments)
         {
-            var addedUsers = await users.AsQueryable().Where(u => addedUserIds.Contains(u.Id)).Select(u => new { u.Id, u.OrgId }).ToListAsync();
-            foreach (var u in addedUsers)
+            if (item is null) continue;
+            var exp = RoleExpiryHelper.NormalizeUtc(item.ExpiresAt);
+            AdminException.ThrowIf(exp is { } dt && dt <= nowUtc, ErrorCode.RoleGrantExpiryInvalid);
+            byUser[item.UserId] = exp;
+        }
+
+        var existing = await userRoles.AsQueryable().Where(x => x.RoleId == roleId).ToListAsync();
+        var oldByUser = existing.ToDictionary(x => x.UserId, x => x.ExpiresAt);
+
+        // QA36: 新增、已过期重授或延长有效期的用户均须经过转授校验
+        var usersToCheck = byUser
+            .Where(kv =>
+            {
+                var existed = oldByUser.TryGetValue(kv.Key, out var oldExp);
+                return RoleExpiryHelper.RequiresDelegationCheck(existed, oldExp, kv.Value, nowUtc);
+            })
+            .Select(kv => kv.Key)
+            .ToList();
+
+        if (grantPolicy is not null && usersToCheck.Count > 0)
+        {
+            var checkedUsers = await users.AsQueryable()
+                .Where(u => usersToCheck.Contains(u.Id))
+                .Select(u => new { u.Id, u.OrgId })
+                .ToListAsync();
+            foreach (var u in checkedUsers)
                 await grantPolicy.EnsureGrantableAsync([roleId], u.Id, u.OrgId);
         }
 
-        var links = userIds.Distinct().Select(uid => new SysUserRole { UserId = uid, RoleId = roleId }).ToList();
+        var links = byUser
+            .Select(kv => new SysUserRole { UserId = kv.Key, RoleId = roleId, ExpiresAt = kv.Value })
+            .ToList();
         await ReplaceAsync(
             deleteExisting: () => userRoles.Db.Deleteable<SysUserRole>().Where(x => x.RoleId == roleId).ExecuteCommandAsync(),
             insertNew: links);
 
-        var affected = oldUserIds.Union(userIds).Distinct().ToList();
+        var affected = oldByUser.Keys.Union(byUser.Keys).Distinct().ToList();
         await InvalidatePermissionsAsync(affected);
         await InvalidateScopesAsync(affected);
         await cache.IncrementAsync(CacheKeys.PortalGeneration);

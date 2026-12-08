@@ -16,8 +16,13 @@ public class DataScopeProvider(
     IRepository<SysRoleDataScope> roleScopes,
     IRepository<SysOrg> orgs,
     ICacheProvider cache,
-    AdminCacheOptions cacheOptions) : IDataScopeProvider
+    AdminCacheOptions cacheOptions,
+    TimeProvider? timeProvider = null) : IDataScopeProvider
 {
+    private static readonly AsyncLocal<RoleExpiryHelper.ExpiryCapture?> CurrentExpiryCapture = new();
+
+    private DateTime NowUtc => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
     /// <inheritdoc />
     public virtual async Task<DataScopeResult> ResolveAsync(long userId, CancellationToken cancellationToken = default)
     {
@@ -25,19 +30,24 @@ public class DataScopeProvider(
         var cached = await cache.GetAsync<DataScopeResult>(key, cancellationToken);
         if (cached is not null) return cached;
 
-        var result = await ComputeAsync(userId);
-        var ttl = cacheOptions.PermissionMinutes > 0 ? TimeSpan.FromMinutes(cacheOptions.PermissionMinutes) : (TimeSpan?)null;
-        await cache.SetAsync(key, result, ttl, cancellationToken);
+        var (result, earliest) = await RoleExpiryHelper.RunWithExpiryCaptureAsync(
+            CurrentExpiryCapture,
+            () => ComputeAsync(userId),
+            userRoles,
+            userId,
+            NowUtc);
+        var defaultTtl = cacheOptions.PermissionMinutes > 0 ? TimeSpan.FromMinutes(cacheOptions.PermissionMinutes) : (TimeSpan?)null;
+        var ttl = RoleExpiryHelper.ClampTtl(defaultTtl, earliest, NowUtc, out var shouldCache);
+        if (shouldCache)
+            await cache.SetAsync(key, result, ttl, cancellationToken);
         return result;
     }
 
     /// <summary>聚合查库计算生效范围(仅缓存未命中时执行)。</summary>
     protected virtual async Task<DataScopeResult> ComputeAsync(long userId)
     {
-        var roleIds = await userRoles.AsQueryable()
-            .InnerJoin<SysRole>((ur, r) => ur.RoleId == r.Id && r.Enabled)
-            .Where((ur, r) => ur.UserId == userId)
-            .Select((ur, r) => ur.RoleId).ToListAsync();
+        var (roleIds, earliest) = await RoleExpiryHelper.GetActiveRolesSnapshotAsync(userRoles, userId, NowUtc);
+        RoleExpiryHelper.RecordCapturedExpiry(CurrentExpiryCapture, earliest);
         if (roleIds.Count == 0) return DataScopeResult.Restricted([], includeSelf: true, userId); // 无角色/全禁用 → 仅本人
 
         var scopes = await roleScopes.AsQueryable().Where(x => roleIds.Contains(x.RoleId)).ToListAsync();

@@ -81,6 +81,7 @@ internal sealed class DefaultMenuSeed : ISeedData<SysMenu>
         new SysMenu { Id = 114, ParentId = 87, Type = MenuType.Button, Title = "角色-取用户", Permission = "GET:/api/v1/sys/role/{id}/users", Sort = 27, Enabled = true },
         new SysMenu { Id = 115, ParentId = 87, Type = MenuType.Button, Title = "角色-授权用户", Permission = "PUT:/api/v1/sys/role/users", Sort = 28, Enabled = true },
         new SysMenu { Id = 164, ParentId = 87, Type = MenuType.Button, Title = "角色-矩阵批量授权", Permission = "PUT:/api/v1/sys/role/menus/batch", Sort = 29, Enabled = true },
+        new SysMenu { Id = 166, ParentId = 87, Type = MenuType.Button, Title = "角色-复制", Permission = "POST:/api/v1/sys/role/{id}/copy", Sort = 30, Enabled = true },
 
         // 权限视图页(PermissionInsightController:用户/角色/菜单权限关系与反查)。
         new SysMenu { Id = 158, ParentId = 10, Type = MenuType.Menu, Title = "权限视图", Permission = "", Path = "/system/permission-insight", Component = "system/permission-insight/index", Icon = "ph:list-magnifying-glass-duotone", Sort = 5, Enabled = true, Visible = true },

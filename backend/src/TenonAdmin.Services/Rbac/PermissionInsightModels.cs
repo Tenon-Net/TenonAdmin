@@ -279,6 +279,9 @@ public record InsightUserRoleDetail
     /// <summary>是否可转授</summary>
     public bool? IsDelegatable { get; init; }
 
+    /// <summary>授权到期时间（UTC，可空；null 表示永久有效）</summary>
+    public DateTime? ExpiresAt { get; init; }
+
     /// <summary>该角色的数据范围类型</summary>
     public DataScopeType? ScopeType { get; init; }
 
