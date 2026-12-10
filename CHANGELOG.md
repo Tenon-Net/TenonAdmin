@@ -16,6 +16,15 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 <!-- #region releases -->
 ## Unreleased
 
+## 0.8.3 - 2026-12-10
+
+修复临时角色有效期在多数据库方言下的亚秒精度漂移问题，并加固多库 CI 测试稳定性。
+
+### Fixed
+
+- 将临时角色授权到期时间（`SysUserRole.ExpiresAt`）经 `RoleExpiryHelper.NormalizeUtc` 统一向下取整到整秒 UTC（并规范 `InnerJoin<SysRole>` 布尔谓词为 `r.Enabled == true`），消除 MySQL `datetime(0)` 毫秒四舍五入进位、SQL Server `datetime` `1/300` 秒舍入与 PostgreSQL 微秒截断引起的读写偏差，防止非超管原样重提未改动期限的不可转授临时角色时误触 `41004 RoleNotDelegatable`。
+- 修复 `TemporaryRoleGrantTests` 在慢库首次初始化时提前取墙钟基准导致的相对有效期竞态，补齐亚秒尾巴与原样重提回归用例，并将 `TemporaryRoleGrantTests` 纳入 `backend-ci` 的 SQL Server 推送/PR 验证子集。
+
 ## 0.8.2 - 2026-12-08
 
 补齐对象存储、可观测性、飞书登录、群机器人告警与短信 5 个可选卫星包，增强 RBAC 权限视图与角色治理、敏感字段脱敏、多组织兼职、双端高频业务组件及 `tenon-app` 多卫星脚手架能力。
