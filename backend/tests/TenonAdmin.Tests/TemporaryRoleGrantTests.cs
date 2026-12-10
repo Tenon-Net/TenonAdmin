@@ -111,7 +111,6 @@ public class TemporaryRoleGrantTests
             },
         };
 
-        var expiryUtc = clock.GetUtcNow().UtcDateTime.AddMinutes(5);
         long permRoleId, tempRoleId, userId, inOrgTargetId, outOrgTargetId;
         var userAccount = "tmp_exec_" + Guid.CreateVersion7().ToString("N")[..6];
         const string userPwd = "TmpExec@123456";
@@ -138,6 +137,8 @@ public class TemporaryRoleGrantTests
             await rbac.SetRoleMenusAsync(tempRoleId, [24L, 161L]);
             await rbac.SetRoleDataScopeAsync(tempRoleId, DataScopeType.All);
 
+            // 在宿主完成首次建库/初始化后再计算未来到期时间，避免慢库启动耗时吃掉相对时间窗
+            var expiryUtc = clock.GetUtcNow().UtcDateTime.AddMinutes(5);
             var u = await users.AddAsync(new AddUserInput
             {
                 Account = userAccount,
@@ -279,7 +280,6 @@ public class TemporaryRoleGrantTests
         };
 
         long roleId, userId;
-        var expiryUtc = clock.GetUtcNow().UtcDateTime.AddSeconds(45);
 
         using (var scope = f.Services.CreateScope())
         {
@@ -294,6 +294,8 @@ public class TemporaryRoleGrantTests
             await rbac.SetRoleMenusAsync(roleId, [11L]);
             await rbac.SetRoleDataScopeAsync(roleId, DataScopeType.Org);
 
+            // 在宿主与角色完成初始化后再取当前时钟，避免 CI 首次建库耗时导致 +60s 在 AddAsync 前过期
+            var expiryUtc = clock.GetUtcNow().UtcDateTime.AddSeconds(60);
             var u = await users.AddAsync(new AddUserInput
             {
                 Account = "ttl_u_" + Guid.CreateVersion7().ToString("N")[..6],
@@ -318,8 +320,8 @@ public class TemporaryRoleGrantTests
         var dsSet = spyCache.RecordedSets.Single(s => s.Key.StartsWith("scope:", StringComparison.Ordinal));
         Assert.NotNull(permSet.Expiry);
         Assert.NotNull(dsSet.Expiry);
-        Assert.InRange(permSet.Expiry!.Value.TotalSeconds, 1, 46);
-        Assert.InRange(dsSet.Expiry!.Value.TotalSeconds, 1, 46);
+        Assert.InRange(permSet.Expiry!.Value.TotalSeconds, 1, 61);
+        Assert.InRange(dsSet.Expiry!.Value.TotalSeconds, 1, 61);
     }
 
     [Fact]
@@ -335,12 +337,8 @@ public class TemporaryRoleGrantTests
             },
         };
 
-        var t0 = clock.GetUtcNow().UtcDateTime;
-        var origExpiry = t0.AddMinutes(30);
-        var shorterExpiry = t0.AddMinutes(10);
-        var extendedExpiry = t0.AddMinutes(60);
-
         long nonDelegatableRoleId, targetUserId;
+        DateTime expectedOrigExpiry, origExpiryWithSubSecond, shorterExpiry, extendedExpiry;
         var opAccount = "tmp_op_" + Guid.CreateVersion7().ToString("N")[..6];
         const string opPassword = "Op@123456";
 
@@ -365,6 +363,13 @@ public class TemporaryRoleGrantTests
             await rbac.SetRoleMenusAsync(opRole.Id, allMenus);
             await rbac.SetRoleDataScopeAsync(opRole.Id, DataScopeType.All);
 
+            var t0 = clock.GetUtcNow().UtcDateTime;
+            expectedOrigExpiry = FloorSecondsUtc(t0).AddMinutes(30);
+            // 显式携带跨库最容易发生舍入/截断偏差的小数尾（.9796770s），验证全库统一向下取整到整秒
+            origExpiryWithSubSecond = expectedOrigExpiry.AddMilliseconds(979).AddTicks(6770);
+            shorterExpiry = expectedOrigExpiry.AddMinutes(-20);
+            extendedExpiry = expectedOrigExpiry.AddMinutes(30);
+
             await users.AddAsync(new AddUserInput { Account = opAccount, Password = opPassword, Name = "操作员", Enabled = true, RoleIds = [opRole.Id] });
             var tgt = await users.AddAsync(new AddUserInput
             {
@@ -372,18 +377,33 @@ public class TemporaryRoleGrantTests
                 Password = "Test@123456",
                 Name = "目标用户",
                 Enabled = true,
-                RoleAssignments = [new UserRoleAssignment { RoleId = nonDelegatableRoleId, ExpiresAt = origExpiry }],
+                RoleAssignments = [new UserRoleAssignment { RoleId = nonDelegatableRoleId, ExpiresAt = origExpiryWithSubSecond }],
             });
             targetUserId = tgt.Id;
 
-            // 1. 旧版 SetUserRolesAsync 保活同一角色，不得洗白成永久授权
+            // 1. 旧版 SetUserRolesAsync 保活同一角色，不得洗白成永久授权，且跨库读回与整秒预期严格一致
             await rbac.SetUserRolesAsync(targetUserId, [nonDelegatableRoleId]);
             var preserved = await rbac.GetUserRoleAssignmentsAsync(targetUserId);
             var preservedItem = Assert.Single(preserved);
-            Assert.Equal(origExpiry, preservedItem.ExpiresAt);
+            Assert.Equal(expectedOrigExpiry, preservedItem.ExpiresAt);
         }
 
         var opClient = WithToken(f.CreateClient(), await f.CreateClient().LoginToken(opAccount, opPassword));
+
+        // 1.5 非超管携带同整秒亚秒尾巴（未延长期限）原样重提不可转授临时角色 → 放行，不得误判 41004
+        var preserveSubSecond = await (await opClient.PutJson($"/api/v1/sys/user/{targetUserId}", new
+        {
+            name = "目标用户",
+            enabled = true,
+            roleAssignments = new[] { new { roleId = nonDelegatableRoleId, expiresAt = origExpiryWithSubSecond } },
+        })).ReadEnvelope();
+        Assert.Equal(0, preserveSubSecond.GetProperty("code").GetInt32());
+        using (var verifyScope = f.Services.CreateScope())
+        {
+            var rbac = verifyScope.ServiceProvider.GetRequiredService<IRbacService>();
+            var preservedItem = Assert.Single(await rbac.GetUserRoleAssignmentsAsync(targetUserId));
+            Assert.Equal(expectedOrigExpiry, preservedItem.ExpiresAt);
+        }
 
         // 2. 非超管尝试将不可转授临时角色转永久或延长期限 → 41004 RoleNotDelegatable
         var makePermanent = await (await opClient.PutJson($"/api/v1/sys/user/{targetUserId}", new
@@ -424,7 +444,6 @@ public class TemporaryRoleGrantTests
             },
         };
 
-        var expiryUtc = clock.GetUtcNow().UtcDateTime.AddMinutes(5);
         long roleId, permUserId, tempUserId, expiredUserId;
 
         using (var scope = f.Services.CreateScope())
@@ -437,6 +456,7 @@ public class TemporaryRoleGrantTests
             await roles.InsertAsync(role);
             roleId = role.Id;
 
+            var expiryUtc = clock.GetUtcNow().UtcDateTime.AddMinutes(5);
             permUserId = (await users.AddAsync(new AddUserInput
             {
                 Account = "wf_perm_" + Guid.CreateVersion7().ToString("N")[..6],
@@ -817,6 +837,9 @@ public class TemporaryRoleGrantTests
         public Task InvalidateByRoleAsync(long roleId) => Task.CompletedTask;
         public Task OnRoleDeletedAsync(long roleId) => Task.CompletedTask;
     }
+
+    private static DateTime FloorSecondsUtc(DateTime utc) =>
+        new(utc.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond, DateTimeKind.Utc);
 
     private static bool TreeContainsId(IEnumerable<MenuNode> nodes, long id)
     {

@@ -8,15 +8,23 @@ using TenonAdmin.SqlSugar;
 /// </summary>
 internal static class RoleExpiryHelper
 {
-    internal static DateTime? NormalizeUtc(DateTime? value) =>
-        value is { } dt
-            ? dt.Kind switch
-            {
-                DateTimeKind.Utc => dt,
-                DateTimeKind.Local => dt.ToUniversalTime(),
-                _ => DateTime.SpecifyKind(dt, DateTimeKind.Utc),
-            }
-            : null;
+    /// <summary>
+    /// 将授权到期时间统一归一化为整秒精度 UTC：
+    /// MySQL <c>datetime(0)</c> 会对毫秒四舍五入、SQL Server <c>datetime</c> 会按 <c>1/300</c> 秒取整、
+    /// PostgreSQL 会截断微秒，统一向下取整到整秒可保证跨库读写完全一致，
+    /// 也避免 <see cref="RequiresDelegationCheck"/> 在未改动期限的原值重提时误判“延长期限”。
+    /// </summary>
+    internal static DateTime? NormalizeUtc(DateTime? value)
+    {
+        if (value is not { } dt) return null;
+        var utc = dt.Kind switch
+        {
+            DateTimeKind.Utc => dt,
+            DateTimeKind.Local => dt.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(dt, DateTimeKind.Utc),
+        };
+        return new DateTime(utc.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+    }
 
     /// <summary>
     /// 判断某条授权记录在 <paramref name="nowUtc"/> 下是否仍处于有效期内。
@@ -46,7 +54,7 @@ internal static class RoleExpiryHelper
         DateTime nowUtc)
     {
         var rows = await userRoles.AsQueryable()
-            .InnerJoin<SysRole>((ur, r) => ur.RoleId == r.Id && r.Enabled)
+            .InnerJoin<SysRole>((ur, r) => ur.RoleId == r.Id && r.Enabled == true)
             .Where((ur, r) => ur.UserId == userId && (ur.ExpiresAt == null || ur.ExpiresAt > nowUtc))
             .Select((ur, r) => new { ur.RoleId, ur.ExpiresAt })
             .ToListAsync();
@@ -110,7 +118,7 @@ internal static class RoleExpiryHelper
         DateTime nowUtc)
     {
         var list = await userRoles.AsQueryable()
-            .InnerJoin<SysRole>((ur, r) => ur.RoleId == r.Id && r.Enabled)
+            .InnerJoin<SysRole>((ur, r) => ur.RoleId == r.Id && r.Enabled == true)
             .Where((ur, r) => ur.UserId == userId && ur.ExpiresAt != null && ur.ExpiresAt > nowUtc)
             .Select((ur, r) => ur.ExpiresAt)
             .ToListAsync();
