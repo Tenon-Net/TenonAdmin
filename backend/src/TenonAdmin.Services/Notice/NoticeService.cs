@@ -5,9 +5,8 @@ using TenonAdmin.SqlSugar;
 namespace TenonAdmin.Services;
 
 /// <summary>
-/// <see cref="INoticeService"/> 默认实现。通知为全体广播(实体继承 <see cref="BaseEntity"/> 不带机构范围),
-/// 每用户已读状态记 <see cref="SysNoticeRead"/>(存在一行=已读)。未读数每次实时统计——
-/// <c>// ponytail: 未读用两条 COUNT 级查询实时算,不缓存(避免发布/已读后缓存滞后);用户量巨大再上按用户缓存 + 发布/已读时失效。</c>
+/// <see cref="INoticeService"/> 默认实现。通知按接收目标可见，不带机构范围。
+/// 每用户已读状态记 <see cref="SysNoticeRead"/>。未读数在库中实时统计，避免发布或标记已读后的缓存滞后。
 /// </summary>
 public class NoticeService(
     IRepository<SysNotice> notices,
@@ -21,6 +20,8 @@ public class NoticeService(
     IRepository<SysUser>? users = null,
     IRepository<SysRole>? roles = null) : INoticeService
 {
+    private const int ReadBatchSize = 128;
+
     /// <summary>当前登录用户 Id(用户端端点均 <c>[ActiveSession]</c> 保证已认证;缺失按令牌失效处理)。</summary>
     private long CurrentUserId
     {
@@ -33,21 +34,28 @@ public class NoticeService(
 
     /// <summary>
     /// "当前用户可见"的通知查询:全体广播 + 定向到我角色/我本人的。
-    /// <para>ICurrentUser 不带角色,角色经 <see cref="IRbacService.GetUserRoleIdsAsync"/>(已缓存)取;
-    /// 定向命中的 NoticeId 用一次 join 预载(ponytail: 全量载入,定向通知量巨大再改 exists 子查询)。</para>
+    /// <para>角色仍由 <see cref="IRbacService.GetUserRoleIdsAsync"/> 决定。
+    /// 使用接收目标的存在性判断，用户同时持有多个命中角色时也只得到一条通知。</para>
     /// </summary>
     protected virtual async Task<ISugarQueryable<SysNotice>> VisibleToMeAsync(long me)
     {
         var myRoleIds = (await rbac.GetUserRoleIdsAsync(me)).ToList();
-        var targetedIds = await receivers.AsQueryable()
-            .InnerJoin<SysNotice>((r, n) => r.NoticeId == n.Id)
-            .Where((r, n) => (n.ReceiverType == ReceiverType.Role && myRoleIds.Contains(r.ReceiverId))
-                          || (n.ReceiverType == ReceiverType.User && r.ReceiverId == me))
-            .Select((r, n) => r.NoticeId)
-            .ToListAsync();
         return notices.AsQueryable()
-            .Where(n => n.ReceiverType == ReceiverType.All || targetedIds.Contains(n.Id));
+            .Where(n => n.ReceiverType == ReceiverType.All ||
+                SqlFunc.Subqueryable<SysNoticeReceiver>()
+                    .EnableTableFilter()
+                    .Where(r => r.NoticeId == n.Id &&
+                        ((n.ReceiverType == ReceiverType.Role && myRoleIds.Contains(r.ReceiverId))
+                         || (n.ReceiverType == ReceiverType.User && r.ReceiverId == me)))
+                    .Any());
     }
+
+    /// <summary>筛选尚无有效已读回执的通知，沿用回执的全局过滤器。</summary>
+    protected virtual ISugarQueryable<SysNotice> FilterUnread(ISugarQueryable<SysNotice> visible, long userId) =>
+        visible.Where(n => SqlFunc.Subqueryable<SysNoticeRead>()
+            .EnableTableFilter()
+            .Where(r => r.NoticeId == n.Id && r.UserId == userId)
+            .NotAny());
 
     /// <inheritdoc />
     public virtual async Task<long> PublishAsync(NoticePublishInput input)
@@ -79,7 +87,7 @@ public class NoticeService(
             await receivers.InsertRangeAsync(rows);
         }
         // 实时推送(开启时):发布即广播 notice-changed,各端立刻自查未读角标(替代最长 30s 轮询延迟)。
-        // ponytail: 广播让各端自查(client 再打 unread-count,2 条 COUNT 很便宜);定向精确唤醒 receiver(角色→用户)集,公告量大再优化。
+        // ponytail: 广播让各端自查未读数。并发量大时可按接收目标缩小推送范围。
         if (realtime is not null)
             await realtime.NotifyAllAsync("notice-changed");
         return entity.Id;
@@ -130,17 +138,26 @@ public class NoticeService(
     public virtual async Task<PagedList<NoticeMineItem>> PageMineAsync(NoticePageInput input)
     {
         var me = CurrentUserId;
-        // 已读回执全量载入,既用于 OnlyUnread 过滤、也用于回填 IsRead。ponytail: 量大再改子查询。
-        var readIds = await reads.AsQueryable().Where(r => r.UserId == me).Select(r => r.NoticeId).ToListAsync();
         var visible = await VisibleToMeAsync(me);
+        if (input.OnlyUnread == true)
+            visible = FilterUnread(visible, me);
+
         var page = await visible
             .WhereIF(!string.IsNullOrEmpty(input.Title), n => n.Title.Contains(input.Title!))
             .WhereIF(input.Type.HasValue, n => n.Type == input.Type!.Value)
-            .WhereIF(input.OnlyUnread == true && readIds.Count > 0, n => !readIds.Contains(n.Id))
-            .OrderBy(n => n.CreateTime, OrderByType.Desc)
+            .OrderByDescending(n => n.CreateTime)
+            .OrderByDescending(n => n.Id)
             .ToPagedListAsync(input.Current, input.Size);
 
-        var readSet = readIds.ToHashSet();
+        HashSet<long> readSet = [];
+        if (input.OnlyUnread != true && page.Items.Count > 0)
+        {
+            var pageIds = page.Items.Select(n => n.Id).ToList();
+            readSet = [.. await reads.AsQueryable()
+                .Where(r => r.UserId == me && pageIds.Contains(r.NoticeId))
+                .Select(r => r.NoticeId).ToListAsync()];
+        }
+
         return new PagedList<NoticeMineItem>
         {
             Current = page.Current,
@@ -162,12 +179,7 @@ public class NoticeService(
     public virtual async Task<int> UnreadCountAsync()
     {
         var me = CurrentUserId;
-        // 未读 = 可见通知里当前用户没有已读回执的。ponytail: readIds 全量载入,量大再改 NotExists 子查询。
-        var readIds = await reads.AsQueryable().Where(r => r.UserId == me).Select(r => r.NoticeId).ToListAsync();
-        var visible = await VisibleToMeAsync(me);
-        return await visible
-            .WhereIF(readIds.Count > 0, n => !readIds.Contains(n.Id))
-            .CountAsync();
+        return await FilterUnread(await VisibleToMeAsync(me), me).CountAsync();
     }
 
     /// <inheritdoc />
@@ -179,22 +191,66 @@ public class NoticeService(
         AdminException.ThrowIf(
             !await visible.AnyAsync(n => n.Id == noticeId),
             ErrorCode.NoticeNotFound);
-        var already = await reads.AsQueryable().AnyAsync(r => r.UserId == me && r.NoticeId == noticeId);
-        if (already) return; // 幂等:已读回执唯一,不重复插
-        await reads.InsertAsync(new SysNoticeRead { UserId = me, NoticeId = noticeId });
+        await InsertReadIfAbsentAsync(me, noticeId);
     }
 
     /// <inheritdoc />
     public virtual async Task MarkAllReadAsync()
     {
         var me = CurrentUserId;
-        var readIds = await reads.AsQueryable().Where(r => r.UserId == me).Select(r => r.NoticeId).ToListAsync();
-        var visible = await VisibleToMeAsync(me);
-        var unreadIds = await visible
-            .WhereIF(readIds.Count > 0, n => !readIds.Contains(n.Id))
-            .Select(n => n.Id).ToListAsync();
-        // ponytail: 逐条插入已读回执;未读量巨大再改批量插入。
-        foreach (var noticeId in unreadIds)
-            await reads.InsertAsync(new SysNoticeRead { UserId = me, NoticeId = noticeId });
+        var unread = FilterUnread(await VisibleToMeAsync(me), me);
+        long? beforeId = null;
+        while (true)
+        {
+            var ids = await unread.Clone()
+                .WhereIF(beforeId.HasValue, n => n.Id < beforeId.GetValueOrDefault())
+                .OrderByDescending(n => n.Id)
+                .Select(n => n.Id)
+                .Take(ReadBatchSize)
+                .ToListAsync();
+            if (ids.Count == 0)
+                return;
+
+            await InsertReadBatchAsync(me, ids);
+            if (ids.Count < ReadBatchSize)
+                return;
+            beforeId = ids[^1];
+        }
+    }
+
+    /// <summary>经仓储写入回执，一次写入有限条数以保留发号和审计填充。</summary>
+    protected virtual async Task InsertReadBatchAsync(long userId, IReadOnlyList<long> noticeIds)
+    {
+        var rows = noticeIds.Select(id => new SysNoticeRead { UserId = userId, NoticeId = id }).ToList();
+        try
+        {
+            await reads.InsertRangeAsync(rows);
+        }
+        catch (Exception ex) when (DatabaseExceptionClassifier.IsDuplicateKey(ex))
+        {
+            // 并发标记可能抢先写入同一回执。复核这一批，补齐仍未写入的项。
+            foreach (var noticeId in noticeIds)
+                await InsertReadIfAbsentAsync(userId, noticeId);
+        }
+    }
+
+    /// <summary>已有回执时保持幂等。遇到唯一键冲突时，确认该用户的回执已写入后才忽略。</summary>
+    protected virtual async Task InsertReadIfAbsentAsync(long userId, long noticeId)
+    {
+        Task<bool> HasReceiptAsync() =>
+            reads.AsQueryable().AnyAsync(r => r.UserId == userId && r.NoticeId == noticeId);
+
+        if (await HasReceiptAsync())
+            return;
+
+        try
+        {
+            await reads.InsertAsync(new SysNoticeRead { UserId = userId, NoticeId = noticeId });
+        }
+        catch (Exception ex) when (DatabaseExceptionClassifier.IsDuplicateKey(ex))
+        {
+            if (!await HasReceiptAsync())
+                throw;
+        }
     }
 }
