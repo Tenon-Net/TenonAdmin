@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using TenonAdmin.Core;
 using TenonAdmin.SqlSugar;
@@ -9,11 +10,13 @@ namespace TenonAdmin.Services;
 /// <see cref="LoginAsync"/> 只编排流程,每一步都是 protected virtual 的小方法,
 /// 用户继承本类覆写任意一步(如 <see cref="ValidateUserAsync"/> 换 LDAP 校验),
 /// 前置 TryAdd 注册即接管,不必复制整个登录流程。
+/// <para>独立 Worker 可仅管理已有会话。使用默认签发流程时，宿主须注册 <see cref="ITokenProvider"/>。</para>
 /// </summary>
 public class AuthService(
     IRepository<SysUser> users,
     IPasswordHasher hasher,
-    ITokenProvider tokens,
+    // 纯 Worker 可省略签发器。用参数元数据保留已发布构造函数的参数顺序。
+    [Optional, DefaultParameterValue(null)] ITokenProvider? tokens,
     ISessionService sessions,
     ILogService logService,
     ILoginLockService loginLock,
@@ -33,6 +36,10 @@ public class AuthService(
 {
     private readonly AdminSecurityOptions security = security ?? new AdminSecurityOptions();
 
+    // 先检查宿主是否能签发令牌，再消费挑战、更新账号状态或调用外部身份提供方。
+    private ITokenProvider RequireTokenProvider() =>
+        tokens ?? throw new InvalidOperationException("认证需要宿主注册 ITokenProvider。");
+
     // LastPasswordChangeTime 是与审计字段同类的持久化业务时间戳,走本地时钟(与 SqlSugarSetup 的 GetLocalNow 审计口径一致)
     private DateTime Now => (time ?? TimeProvider.System).GetLocalNow().DateTime;
 
@@ -46,6 +53,7 @@ public class AuthService(
     /// <inheritdoc />
     public virtual async Task<LoginOutput> LoginAsync(LoginInput input)
     {
+        RequireTokenProvider();
         try
         {
             await CheckLoginLockAsync(input);               // 0. 失败锁定检查(§14 防爆破,锁定期正确密码也拒)
@@ -176,6 +184,7 @@ public class AuthService(
     /// <inheritdoc />
     public virtual async Task<LoginOutput> LoginByTotpChallengeAsync(TotpChallengeLoginInput input)
     {
+        RequireTokenProvider();
         AdminException.ThrowIf(mfaChallenge is null, ErrorCode.TotpNotBound);
         SysUser? user = null;
         try
@@ -198,6 +207,7 @@ public class AuthService(
     /// <inheritdoc />
     public virtual async Task<LoginOutput> LoginBySmsChallengeAsync(SmsChallengeLoginInput input)
     {
+        RequireTokenProvider();
         SysUser? user = null;
         try
         {
@@ -229,6 +239,7 @@ public class AuthService(
     /// <inheritdoc />
     public virtual async Task<SmsSendOutput> ResendSmsChallengeAsync(SmsResendInput input)
     {
+        RequireTokenProvider();
         // 持有活挑战即已过密码校验,无需图形验证码;冷却/日上限在 IssueAsync 内强制
         var userId = await smsOtp.GetMfaChallengeAsync(input.ChallengeId);
         AdminException.ThrowIf(userId == 0, ErrorCode.SmsCodeExpired);
@@ -240,6 +251,7 @@ public class AuthService(
     /// <inheritdoc />
     public virtual async Task<SmsSendOutput> SendSmsLoginCodeAsync(PhoneCodeInput input)
     {
+        RequireTokenProvider();
         AdminException.ThrowIf(!await smsOtp.IsLoginEnabledAsync(), ErrorCode.SmsLoginDisabled);
         await ValidateCaptchaAsync(new LoginInput { CaptchaId = input.CaptchaId, CaptchaCode = input.CaptchaCode });
 
@@ -255,6 +267,7 @@ public class AuthService(
     /// <inheritdoc />
     public virtual async Task<LoginOutput> LoginByPhoneAsync(PhoneLoginInput input)
     {
+        RequireTokenProvider();
         var phone = input.Phone.Trim();
         try
         {
@@ -303,6 +316,7 @@ public class AuthService(
         ExternalLoginInput input,
         CancellationToken cancellationToken = default)
     {
+        RequireTokenProvider();
         // 外部登录依赖三件可选注入(provider 集合 / 绑定服务 / RBAC);DI 下必然齐备,但手工构造 AuthService 且
         // 省略了这些参数的消费者子类会走到这——给出明确"该能力未接线"信号(40013),而非后续裸 NRE。
         AdminException.ThrowIf(externalProviders is null || externalBindings is null || rbac is null, ErrorCode.OAuthProviderDisabled);
@@ -325,6 +339,7 @@ public class AuthService(
         ExternalIdentity identity,
         CancellationToken cancellationToken = default)
     {
+        RequireTokenProvider();
         AdminException.ThrowIf(externalProviders is null || externalBindings is null || rbac is null, ErrorCode.OAuthProviderDisabled);
         SysUser? user = null;
         try
@@ -442,9 +457,10 @@ public class AuthService(
     /// </summary>
     protected virtual async Task<TokenPair> CreateTokenAsync(SysUser user)
     {
+        var issuer = RequireTokenProvider();
         var sessionId = Guid.CreateVersion7().ToString("N");
         var (accessMin, refreshMin) = await policy.GetSessionTtlAsync();   // 令牌时长运行时可配
-        var pair = tokens.Create(new TokenSubject(user.Id, user.Account, sessionId, user.IsSuperAdmin, user.OrgId),
+        var pair = issuer.Create(new TokenSubject(user.Id, user.Account, sessionId, user.IsSuperAdmin, user.OrgId),
             TimeSpan.FromMinutes(accessMin), TimeSpan.FromMinutes(refreshMin));
         await sessions.OpenAsync(user, sessionId, pair);
         return pair;

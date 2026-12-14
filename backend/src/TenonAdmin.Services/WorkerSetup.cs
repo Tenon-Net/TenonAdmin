@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TenonAdmin.Core;
 using TenonAdmin.SqlSugar;
 
@@ -45,6 +46,7 @@ public static class WorkerSetup
         services.AddSingleton(options.Jobs);
         services.AddSingleton(options.Email);      // 连败告警要发邮件
         services.AddSingleton(options.Security);   // 安全策略读取层的兜底值
+        services.TryAddSingleton(options.Jwt);      // 会话时长的兜底值，独立 Worker 无须装配 JWT 签发器
         services.AddSingleton(options.Seed);
         services.AddSingleton(options.Upload);     // FileGcService 是 Services 层的托管服务,构造要它
         services.AddSingleton(options.Logging);

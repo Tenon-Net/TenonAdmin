@@ -27,14 +27,21 @@ public class WorkerSetupTests
 
     /// <summary>照 samples/WorkerHost 的真实姿势装配:Generic Host + 一行 AddTenonAdminWorker。</summary>
     [Fact]
-    public void Worker_host_resolves_the_scheduler_and_its_dependencies()
+    public async Task Development_worker_host_resolves_the_scheduler_and_its_dependencies()
     {
         var dbFile = Path.Combine(Path.GetTempPath(), $"tenon-worker-{Guid.NewGuid():N}.db");
-        var builder = Host.CreateApplicationBuilder();
-        builder.Configuration.AddInMemoryCollection(Baseline(dbFile));
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            EnvironmentName = Environments.Development,
+        });
+        var settings = Baseline(dbFile);
+        settings["TenonAdmin:Jwt:ExpireMinutes"] = "45";
+        builder.Configuration.AddInMemoryCollection(settings);
         builder.Services.AddTenonAdminWorker(builder.Configuration);
 
         using var host = builder.Build();
+        Assert.Null(host.Services.GetService<ITokenProvider>());
+        Assert.Equal(45, host.Services.GetRequiredService<AdminJwtOptions>().ExpireMinutes);
         var scheduler = host.Services.GetRequiredService<JobSchedulerService>();
         Assert.NotNull(host.Services.GetRequiredService<JobExecutor>());
         Assert.NotNull(host.Services.GetRequiredService<IJobHandlerResolver>());
@@ -45,8 +52,38 @@ public class WorkerSetupTests
         using var scope = host.Services.CreateScope();
         var handlers = scope.ServiceProvider.GetServices<IAdminJob>().Select(h => h.Name).ToList();
         Assert.Contains(typeof(JobLogCleanupJob).FullName, handlers);
+        // Worker 任务可以管理用户及会话，只有刷新流程要求宿主装配签发器。
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IUserService>());
+        var sessions = scope.ServiceProvider.GetRequiredService<ISessionService>();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => sessions.RefreshAsync(""));
+        Assert.Contains(nameof(ITokenProvider), error.Message);
+        var auth = scope.ServiceProvider.GetRequiredService<IAuthService>();
+        var loginError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            auth.LoginAsync(new LoginInput { Account = "worker", Password = "" }));
+        Assert.Contains(nameof(ITokenProvider), loginError.Message);
 
         TestDb.Cleanup(dbFile, dbFile);
+    }
+
+    [Fact]
+    public async Task Development_worker_uses_a_pre_registered_token_provider()
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            EnvironmentName = Environments.Development,
+        });
+        builder.Configuration.AddInMemoryCollection(Baseline(":memory:"));
+        var tokens = new UnusedTokenProvider();
+        builder.Services.AddSingleton<ITokenProvider>(tokens);
+        builder.Services.AddTenonAdminWorker(builder.Configuration);
+
+        using var host = builder.Build();
+        using var scope = host.Services.CreateScope();
+        Assert.Same(tokens, host.Services.GetRequiredService<ITokenProvider>());
+        // 空令牌沿用业务错误，说明会话服务已拿到消费方的签发器。
+        var sessions = scope.ServiceProvider.GetRequiredService<ISessionService>();
+        var error = await Assert.ThrowsAsync<AdminException>(() => sessions.RefreshAsync(""));
+        Assert.Equal(ErrorCode.RefreshTokenInvalid, error.Code);
     }
 
     [Fact]
@@ -170,5 +207,11 @@ public class WorkerSetupTests
         Assert.Contains(typeof(SysJob).Assembly, sources.Assemblies);
 
         TestDb.Cleanup(dbFile, dbFile);
+    }
+
+    private sealed class UnusedTokenProvider : ITokenProvider
+    {
+        public TokenPair Create(TokenSubject subject) =>
+            throw new InvalidOperationException("空刷新令牌不会进入签发流程。");
     }
 }

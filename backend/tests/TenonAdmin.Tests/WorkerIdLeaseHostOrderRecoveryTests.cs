@@ -82,8 +82,6 @@ public class WorkerIdLeaseHostOrderRecoveryTests
             EnvironmentName = Environments.Development,
         });
         builder.Configuration.AddInMemoryCollection(settings);
-        builder.Services.AddSingleton(new AdminJwtOptions());
-        builder.Services.AddSingleton<ITokenProvider, UnusedTokenProvider>();
         builder.Services.AddSingleton(blocker);
         builder.Services.AddHostedService(sp => sp.GetRequiredService<LockedBootstrapHostedService>());
         builder.Services.AddTenonAdminWorker(builder.Configuration);
@@ -172,10 +170,4 @@ public class WorkerIdLeaseHostOrderRecoveryTests
         "PostgreSQL" => $"\"{identifier.ToLowerInvariant()}\"",
         _ => $"\"{identifier}\"",
     };
-
-    private sealed class UnusedTokenProvider : ITokenProvider
-    {
-        public TokenPair Create(TokenSubject subject) =>
-            throw new NotSupportedException("WorkerId Host 顺序测试不会签发令牌。");
-    }
 }

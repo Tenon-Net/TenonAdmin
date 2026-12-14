@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using TenonAdmin.Core;
@@ -20,7 +21,8 @@ public class SessionService(
     IRepository<SysSession> sessions,
     IRepository<SysRefreshToken> refreshTokens,
     IRepository<SysUser> users,
-    ITokenProvider tokens,
+    // 纯 Worker 可省略签发器。用参数元数据保留已发布构造函数的参数顺序。
+    [Optional, DefaultParameterValue(null)] ITokenProvider? tokens,
     ICacheProvider cache,
     AdminSecurityOptions security,
     ISecurityPolicyProvider policy,
@@ -128,6 +130,7 @@ public class SessionService(
     /// <inheritdoc />
     public virtual async Task<RefreshedSession> RefreshAsync(string refreshToken)
     {
+        var issuer = tokens ?? throw new InvalidOperationException("刷新令牌需要宿主注册 ITokenProvider。");
         if (string.IsNullOrEmpty(refreshToken)) throw new AdminException(ErrorCode.RefreshTokenInvalid);
 
         var rt = await refreshTokens.GetFirstAsync(t => t.TokenHash == Sha256Hex(refreshToken));
@@ -164,7 +167,7 @@ public class SessionService(
         var refreshTtl = TimeSpan.FromMinutes(refreshMin);
         if (refreshTtl > maxRemain) refreshTtl = maxRemain;
 
-        var pair = tokens.Create(new TokenSubject(user.Id, user.Account, rt.SessionId, user.IsSuperAdmin, user.OrgId),
+        var pair = issuer.Create(new TokenSubject(user.Id, user.Account, rt.SessionId, user.IsSuperAdmin, user.OrgId),
             accessTtl, refreshTtl);
         var expiresAt = Min(pair.RefreshExpiresAt.UtcDateTime, absolute);
 

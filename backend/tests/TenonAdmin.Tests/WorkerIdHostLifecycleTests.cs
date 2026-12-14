@@ -260,10 +260,6 @@ public class WorkerIdHostLifecycleTests
             EnvironmentName = Environments.Development,
         });
         builder.Configuration.AddInMemoryCollection(settings);
-        // Worker 组合根只运行调度器，但 Services 层仍注册了认证服务；Development 的
-        // ValidateOnBuild 会验证完整依赖图，因此为这些不会在本测试执行的服务补齐合法扩展点。
-        builder.Services.AddSingleton(new AdminJwtOptions());
-        builder.Services.AddSingleton<ITokenProvider, UnusedTokenProvider>();
         beforeWorker?.Invoke(builder.Services);
         builder.Services.AddTenonAdminWorker(builder.Configuration);
         return builder.Build();
@@ -346,12 +342,6 @@ public class WorkerIdHostLifecycleTests
         private long _last = SnowflakeIdGenerator.CurrentFloor();
 
         public long NextId() => Interlocked.Increment(ref _last);
-    }
-
-    private sealed class UnusedTokenProvider : ITokenProvider
-    {
-        public TokenPair Create(TokenSubject subject) =>
-            throw new NotSupportedException("WorkerId 生命周期测试不会签发令牌。");
     }
 
     private sealed class TempLockDir : IDisposable

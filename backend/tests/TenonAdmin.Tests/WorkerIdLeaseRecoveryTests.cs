@@ -445,8 +445,6 @@ public class WorkerIdLeaseRecoveryTests
             EnvironmentName = Environments.Development,
         });
         builder.Configuration.AddInMemoryCollection(settings);
-        builder.Services.AddSingleton(new AdminJwtOptions());
-        builder.Services.AddSingleton<ITokenProvider, UnusedTokenProvider>();
         builder.Services.AddSingleton<TimeProvider>(clock);
         builder.Services.AddSingleton(assignment);
         builder.Services.AddTenonAdminWorker(builder.Configuration);
@@ -865,11 +863,5 @@ public class WorkerIdLeaseRecoveryTests
         }
 
         public void Dispose() => Disposed = true;
-    }
-
-    private sealed class UnusedTokenProvider : ITokenProvider
-    {
-        public TokenPair Create(TokenSubject subject) =>
-            throw new NotSupportedException("WorkerId 恢复测试不会签发令牌。");
     }
 }
