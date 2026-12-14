@@ -4,7 +4,7 @@
 // 终止是跨节点写旗标,目标节点最迟 KillPollSeconds 后停——所以文案说"已请求终止"而非"已终止"。
 // 详情抽屉里带同 fireInstanceId 的各次尝试列表:走后端的 fireInstanceId 查询参数直取,
 // 不按 jobId 拉一页再前端过滤——翻到老触发时那一页里根本没有它的兄弟行,列表会静默缺项。
-import { computed, h, ref, watch, shallowRef, useTemplateRef } from 'vue'
+import { computed, h, onScopeDispose, ref, watch, shallowRef, useTemplateRef } from 'vue'
 import {
   NButton, NCheckbox, NTag, NSelect, NDataTable, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem,
   useMessage, type DataTableColumns,
@@ -129,6 +129,16 @@ const showDetail = shallowRef(false)
 const detailRow = ref<SysJobLog | null>(null)
 const attempts = ref<SysJobLog[]>([])
 const attemptsLoading = shallowRef(false)
+let detailRequestId = 0
+onScopeDispose(() => { detailRequestId++ })
+
+function updateDetailShow(show: boolean) {
+  showDetail.value = show
+  if (!show) {
+    detailRequestId++
+    attemptsLoading.value = false
+  }
+}
 
 const runStatusTagType = {
   [JobRunStatus.Running]: 'info',
@@ -161,17 +171,20 @@ const attemptColumns: DataTableColumns<SysJobLog> = [
 ]
 
 async function openDetail(r: SysJobLog) {
+  const requestId = ++detailRequestId
   detailRow.value = r
   showDetail.value = true
   attempts.value = []
   attemptsLoading.value = true
   try {
     const { items } = await jobApi.logPage({ page: 1, pageSize: 100, fireInstanceId: r.fireInstanceId })
-    attempts.value = items.sort((a, b) => a.retryIndex - b.retryIndex)
+    if (requestId === detailRequestId) {
+      attempts.value = [...items].sort((a, b) => a.retryIndex - b.retryIndex)
+    }
   } catch {
     // 静默:尝试列表是详情的补充信息,拉不到不挡主体
   } finally {
-    attemptsLoading.value = false
+    if (requestId === detailRequestId) attemptsLoading.value = false
   }
 }
 
@@ -264,7 +277,7 @@ async function doClear() {
     </div>
   </FormContainer>
 
-  <n-drawer v-model:show="showDetail" :width="600" placement="right">
+  <n-drawer :show="showDetail" :width="600" placement="right" @update:show="updateDetailShow">
     <n-drawer-content :title="t('common.detail')" closable>
       <template v-if="detailRow">
         <n-descriptions label-placement="left" :column="1" bordered size="small">

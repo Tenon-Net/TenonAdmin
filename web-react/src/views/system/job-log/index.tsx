@@ -1,7 +1,7 @@
 // 任务执行记录(G8):只读 DataTable + 详情抽屉(同 fireInstanceId 的各次尝试)+ 终止(仅运行中行)+ 清空(选 beforeDays)。
 // 从任务页「记录」带 jobId 进来:读 URL 查询串做任务筛选的初始值(任务页跳转前先 refreshTab 重挂本页,
 // 所以缓存页签复用时初始值也拿得到新 jobId)。行 endTime 为空 = 运行中(任务无 Running 态,全靠此行推导)。
-import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { App, Button, Checkbox, Descriptions, Drawer, InputNumber, Space, Table, Tag, Typography } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
@@ -85,20 +85,31 @@ export default function JobLogPage() {
     })
   }
 
-  // ── 详情抽屉:行数据直接展示 + 拉同 fireInstanceId 的各次尝试(无专用端点,按 jobId+StartFrom 收窄后本地过滤)──
+  // 详情直接展示行数据，再按 fireInstanceId 加载这次触发的各次尝试。
   const [detailRow, setDetailRow] = useState<SysJobLog | null>(null)
   const [attempts, setAttempts] = useState<SysJobLog[]>([])
+  const detailRequestId = useRef(0)
+  useLayoutEffect(() => () => { detailRequestId.current++ }, [])
+
+  const closeDetail = useCallback(() => {
+    detailRequestId.current++
+    setDetailRow(null)
+  }, [])
+
   const openDetail = useCallback(
     async (r: SysJobLog) => {
+      const requestId = ++detailRequestId.current
       setDetailRow(r)
       setAttempts([])
       try {
         // 走后端的 fireInstanceId 查询参数直取,不按 jobId 收窄一页再本地过滤——
         // 翻到老触发时那一页里根本没有它的兄弟行,列表会静默缺项。
         const p = await jobApi.logPage({ page: 1, pageSize: 100, fireInstanceId: r.fireInstanceId })
-        setAttempts(p.items.sort((a, b) => a.retryIndex - b.retryIndex))
+        if (requestId === detailRequestId.current) {
+          setAttempts([...p.items].sort((a, b) => a.retryIndex - b.retryIndex))
+        }
       } catch {
-        setAttempts([r]) // 拉不到就至少显当前行,不阻断抽屉
+        if (requestId === detailRequestId.current) setAttempts([r])
       }
     },
     [],
@@ -224,7 +235,7 @@ export default function JobLogPage() {
         </Space>
       </FormContainer>
 
-      <Drawer open={!!detailRow} onClose={() => setDetailRow(null)} title={t('job.log.detailTitle')} size={640}>
+      <Drawer open={!!detailRow} onClose={closeDetail} title={t('job.log.detailTitle')} size={640}>
         {detailRow && (
           <Space orientation="vertical" size={16} style={{ width: '100%' }}>
             <Descriptions
