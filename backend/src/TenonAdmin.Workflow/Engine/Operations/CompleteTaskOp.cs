@@ -102,6 +102,8 @@ public class CompleteTaskOp(
             new { taskId = Task.Id, userId = UserId, action = Action.ToString() },
             cancellationToken);
 
+        ctx.OperationComment = Comment;
+        ctx.OperationNodeId = node.Id;
         if (Action == WfTaskAction.Reject && Task.SignMode != WfSignMode.All)
         {
             await CloseTaskAsync(ctx, Task, skipRemaining: true, cancellationToken, remainingActorIds);
@@ -140,6 +142,7 @@ public class CompleteTaskOp(
         }
 
         await CloseTaskAsync(ctx, Task, skipRemaining: true, cancellationToken, remainingActorIds);
+        await ctx.FormBinder.OnNodeApprovedAsync(ctx.Binding(), cancellationToken);
         ctx.Agenda.Plan(new TakeTransitionOp(node));
     }
 
@@ -338,17 +341,7 @@ public class CompleteTaskOp(
             payload: new { status = WfInstanceStatus.Rejected.ToString() },
             cancellationToken: cancellationToken);
 
-        await ctx.FormBinder.OnInstanceCompletedAsync(
-            new WfFormBindContext
-            {
-                InstanceId = ctx.Instance.Id,
-                DefinitionVersionId = ctx.Instance.DefinitionVersionId,
-                BusinessKey = ctx.Instance.BusinessKey,
-                VariablesJson = ctx.Instance.VariablesJson,
-                Status = WfInstanceStatus.Rejected,
-                StarterUserId = ctx.Instance.StarterUserId,
-            },
-            cancellationToken);
+        await ctx.FormBinder.OnInstanceCompletedAsync(ctx.Binding(), cancellationToken);
 
         // 通知排队,事务提交后由 WorkflowEngine 统一派发。
         ctx.PendingInstanceCompletedNotification = new WfNotifyContext

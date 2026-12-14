@@ -328,6 +328,10 @@ public enum ErrorCode
     [MsgKey("error.dict.itemValueExists")]
     DictItemValueExists = 43011,
 
+    /// <summary>内置字典类型或字典项不允许删除、停用或更改标识</summary>
+    [MsgKey("error.dict.systemProtected")]
+    SystemDictProtected = 43012,
+
     // ── 44xxx 文件上传 ───────────────────────────────────────────────
 
     /// <summary>空文件(未选择文件或文件长度为 0)</summary>
@@ -353,6 +357,10 @@ public enum ErrorCode
     /// <summary>分片合并后内容哈希与客户端声明不一致(传输损坏/漏片)</summary>
     [MsgKey("error.file.chunkHashMismatch")]
     ChunkHashMismatch = 44006,
+
+    /// <summary>文件受引用保护，不能删除。</summary>
+    [MsgKey("error.file.protectedFromDelete")]
+    FileProtectedFromDelete = 44007,
 
     // ── 45xxx 消息通知 ───────────────────────────────────────────────
 

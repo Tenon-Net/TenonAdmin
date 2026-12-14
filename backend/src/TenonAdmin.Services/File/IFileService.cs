@@ -17,6 +17,11 @@ public interface IFileService
     /// <summary>按 Id 打开下载载荷;记录或物理文件不存在抛 <see cref="ErrorCode.FileNotFound"/>。</summary>
     Task<FileDownload> DownloadAsync(long id);
 
+    /// <summary>
+    /// 仅供调用方已完成业务文件授权后使用。默认沿用既有下载实现，内置实现跳过上传者校验。
+    /// </summary>
+    Task<FileDownload> DownloadAuthorizedAsync(long id) => DownloadAsync(id);
+
     /// <summary>分页查询文件记录(按上传时间倒序)。</summary>
     Task<PagedList<SysFile>> PageAsync(FilePageInput input);
 

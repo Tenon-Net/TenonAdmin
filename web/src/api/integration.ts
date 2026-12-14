@@ -1,4 +1,4 @@
-/** 第三方接入管理 API:路径与 DTO 均来自真实后端生成的 schema.d.ts。 */
+/** 第三方接入管理 API:未启用卫星包的宿主也可以编译模板。 */
 import { client } from './client'
 import { ApiError, fileDownloadHttpError, pageParams, toPage, unwrap } from './index'
 import {

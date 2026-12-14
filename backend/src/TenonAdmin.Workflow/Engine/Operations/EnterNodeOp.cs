@@ -184,14 +184,7 @@ public class EnterNodeOp(
 
         var users = await ctx.ApproverResolver.ResolveAsync(
             providerKey,
-            new ApproverResolveContext
-            {
-                InitiatorUserId = ctx.Instance.StarterUserId,
-                InitiatorOrgId = ctx.StarterOrgId,
-                Params = assignee?.Params,
-                SelectedUserIds = ctx.GetSelectedUserIds(Node.Id),
-                LeaderChainByLevel = ctx.LeaderChainByLevel,
-            },
+            ctx.ApproverContext(Node),
             cancellationToken);
 
         if (users.Count == 0)
@@ -223,14 +216,7 @@ public class EnterNodeOp(
         {
             users = await ctx.ApproverResolver.ResolveAsync(
                 providerKey,
-                new ApproverResolveContext
-                {
-                    InitiatorUserId = ctx.Instance.StarterUserId,
-                    InitiatorOrgId = ctx.StarterOrgId,
-                    Params = assignee?.Params,
-                    SelectedUserIds = ctx.GetSelectedUserIds(Node.Id),
-                    LeaderChainByLevel = ctx.LeaderChainByLevel,
-                },
+                ctx.ApproverContext(Node),
                 cancellationToken);
         }
 

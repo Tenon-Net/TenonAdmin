@@ -1,7 +1,5 @@
-/** 第三方接入协议 DTO:只从真实后端生成的 OpenAPI 契约取型。 */
-import type { components } from '@/api/schema'
-
-type Schemas = components['schemas']
+/** 可选接入包的协议类型独立于宿主是否启用该包。 */
+import type { IntegrationSchemas as Schemas } from '@/api/integrationSchema'
 
 export type IntegrationAppRow = Schemas['IntegrationAppListItem']
 export type IntegrationAppCreateInput = Schemas['IntegrationAppCreateInput']

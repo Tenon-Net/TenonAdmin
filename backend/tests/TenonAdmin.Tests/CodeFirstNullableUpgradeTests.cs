@@ -45,6 +45,8 @@ public class CodeFirstNullableUpgradeTests
                 db.DbMaintenance.DropColumn("sys_user", "ForceTotp");
                 db.DbMaintenance.DropColumn("sys_user", "TotpEnabled");
                 db.DbMaintenance.DropColumn("sys_session", "AbsoluteExpiresAt");
+                db.DbMaintenance.DropColumn("sys_dict_type", "IsSystem");
+                db.DbMaintenance.DropColumn("sys_dict_item", "IsSystem");
             }
 
             // 3) 同库二次启动:Development 默认开 CodeFirst → InitTables 补回可空列
@@ -72,6 +74,19 @@ public class CodeFirstNullableUpgradeTests
             Assert.NotNull(admin);
             Assert.False(admin!.ForceTotp);
             Assert.False(admin.TotpEnabled);
+
+            foreach (var table in new[] { "sys_dict_type", "sys_dict_item" })
+            {
+                var column = Assert.Single(db2.DbMaintenance.GetColumnInfosByTableName(table, false),
+                    c => string.Equals(c.DbColumnName, "IsSystem", StringComparison.OrdinalIgnoreCase));
+                Assert.True(column.IsNullable);
+            }
+            var dict = s2.ServiceProvider.GetRequiredService<IDictService>();
+            var legacyType = await dict.GetTypeAsync(1);
+            Assert.False(legacyType.IsSystem);
+            var legacyItems = await dict.GetItemsByTypeAsync(legacyType.Code);
+            Assert.NotEmpty(legacyItems);
+            Assert.All(legacyItems, item => Assert.False(item.IsSystem));
 
             var legacySession = await sessions2.GetFirstAsync(s => s.SessionId == LegacySessionId);
             Assert.NotNull(legacySession);

@@ -13,6 +13,12 @@ internal static class WfRuntimeModelProjector
             Root = ProjectNode(model.Root, userNames),
             FormSchema = model.FormSchema,
             FormComponent = model.FormComponent,
+            AllowStandaloneStart = model.AllowStandaloneStart,
+            AllowTransfer = model.AllowTransfer,
+            AllowDelegate = model.AllowDelegate,
+            AllowReturn = model.AllowReturn,
+            AllowDirectResubmit = model.AllowDirectResubmit,
+            AllowCancel = model.AllowCancel,
         };
 
     private static WfRuntimeNodeOutput ProjectNode(WfNode node, IReadOnlyDictionary<long, string>? userNames) => new()

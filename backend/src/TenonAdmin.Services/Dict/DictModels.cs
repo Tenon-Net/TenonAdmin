@@ -2,7 +2,7 @@ using TenonAdmin.Core;
 
 namespace TenonAdmin.Services;
 
-/// <summary>字典类型新增/编辑入参。<c>Code</c> 仅新增时生效——更新时服务层忽略它,Code 创建后不可变。</summary>
+/// <summary>字典类型新增/编辑入参。编码仅新增时写入，更新内置类型时须传现有编码。</summary>
 public record DictTypeInput
 {
     /// <summary>字典类型编码(唯一,创建后不可变)</summary>

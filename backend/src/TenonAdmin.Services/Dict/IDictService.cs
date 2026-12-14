@@ -17,10 +17,10 @@ public interface IDictService
     /// <summary>新增字典类型,Code 唯一(已存在抛 <see cref="ErrorCode.DictTypeCodeExists"/>),返回新 Id。</summary>
     Task<long> AddTypeAsync(DictTypeInput input);
 
-    /// <summary>更新字典类型(仅 Name/Sort/Enabled/Remark 生效,Code 创建后不可变),不存在抛 <see cref="ErrorCode.DictTypeNotFound"/>。</summary>
+    /// <summary>更新字典类型。编码创建后不可变，内置类型禁止停用或提交不同编码。不存在时抛 <see cref="ErrorCode.DictTypeNotFound"/>。</summary>
     Task UpdateTypeAsync(long id, DictTypeInput input);
 
-    /// <summary>删除字典类型(级联软删该类型下全部字典项),不存在抛 <see cref="ErrorCode.DictTypeNotFound"/>。</summary>
+    /// <summary>删除字典类型及其字典项。目标类型或其字典项为内置时拒绝删除。类型不存在时抛 <see cref="ErrorCode.DictTypeNotFound"/>。</summary>
     Task DeleteTypeAsync(long id);
 
     /// <summary>批量删除字典类型(逐个级联删项 + 失效缓存);不存在的 Id 静默跳过。</summary>
@@ -35,7 +35,7 @@ public interface IDictService
     /// <summary>新增字典项,返回新 Id。</summary>
     Task<long> AddItemAsync(DictItemInput input);
 
-    /// <summary>更新字典项,不存在抛 <see cref="ErrorCode.DictItemNotFound"/>。</summary>
+    /// <summary>更新字典项。内置项禁止停用或更改所属类型与值。不存在时抛 <see cref="ErrorCode.DictItemNotFound"/>。</summary>
     Task UpdateItemAsync(long id, DictItemInput input);
 
     /// <summary>删除字典项(软删),不存在抛 <see cref="ErrorCode.DictItemNotFound"/>。</summary>

@@ -1,3 +1,4 @@
+import { allowsWfAction } from '@/workflow/schema'
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { App, Button, Form, Input, Modal, Select, Space, Tag, Typography } from 'antd'
 import { useTranslation } from 'react-i18next'
@@ -149,6 +150,7 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
 
     useImperativeHandle(ref, () => ({
       open(kind) {
+        if (!allowsWfAction(detail?.model, kind)) return
         form.resetFields()
         setSelectedPendingTaskId(pendingTasks.length === 1 ? normalizeWfId(pendingTasks[0]!.taskId) : null)
         setUrgeTaskId(kind === 'urge' ? normalizeWfId(currentTasks[0]?.taskId) : null)
@@ -160,7 +162,7 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
         if (kind !== 'urge') requestKey.reset()
         setAction(kind)
       },
-    }), [currentTasks, form, formMountPath, formSchema, pendingTasks, requestKey, variablesJson])
+    }), [currentTasks, detail?.model, form, formMountPath, formSchema, pendingTasks, requestKey, variablesJson])
 
     const taskIdFor = (kind: WfTaskActionKind): WfId | 0 => {
       if (kind === 'cancel' || kind === 'resubmit') return 0
@@ -178,7 +180,7 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
 
     const submit = async () => {
       const kind = action
-      if (!kind || instanceId === null) return
+      if (!kind || instanceId === null || !allowsWfAction(detail?.model, kind)) return
       const values = form.getFieldsValue()
       const toUserId = normalizeWfId(values.toUserId)
 

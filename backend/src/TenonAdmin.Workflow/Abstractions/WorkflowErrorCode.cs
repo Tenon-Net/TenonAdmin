@@ -170,6 +170,18 @@ public static class WorkflowErrorCode
     /// <summary>草稿与当前已发布版本一致，再次发布不会生成新版本。</summary>
     public const int DefinitionUnchanged = 48052;
 
+    /// <summary>流程模型禁止通过通用入口发起。</summary>
+    public const int StandaloneStartNotAllowed = 48053;
+
+    /// <summary>流程模型禁止办理人转办待办。</summary>
+    public const int TransferNotAllowed = 48054;
+
+    /// <summary>流程模型禁止办理人委托当前待办。</summary>
+    public const int DelegateNotAllowed = 48055;
+
+    internal static AdminException ModelActionDisabled(int code) =>
+        Exception(code, new Dictionary<string, object?> { ["reason"] = "modelDisabled" });
+
     public static AdminException Exception(int code, IReadOnlyDictionary<string, object?>? args = null) =>
         new((ErrorCode)code, args);
 }

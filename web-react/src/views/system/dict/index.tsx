@@ -15,7 +15,7 @@ import { useHasPerm } from '@/stores/auth'
 import { useDictStore } from '@/stores/dict'
 import { dictAdminApi } from '@/api'
 import { translateError } from '@/utils/error'
-import type { ApiId, DictItemInput, DictTypeInput, SysDictItem, SysDictType } from '@/types/api'
+import type { DictItemInput, DictTypeInput, SysDictItem, SysDictType } from '@/types/api'
 import { blankItem, blankType, itemToInput, typeToInput } from './dictForm'
 
 export default function DictPage() {
@@ -69,10 +69,11 @@ export default function DictPage() {
   // ── 类型 新增/编辑弹窗 ──
   const [typeForm] = Form.useForm<DictTypeInput>()
   const [typeOpen, setTypeOpen] = useState(false)
-  const [typeEditingId, setTypeEditingId] = useState<ApiId | null>(null)
+  const [typeEditing, setTypeEditing] = useState<SysDictType | null>(null)
+  const typeEditingId = typeEditing?.id ?? null
 
-  const openTypeAdd = useCallback(() => { setTypeEditingId(null); typeForm.setFieldsValue(blankType()); setTypeOpen(true) }, [typeForm])
-  const openTypeEdit = useCallback((r: SysDictType) => { setTypeEditingId(r.id); typeForm.setFieldsValue(typeToInput(r)); setTypeOpen(true) }, [typeForm])
+  const openTypeAdd = useCallback(() => { setTypeEditing(null); typeForm.setFieldsValue(blankType()); setTypeOpen(true) }, [typeForm])
+  const openTypeEdit = useCallback((r: SysDictType) => { setTypeEditing(r); typeForm.setFieldsValue(typeToInput(r)); setTypeOpen(true) }, [typeForm])
   const saveType = async () => {
     const v = await typeForm.validateFields()
     try {
@@ -101,13 +102,14 @@ export default function DictPage() {
   // ── 字典项 新增/编辑弹窗 ──
   const [itemForm] = Form.useForm<DictItemInput>()
   const [itemOpen, setItemOpen] = useState(false)
-  const [itemEditingId, setItemEditingId] = useState<ApiId | null>(null)
+  const [itemEditing, setItemEditing] = useState<SysDictItem | null>(null)
+  const itemEditingId = itemEditing?.id ?? null
 
   const openItemAdd = useCallback(() => {
     if (!selectedType) return
-    setItemEditingId(null); itemForm.setFieldsValue(blankItem(selectedType.code)); setItemOpen(true)
+    setItemEditing(null); itemForm.setFieldsValue(blankItem(selectedType.code)); setItemOpen(true)
   }, [selectedType, itemForm])
-  const openItemEdit = useCallback((r: SysDictItem) => { setItemEditingId(r.id); itemForm.setFieldsValue(itemToInput(r)); setItemOpen(true) }, [itemForm])
+  const openItemEdit = useCallback((r: SysDictItem) => { setItemEditing(r); itemForm.setFieldsValue(itemToInput(r)); setItemOpen(true) }, [itemForm])
   const saveItem = async () => {
     await itemForm.validateFields() // 校验(label/value 必填)
     // getFieldsValue(true) 取全量:dictTypeCode 是隐藏 FK,由 openItemAdd/Edit 经 setFieldsValue 注入但表单不渲染。
@@ -144,7 +146,7 @@ export default function DictPage() {
         <div onClick={(e) => e.stopPropagation()}>
           <StatusSwitch
             value={r.enabled}
-            disabled={!has('PUT:/api/v1/sys/dict/type/{id}')}
+            disabled={r.isSystem === true || !has('PUT:/api/v1/sys/dict/type/{id}')}
             request={(next) => dictAdminApi.typeUpdate(r.id, { ...typeToInput(r), enabled: next })}
             onChange={() => { invalidate(r.code); reloadTypes() }} // ProTable 缓存不自更新 → 重载左栏
           />
@@ -157,7 +159,7 @@ export default function DictPage() {
         <div onClick={(e) => e.stopPropagation()}>
           <Space size={4}>
             {has('PUT:/api/v1/sys/dict/type/{id}') && <Button type="link" size="small" onClick={() => openTypeEdit(r)}>{t('common.edit')}</Button>}
-            {has('DELETE:/api/v1/sys/dict/type/{id}') && <Button type="link" size="small" danger onClick={() => deleteType(r)}>{t('common.delete')}</Button>}
+            {has('DELETE:/api/v1/sys/dict/type/{id}') && <Button type="link" size="small" danger disabled={r.isSystem === true} onClick={() => deleteType(r)}>{t('common.delete')}</Button>}
           </Space>
         </div>
       ),
@@ -174,7 +176,7 @@ export default function DictPage() {
       render: (_, r) => (
         <StatusSwitch
           value={r.enabled}
-          disabled={!has('PUT:/api/v1/sys/dict/item/{id}')}
+          disabled={r.isSystem === true || !has('PUT:/api/v1/sys/dict/item/{id}')}
           request={(next) => dictAdminApi.itemUpdate(r.id, { ...itemToInput(r), enabled: next })}
           onChange={(next) => { setItems((prev) => prev.map((x) => (x.id === r.id ? { ...x, enabled: next } : x))); invalidate(r.dictTypeCode) }}
         />
@@ -185,7 +187,7 @@ export default function DictPage() {
       render: (_, r) => (
         <Space size={4}>
           {has('PUT:/api/v1/sys/dict/item/{id}') && <Button type="link" size="small" onClick={() => openItemEdit(r)}>{t('common.edit')}</Button>}
-          {has('DELETE:/api/v1/sys/dict/item/{id}') && <Button type="link" size="small" danger onClick={() => deleteItem(r)}>{t('common.delete')}</Button>}
+          {has('DELETE:/api/v1/sys/dict/item/{id}') && <Button type="link" size="small" danger disabled={r.isSystem === true} onClick={() => deleteItem(r)}>{t('common.delete')}</Button>}
         </Space>
       ),
     },
@@ -204,7 +206,11 @@ export default function DictPage() {
           persistKey="sys-dict-type"
           activeRowKey={selectedType?.id ?? null}
           onRowClick={selectType}
-          rowSelection={{ selectedRowKeys: typeBatch.selectedKeys, onChange: typeBatch.setSelectedKeys }}
+          rowSelection={{
+            selectedRowKeys: typeBatch.selectedKeys,
+            onChange: typeBatch.setSelectedKeys,
+            getCheckboxProps: (r) => ({ disabled: r.isSystem === true }),
+          }}
           toolbar={
             <Space>
               <Can code="POST:/api/v1/sys/dict/type">
@@ -241,7 +247,11 @@ export default function DictPage() {
               loading={itemsLoading}
               size="small"
               pagination={false}
-              rowSelection={{ selectedRowKeys: itemBatch.selectedKeys, onChange: (keys: Key[]) => itemBatch.setSelectedKeys(keys) }}
+              rowSelection={{
+                selectedRowKeys: itemBatch.selectedKeys,
+                onChange: (keys: Key[]) => itemBatch.setSelectedKeys(keys),
+                getCheckboxProps: (r) => ({ disabled: r.isSystem === true }),
+              }}
             />
           </Card>
         ) : (
@@ -274,7 +284,7 @@ export default function DictPage() {
             <Input.TextArea autoSize={{ minRows: 2 }} />
           </Form.Item>
           <Form.Item name="enabled" label={t('common.status')} valuePropName="checked">
-            <Switch />
+            <Switch disabled={typeEditing?.isSystem === true} />
           </Form.Item>
         </Form>
       </FormContainer>
@@ -292,13 +302,13 @@ export default function DictPage() {
             <Input placeholder={t('dict.itemLabel')} />
           </Form.Item>
           <Form.Item name="value" label={t('dict.itemValue')} rules={[{ required: true, whitespace: true, message: t('dict.itemValueRequired') }]}>
-            <Input placeholder={t('dict.itemValue')} />
+            <Input placeholder={t('dict.itemValue')} disabled={itemEditing?.isSystem === true} />
           </Form.Item>
           <Form.Item name="sort" label={t('dict.sort')}>
             <InputNumber min={0} style={{ width: 160 }} />
           </Form.Item>
           <Form.Item name="enabled" label={t('common.status')} valuePropName="checked">
-            <Switch />
+            <Switch disabled={itemEditing?.isSystem === true} />
           </Form.Item>
         </Form>
       </FormContainer>

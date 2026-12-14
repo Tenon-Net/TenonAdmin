@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { allowsWfAction } from '@/workflow/schema'
 import { computed, onBeforeUnmount, onDeactivated, reactive, shallowRef, useTemplateRef, watch } from 'vue'
 import {
   NAlert,
@@ -137,7 +138,7 @@ function resetDraft() {
 }
 
 function open(nextKind: WfInstanceActionKind) {
-  if (submitting.value) return
+  if (submitting.value || !allowsWfAction(detail.model, nextKind)) return
   if (kind.value !== nextKind) resetDraft()
   kind.value = nextKind
   selectedTaskId.value = normalizeWfId(pendingTasks[0]?.taskId)
@@ -262,7 +263,7 @@ function dispatch(requestId: string | undefined, taskId: WfId | null): Promise<u
 }
 
 async function submit() {
-  if (submitting.value || !validateDraft()) return
+  if (submitting.value || !allowsWfAction(detail.model, kind.value) || !validateDraft()) return
   const requestGeneration = generation
   submitting.value = true
   try {

@@ -2,7 +2,7 @@
 // 字典管理 = 主从:左=类型 ProTable(CRUD),点击行选中 → 右=该类型的字典项(裸 n-data-table + CRUD)。
 // 关键约束:右侧走管理端 dict/item/page(含停用项、带 id);下拉用的 dict/items/{code} 只回启用项且丢 id,不能复用。
 // 任何类型/项的增删改后调 useDictStore().invalidate(code) 失效下拉缓存,变更即时生效。
-import { h, reactive, ref, shallowRef, useTemplateRef } from 'vue'
+import { computed, h, reactive, ref, shallowRef, useTemplateRef } from 'vue'
 import {
   NButton, NCard, NSpace, NInput, NInputNumber, NPopconfirm, NForm, NFormItem, NDataTable, NEmpty, NSwitch,
   useMessage, type DataTableColumns, type FormInst, type FormRules,
@@ -18,7 +18,7 @@ import { dictAdminApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useDictStore } from '@/stores/dict'
 import { translateError } from '@/utils/error'
-import type { ApiId, DictItemInput, DictTypeInput, SysDictItem, SysDictType } from '@/types/api'
+import type { DictItemInput, DictTypeInput, SysDictItem, SysDictType } from '@/types/api'
 
 const { t } = useI18n()
 const message = useMessage()
@@ -83,7 +83,7 @@ const typeToInput = (r: SysDictType): DictTypeInput => ({
   code: r.code, name: r.name, sort: r.sort, enabled: r.enabled, remark: r.remark ?? '',
 })
 const typeColumns: ProTableColumn<SysDictType>[] = [
-  { type: 'selection' },
+  { type: 'selection', disabled: (r: SysDictType) => r.isSystem === true },
   { key: 'code', title: () => t('dict.code') },
   { key: 'name', title: () => t('dict.name'), search: true },
   { key: 'sort', title: () => t('dict.sort'), width: 70 },
@@ -96,6 +96,7 @@ const typeColumns: ProTableColumn<SysDictType>[] = [
       h('div', { onClick: (e: Event) => e.stopPropagation() }, [
         h(StatusSwitch, {
           value: r.enabled,
+          disabled: r.isSystem === true,
           request: (next: boolean) => dictAdminApi.typeUpdate(r.id, { ...typeToInput(r), enabled: next }),
           'onUpdate:value': (v: boolean) => {
             r.enabled = v
@@ -119,6 +120,7 @@ const typeColumns: ProTableColumn<SysDictType>[] = [
           ? h(
               NPopconfirm,
               {
+                disabled: r.isSystem === true,
                 onPositiveClick: () =>
                   run(() => dictAdminApi.typeRemove(r.id), t('dict.typeDeleted')).then((ok) => {
                     if (!ok) return
@@ -131,7 +133,7 @@ const typeColumns: ProTableColumn<SysDictType>[] = [
                   }),
               },
               {
-                trigger: () => h(NButton, { size: 'small', quaternary: true, type: 'error' }, () => t('common.delete')),
+                trigger: () => h(NButton, { size: 'small', quaternary: true, type: 'error', disabled: r.isSystem === true }, () => t('common.delete')),
                 default: () => t('dict.typeDeleteConfirm', { name: r.name }),
               },
             )
@@ -143,7 +145,8 @@ const typeColumns: ProTableColumn<SysDictType>[] = [
 // ── 类型 新增/编辑弹窗 ──
 const typeShow = shallowRef(false)
 const typeFormRef = useTemplateRef<FormInst | null>('typeFormRef')
-const typeEditingId = shallowRef<ApiId | null>(null)
+const typeEditing = shallowRef<SysDictType | null>(null)
+const typeEditingId = computed(() => typeEditing.value?.id ?? null)
 const typeRules: FormRules = {
   code: { required: true, whitespace: true, message: () => t('dict.codeRequired'), trigger: ['input', 'blur'] },
   name: { required: true, whitespace: true, message: () => t('dict.nameRequired'), trigger: ['input', 'blur'] },
@@ -152,12 +155,12 @@ const blankType = (): DictTypeInput => ({ code: '', name: '', sort: 0, enabled: 
 const typeForm = reactive<DictTypeInput>(blankType())
 
 function openTypeAdd() {
-  typeEditingId.value = null
+  typeEditing.value = null
   Object.assign(typeForm, blankType())
   typeShow.value = true
 }
 function openTypeEdit(r: SysDictType) {
-  typeEditingId.value = r.id
+  typeEditing.value = r
   Object.assign(typeForm, typeToInput(r))
   typeShow.value = true
 }
@@ -182,7 +185,7 @@ const itemToInput = (r: SysDictItem): DictItemInput => ({
   dictTypeCode: r.dictTypeCode, label: r.label, value: r.value, sort: r.sort, enabled: r.enabled,
 })
 const itemColumns: DataTableColumns<SysDictItem> = [
-  { type: 'selection' },
+  { type: 'selection', disabled: (r) => r.isSystem === true },
   { title: () => t('dict.itemLabel'), key: 'label' },
   { title: () => t('dict.itemValue'), key: 'value' },
   { title: () => t('dict.sort'), key: 'sort', width: 70 },
@@ -193,6 +196,7 @@ const itemColumns: DataTableColumns<SysDictItem> = [
     render: (r) =>
       h(StatusSwitch, {
         value: r.enabled,
+        disabled: r.isSystem === true,
         request: (next: boolean) => dictAdminApi.itemUpdate(r.id, { ...itemToInput(r), enabled: next }),
         'onUpdate:value': (v: boolean) => {
           r.enabled = v
@@ -213,6 +217,7 @@ const itemColumns: DataTableColumns<SysDictItem> = [
           ? h(
               NPopconfirm,
               {
+                disabled: r.isSystem === true,
                 onPositiveClick: () =>
                   run(() => dictAdminApi.itemRemove(r.id), t('dict.itemDeleted')).then((ok) => {
                     if (!ok) return
@@ -221,7 +226,7 @@ const itemColumns: DataTableColumns<SysDictItem> = [
                   }),
               },
               {
-                trigger: () => h(NButton, { size: 'small', quaternary: true, type: 'error' }, () => t('common.delete')),
+                trigger: () => h(NButton, { size: 'small', quaternary: true, type: 'error', disabled: r.isSystem === true }, () => t('common.delete')),
                 default: () => t('dict.itemDeleteConfirm', { label: r.label }),
               },
             )
@@ -233,7 +238,8 @@ const itemColumns: DataTableColumns<SysDictItem> = [
 // ── 字典项 新增/编辑弹窗 ──
 const itemShow = shallowRef(false)
 const itemFormRef = useTemplateRef<FormInst | null>('itemFormRef')
-const itemEditingId = shallowRef<ApiId | null>(null)
+const itemEditing = shallowRef<SysDictItem | null>(null)
+const itemEditingId = computed(() => itemEditing.value?.id ?? null)
 const itemRules: FormRules = {
   label: { required: true, whitespace: true, message: () => t('dict.itemLabelRequired'), trigger: ['input', 'blur'] },
   value: { required: true, whitespace: true, message: () => t('dict.itemValueRequired'), trigger: ['input', 'blur'] },
@@ -243,12 +249,12 @@ const itemForm = reactive<DictItemInput>(blankItem())
 
 function openItemAdd() {
   if (!selectedType.value) return
-  itemEditingId.value = null
+  itemEditing.value = null
   Object.assign(itemForm, blankItem(), { dictTypeCode: selectedType.value.code })
   itemShow.value = true
 }
 function openItemEdit(r: SysDictItem) {
-  itemEditingId.value = r.id
+  itemEditing.value = r
   Object.assign(itemForm, itemToInput(r))
   itemShow.value = true
 }
@@ -352,7 +358,7 @@ async function saveItem() {
         <n-input v-model:value="(typeForm.remark as string)" type="textarea" :autosize="{ minRows: 2 }" />
       </n-form-item>
       <n-form-item :label="t('common.status')">
-        <n-switch v-model:value="typeForm.enabled" />
+        <n-switch v-model:value="typeForm.enabled" :disabled="typeEditing?.isSystem === true" />
       </n-form-item>
     </n-form>
   </FormContainer>
@@ -369,13 +375,13 @@ async function saveItem() {
         <n-input v-model:value="itemForm.label" :placeholder="t('dict.itemLabel')" />
       </n-form-item>
       <n-form-item :label="t('dict.itemValue')" path="value">
-        <n-input v-model:value="itemForm.value" :placeholder="t('dict.itemValue')" />
+        <n-input v-model:value="itemForm.value" :placeholder="t('dict.itemValue')" :disabled="itemEditing?.isSystem === true" />
       </n-form-item>
       <n-form-item :label="t('dict.sort')">
         <n-input-number v-model:value="itemForm.sort" :min="0" style="width: 160px" />
       </n-form-item>
       <n-form-item :label="t('common.status')">
-        <n-switch v-model:value="itemForm.enabled" />
+        <n-switch v-model:value="itemForm.enabled" :disabled="itemEditing?.isSystem === true" />
       </n-form-item>
     </n-form>
   </FormContainer>

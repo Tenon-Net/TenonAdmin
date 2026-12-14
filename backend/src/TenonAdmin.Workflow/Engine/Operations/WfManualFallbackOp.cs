@@ -52,14 +52,7 @@ internal sealed class WfManualFallbackOp(
 
         return await ctx.ApproverResolver.ResolveAsync(
             providerKey,
-            new ApproverResolveContext
-            {
-                InitiatorUserId = ctx.Instance.StarterUserId,
-                InitiatorOrgId = ctx.StarterOrgId,
-                Params = assignee?.Params,
-                SelectedUserIds = ctx.GetSelectedUserIds(node.Id),
-                LeaderChainByLevel = ctx.LeaderChainByLevel,
-            },
+            ctx.ApproverContext(node),
             cancellationToken);
     }
 }

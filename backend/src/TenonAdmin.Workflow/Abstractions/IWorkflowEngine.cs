@@ -8,8 +8,8 @@ namespace TenonAdmin.Workflow;
 public interface IWorkflowEngine
 {
     /// <summary>
-    /// 执行一条命令(启动 / 完成待办等)。事务内跑完 Agenda;成功提交后返回结果
-    /// (通知等后置动作由服务层根据结果触发,不进事务)。
+    /// 执行一条命令(启动 / 完成待办等)。自建事务时提交后派发通知。
+    /// 若同一数据库连接已有事务，调用方负责提交或在异常时回滚，引擎跳过即时通知。
     /// </summary>
     Task<WfEngineResult> ExecuteAsync(IWfCommand command, CancellationToken cancellationToken = default);
 }

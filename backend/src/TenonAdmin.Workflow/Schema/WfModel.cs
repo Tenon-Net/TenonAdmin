@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace TenonAdmin.Workflow;
 
@@ -35,6 +36,24 @@ public sealed class WfModel
 
     /// <summary><see cref="WfNobodyAction.Transfer"/> 时流程级指定用户。</summary>
     public long? NobodyTransferUserId { get; set; }
+
+    /// <summary>是否允许从通用发起入口启动当前定义。服务端引擎调用不受此选项限制。</summary>
+    public bool AllowStandaloneStart { get; set; } = true;
+
+    /// <summary>是否允许办理人转办待办。</summary>
+    public bool AllowTransfer { get; set; } = true;
+
+    /// <summary>是否允许办理人委托当前待办。</summary>
+    public bool AllowDelegate { get; set; } = true;
+
+    /// <summary>是否允许办理人主动退回待办。</summary>
+    public bool AllowReturn { get; set; } = true;
+
+    /// <summary>是否允许发起人重新提交退回实例。</summary>
+    public bool AllowDirectResubmit { get; set; } = true;
+
+    /// <summary>是否允许发起人撤销实例。</summary>
+    public bool AllowCancel { get; set; } = true;
 }
 
 /// <summary>
@@ -57,8 +76,21 @@ public static class WfModelJson
 
     private static JsonSerializerOptions CreateOptions()
     {
+        // 仅在持久化模型时省略默认开启的开关，避免旧定义读写一次就变成新版本。
+        var resolver = new DefaultJsonTypeInfoResolver();
+        resolver.Modifiers.Add(info =>
+        {
+            if (info.Type != typeof(WfModel)) return;
+            foreach (var property in info.Properties)
+            {
+                if (property.Name is "allowStandaloneStart" or "allowTransfer" or "allowDelegate"
+                    or "allowReturn" or "allowDirectResubmit" or "allowCancel")
+                    property.ShouldSerialize = static (_, value) => value is false;
+            }
+        });
         var options = new JsonSerializerOptions
         {
+            TypeInfoResolver = resolver,
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
             PropertyNameCaseInsensitive = true,
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,

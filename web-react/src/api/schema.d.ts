@@ -1009,7 +1009,7 @@ export interface paths {
                 };
             };
         };
-        /** 更新字典类型(Code 创建后不可变,此处仅 Name/Sort/Enabled/Remark 生效) */
+        /** 更新字典类型。编码创建后不可变，内置类型禁止停用或提交不同编码。 */
         put: {
             parameters: {
                 query?: never;
@@ -9954,7 +9954,7 @@ export interface components {
             /** @description 是否启用 */
             enabled?: boolean;
         };
-        /** @description 字典类型新增/编辑入参。`Code` 仅新增时生效——更新时服务层忽略它,Code 创建后不可变。 */
+        /** @description 字典类型新增/编辑入参。编码仅新增时写入，更新内置类型时须传现有编码。 */
         DictTypeInput: {
             /** @description 字典类型编码(唯一,创建后不可变) */
             code?: string;
@@ -14459,6 +14459,8 @@ export interface components {
             /** Format: int32 */
             sort?: number | string;
             enabled?: boolean;
+            /** @description 是否为内置字典项。旧库补列后的空值按 false 读取。 */
+            isSystem?: boolean;
             isDelete?: boolean;
             /** Format: date-time */
             createTime?: string;
@@ -14484,6 +14486,8 @@ export interface components {
             /** Format: int32 */
             sort?: number | string;
             enabled?: boolean;
+            /** @description 是否为内置字典类型。旧库补列后的空值按 false 读取。 */
+            isSystem?: boolean;
             remark?: null | string;
             isDelete?: boolean;
             /** Format: date-time */
@@ -15678,6 +15682,12 @@ export interface components {
             nobody?: null | components["schemas"]["WfNobodyAction"];
             /** Format: int64 */
             nobodyTransferUserId?: null | number | string;
+            allowStandaloneStart?: boolean;
+            allowTransfer?: boolean;
+            allowDelegate?: boolean;
+            allowReturn?: boolean;
+            allowDirectResubmit?: boolean;
+            allowCancel?: boolean;
         };
         /** @enum {unknown} */
         WfNobodyAction: "autoPass" | "transfer" | "block" | null;
@@ -15821,6 +15831,12 @@ export interface components {
             root?: components["schemas"]["WfRuntimeNodeOutput"];
             formSchema?: null | components["schemas"]["WfFormSchema"];
             formComponent?: null | string;
+            allowStandaloneStart?: boolean;
+            allowTransfer?: boolean;
+            allowDelegate?: boolean;
+            allowReturn?: boolean;
+            allowDirectResubmit?: boolean;
+            allowCancel?: boolean;
         };
         WfRuntimeNodeOutput: {
             id?: string;

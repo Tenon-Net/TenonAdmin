@@ -32,6 +32,7 @@ public class FileGcTests : IAsyncLifetime
         services.AddSingleton(new AdminCacheOptions());
         services.AddSingleton(_options);
         services.AddSingleton<TimeProvider>(_clock);   // 前置注册 → 压过内核默认(TryAdd)
+        services.AddScoped<IFileAccessGuard, ReferencedFileGuard>();
         services.AddTenonAdminSqlSugar(
             new AdminDatabaseOptions { DbType = TestDb.DbType, ConnectionString = TestDb.ConnectionString(_id, _dbFile) },
             [typeof(ServicesSetup).Assembly]);
@@ -143,6 +144,41 @@ public class FileGcTests : IAsyncLifetime
         Assert.Equal(0, files);
         Assert.True(OnDisk("20260101/recent.txt"));                 // 还在:保留期是"删错了"的反悔窗口
         Assert.True((await FindRowAsync(id))!.IsDelete);            // 仍是软删态
+    }
+
+    [Fact]
+    public async Task FileGc_KeepsProtectedSoftDeletedRowsAndTheirSharedPhysicalFile()
+    {
+        const string path = "20260101/referenced.txt";
+        var protectedId = await PutFileAsync(path, "referenced bytes");
+        var ordinary = await InsertRowAsync(path);
+        await using (var scope = _sp.CreateAsyncScope())
+        {
+            var files = scope.ServiceProvider.GetRequiredService<IRepository<SysFile>>();
+            var row = (await files.GetByIdAsync(ordinary))!;
+            row.OriginalName = "unprotected.txt";
+            await files.UpdateAsync(row);
+        }
+
+        await SoftDeleteAsync(protectedId);
+        await SoftDeleteAsync(ordinary);
+        _clock.Now = _clock.Now.AddDays(8);
+
+        var (filesRemoved, _) = await Gc.SweepAsync();
+
+        Assert.Equal(1, filesRemoved);
+        Assert.Null(await FindRowAsync(ordinary));
+        Assert.True((await FindRowAsync(protectedId))!.IsDelete);
+        Assert.True(OnDisk(path));
+    }
+
+    private sealed class ReferencedFileGuard : IFileAccessGuard
+    {
+        public Task<bool> IsProtectedFromDeleteAsync(SysFile file, long? actorUserId, CancellationToken ct) =>
+            Task.FromResult(actorUserId is null && file.OriginalName == "referenced.txt");
+
+        public Task<FileAccessDecision> EvaluateReadAsync(SysFile file, long? currentUserId, CancellationToken ct) =>
+            Task.FromResult(FileAccessDecision.Abstain);
     }
 
     [Fact]

@@ -46,26 +46,23 @@ public class RolePermissionAttribute : Attribute, IAsyncAuthorizationFilter
         // 在授权阶段(动作执行前)写入,保证查询时已就绪。与 [ActiveSession] 同源,见 DataScopeRequestBinder。
         await DataScopeRequestBinder.BindAsync(context.HttpContext, user, abort);
 
-        // 3. 超管直接放行(claim 随令牌下发,零查库;设计 §6 授权管道第一步)。范围已在 Bind 里写成 Unrestricted。
-        if (user.HasClaim(TokenClaimNames.SUPER_ADMIN, "true"))
-            return;
-
-        var userId = long.Parse(user.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
-
-        // 5. 权限码 = 规范化路由(含 HTTP Method),与用户权限码集合比对
-        var code = BuildPermissionCode(context);
-        var codes = await services.GetRequiredService<IPermissionProvider>().GetPermissionCodesAsync(userId, abort);
-
-        if (!codes.Contains(code))
+        if (!await HasPermissionAsync(context.HttpContext, context.ActionDescriptor.AttributeRouteInfo?.Template))
             context.Result = new ObjectResult(Result<object>.Fail(ErrorCode.NoPermission))
             {
                 StatusCode = StatusCodes.Status403Forbidden,
             };
     }
 
-    /// <summary>本请求对应的权限码(规范化规则见 <see cref="PermissionCode"/>——授权、路由清单、日志三处共用同一真源)。</summary>
-    private static string BuildPermissionCode(AuthorizationFilterContext context) =>
-        PermissionCode.Build(
-            context.HttpContext.Request.Method,
-            context.ActionDescriptor.AttributeRouteInfo?.Template ?? context.HttpContext.Request.Path.Value);
+    // 调用方须先校验活动会话。超管身份与权限码都沿用同一判断，供资源授权回退使用。
+    internal static async Task<bool> HasPermissionAsync(HttpContext context, string? routeTemplate)
+    {
+        var user = context.User;
+        if (user.HasClaim(TokenClaimNames.SUPER_ADMIN, "true")) return true;
+
+        var userId = long.Parse(user.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+        var code = PermissionCode.Build(context.Request.Method, routeTemplate ?? context.Request.Path.Value);
+        var codes = await context.RequestServices.GetRequiredService<IPermissionProvider>()
+            .GetPermissionCodesAsync(userId, context.RequestAborted);
+        return codes.Contains(code);
+    }
 }

@@ -57,6 +57,8 @@ public class DictService(
     {
         // Code 创建后不可变:只改 Name/Sort/Enabled/Remark,不动 entity.Code
         var entity = await GetTypeAsync(id);
+        AdminException.ThrowIf(entity.IsSystem && (entity.Code != input.Code || !input.Enabled),
+            ErrorCode.SystemDictProtected);
         entity.Name = input.Name;
         entity.Sort = input.Sort;
         entity.Enabled = input.Enabled;
@@ -69,7 +71,7 @@ public class DictService(
     public virtual async Task DeleteTypeAsync(long id)
     {
         var entity = await GetTypeAsync(id);
-        AdminException.ThrowIf(entity.Id < 1000, ErrorCode.SeedDataProtected);
+        await EnsureTypesDeletableAsync([entity]);
         await types.DeleteAsync(id);
         await items.Db.Deleteable<SysDictItem>().Where(i => i.DictTypeCode == entity.Code).ExecuteCommandAsync();
         await InvalidateAsync(entity.Code);
@@ -81,16 +83,30 @@ public class DictService(
         if (ids.Count == 0) return;
         var idList = ids.ToList();
         var targets = await types.AsQueryable().Where(t => idList.Contains(t.Id)).ToListAsync();
-        foreach (var t in targets)
-        {
-            AdminException.ThrowIf(t.Id < 1000, ErrorCode.SeedDataProtected);
-        }
+        await EnsureTypesDeletableAsync(targets);
         foreach (var t in targets)
         {
             await types.DeleteAsync(t.Id);
             await items.Db.Deleteable<SysDictItem>().Where(i => i.DictTypeCode == t.Code).ExecuteCommandAsync();
             await InvalidateAsync(t.Code);
         }
+    }
+
+    /// <summary>在删除任何类型前检查全部目标，避免级联删除内置项。</summary>
+    protected virtual async Task EnsureTypesDeletableAsync(IReadOnlyCollection<SysDictType> targets)
+    {
+        if (targets.Count == 0) return;
+        foreach (var type in targets)
+        {
+            AdminException.ThrowIf(type.Id < 1000, ErrorCode.SeedDataProtected);
+            AdminException.ThrowIf(type.IsSystem, ErrorCode.SystemDictProtected);
+        }
+
+        var codes = targets.Select(t => t.Code).ToList();
+        AdminException.ThrowIf(
+            await items.AsQueryable().ClearFilter<ISoftDelete>()
+                .AnyAsync(i => codes.Contains(i.DictTypeCode) && i.IsSystem == true),
+            ErrorCode.SystemDictProtected);
     }
 
     /// <inheritdoc />
@@ -148,12 +164,16 @@ public class DictService(
         var entity = await items.GetByIdAsync(id);
         AdminException.ThrowIf(entity is null, ErrorCode.DictItemNotFound);
 
+        AdminException.ThrowIf(entity!.IsSystem &&
+            (entity.DictTypeCode != input.DictTypeCode || entity.Value != input.Value || !input.Enabled),
+            ErrorCode.SystemDictProtected);
+
         AdminException.ThrowIf(
             await items.AsQueryable().ClearFilter<ISoftDelete>()
                 .AnyAsync(i => i.DictTypeCode == input.DictTypeCode && i.Value == input.Value && i.Id != id),
             ErrorCode.DictItemValueExists);
 
-        var oldTypeCode = entity!.DictTypeCode;
+        var oldTypeCode = entity.DictTypeCode;
         entity.DictTypeCode = input.DictTypeCode;
         entity.Label = input.Label;
         entity.Value = input.Value;
@@ -172,6 +192,7 @@ public class DictService(
         var entity = await items.GetByIdAsync(id);
         AdminException.ThrowIf(entity is null, ErrorCode.DictItemNotFound);
         AdminException.ThrowIf(entity!.Id < 1000, ErrorCode.SeedDataProtected);
+        AdminException.ThrowIf(entity.IsSystem, ErrorCode.SystemDictProtected);
 
         await items.DeleteAsync(id);
         await InvalidateAsync(entity.DictTypeCode);
@@ -184,7 +205,10 @@ public class DictService(
         var idList = ids.ToList();
         var targets = await items.AsQueryable().Where(i => idList.Contains(i.Id)).ToListAsync();
         foreach (var it in targets)
+        {
             AdminException.ThrowIf(it.Id < 1000, ErrorCode.SeedDataProtected);
+            AdminException.ThrowIf(it.IsSystem, ErrorCode.SystemDictProtected);
+        }
         foreach (var it in targets) await items.DeleteAsync(it.Id);
         foreach (var code in targets.Select(i => i.DictTypeCode).Distinct()) await InvalidateAsync(code);
     }

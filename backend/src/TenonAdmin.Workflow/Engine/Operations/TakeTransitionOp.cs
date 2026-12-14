@@ -65,17 +65,7 @@ public class TakeTransitionOp(WfNode fromNode, WfToken? forcedToken = null) : IW
             payload: new { status = status.ToString() },
             cancellationToken: cancellationToken);
 
-        await ctx.FormBinder.OnInstanceCompletedAsync(
-            new WfFormBindContext
-            {
-                InstanceId = ctx.Instance.Id,
-                DefinitionVersionId = ctx.Instance.DefinitionVersionId,
-                BusinessKey = ctx.Instance.BusinessKey,
-                VariablesJson = ctx.Instance.VariablesJson,
-                Status = status,
-                StarterUserId = ctx.Instance.StarterUserId,
-            },
-            cancellationToken);
+        await ctx.FormBinder.OnInstanceCompletedAsync(ctx.Binding(), cancellationToken);
 
         // 通知排队,事务提交后由 WorkflowEngine 统一派发。
         ctx.PendingInstanceCompletedNotification = new WfNotifyContext

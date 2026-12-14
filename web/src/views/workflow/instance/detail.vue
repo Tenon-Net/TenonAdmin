@@ -3,6 +3,7 @@
  * 审批实例详情:进度时间线 + 意见 + formComponent 挂载点 + 办理/发起人动词。
  * 约定式路由:views/workflow/instance/detail.vue → /workflow/instance/:id/detail。
  */
+import { allowsWfAction } from '@/workflow/schema'
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -173,9 +174,10 @@ const canUrge = computed(() =>
   isStarter.value && isRunning.value && currentTasks.value.length > 0,
 )
 
-const canCancel = computed(() => isStarter.value && isRunning.value && !hasApproveHistory.value)
+const allowed = (action: WfInstanceActionKind) => allowsWfAction(detail.value?.model, action)
+const canCancel = computed(() => allowed('cancel') && isStarter.value && isRunning.value && !hasApproveHistory.value)
 
-const canResubmit = computed(() => canResubmitInstance({
+const awaitingResubmit = computed(() => canResubmitInstance({
   isStarter: isStarter.value,
   isRunning: isRunning.value,
   currentTasks: currentTasks.value,
@@ -183,6 +185,8 @@ const canResubmit = computed(() => canResubmitInstance({
   history: history.value,
   forks: detail.value?.parallelForks ?? [],
 }))
+
+const canResubmit = computed(() => awaitingResubmit.value && allowed('resubmit'))
 
 const canTakeBack = computed(() => {
   return isRunning.value
@@ -209,7 +213,7 @@ const moreActions = computed(() => {
     items.push({ key: 'removeSign', label: t('workflow.detail.removeSign') })
   }
   if (canUrge.value) items.push({ key: 'urge', label: btnText('urge', 'workflow.detail.urge') })
-  return items
+  return items.filter(item => allowed(item.key))
 })
 
 function onMoreAction(key: string) {
@@ -219,10 +223,10 @@ function onMoreAction(key: string) {
 const adminActions = computed(() => {
   if (!isRunning.value) return []
   const items: { key: WfAdminInterventionKind; label: string }[] = []
-  if (!canResubmit.value && auth.hasPerm('POST:/api/v1/workflow/instance/force-transfer')) {
+  if (!awaitingResubmit.value && auth.hasPerm('POST:/api/v1/workflow/instance/force-transfer')) {
     items.push({ key: 'transfer', label: t('workflow.monitor.forceTransfer') })
   }
-  if (!canResubmit.value && auth.hasPerm('POST:/api/v1/workflow/instance/skip')) {
+  if (!awaitingResubmit.value && auth.hasPerm('POST:/api/v1/workflow/instance/skip')) {
     items.push({ key: 'skip', label: t('workflow.monitor.skip') })
   }
   if (auth.hasPerm('POST:/api/v1/workflow/instance/terminate')) {
@@ -581,7 +585,7 @@ function timelineType(item: WfHisTask): 'default' | 'success' | 'error' | 'info'
         <n-button v-if="myPendingTasks.length" type="error" @click="openAction('reject')">
           {{ btnText('reject', 'workflow.detail.reject') }}
         </n-button>
-        <n-button v-if="myPendingTasks.length" @click="openAction('return')">
+        <n-button v-if="myPendingTasks.length && allowed('return')" @click="openAction('return')">
           {{ btnText('return', 'workflow.detail.return') }}
         </n-button>
         <n-dropdown v-if="moreActions.length" trigger="click" :options="moreActions" @select="onMoreAction">

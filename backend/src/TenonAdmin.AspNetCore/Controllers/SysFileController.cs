@@ -1,14 +1,18 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.JsonWebTokens;
 using TenonAdmin.Core;
 using TenonAdmin.Services;
+using TenonAdmin.SqlSugar;
 
 namespace TenonAdmin.AspNetCore;
 
 /// <summary>
 /// 文件管理端点(设计 §4/§14)——上传 / 下载 / 直链 / 分页 / 删除。
-/// 除签名直链(<see cref="View"/>,显式匿名)外全部 <c>[RolePermission]</c>。
+/// 下载使用活动会话和文件访问守卫，守卫均弃权时回退角色权限。签名直链允许匿名访问。
 /// 安全(后缀白名单、大小上限、文件名重写、路径穿越防护)由 <see cref="IFileService"/> / <c>LocalFileStorage</c> 保证。
 /// </summary>
 [ApiController]
@@ -36,10 +40,20 @@ public class SysFileController(IFileService files, IFileUrlSigner signer) : Cont
 
     /// <summary>下载文件(按 Id;以原始文件名回传,浏览器另存)</summary>
     [HttpGet("{id}/download")]
-    [RolePermission]
+    [ActiveSession]
+    [RolePermissionFallback]
     public async Task<IActionResult> Download(long id)
     {
-        var download = await files.DownloadAsync(id);
+        var userId = long.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var uid) ? uid : (long?)null;
+        var decision = await EvaluateReadAsync(id, userId);
+        if (decision == FileAccessDecision.Deny ||
+            (decision == FileAccessDecision.Abstain && !await RolePermissionAttribute.HasPermissionAsync(
+                HttpContext, ControllerContext.ActionDescriptor.AttributeRouteInfo?.Template)))
+            return StatusCode(StatusCodes.Status403Forbidden, Result<object>.Fail(ErrorCode.NoPermission));
+
+        var download = decision == FileAccessDecision.Allow
+            ? await files.DownloadAuthorizedAsync(id)
+            : await files.DownloadAsync(id);
         Response.Headers.XContentTypeOptions = "nosniff";   // attachment 已强制另存,再禁嗅探兜底
         // File(...) 会在写完响应后释放流;文件名做 Content-Disposition 编码由框架处理
         return File(download.Content, download.ContentType, download.OriginalName);
@@ -61,6 +75,9 @@ public class SysFileController(IFileService files, IFileUrlSigner signer) : Cont
     {
         // 校验先于查库:签名不对就不该让人拿它探测"这个 Id 存不存在"
         if (!signer.Verify(id, sig)) return StatusCode(StatusCodes.Status403Forbidden);
+        // 签名直链是可转发的匿名链接，按匿名上下文询问守卫。
+        if (await EvaluateReadAsync(id, null) == FileAccessDecision.Deny)
+            return StatusCode(StatusCodes.Status403Forbidden, Result<object>.Fail(ErrorCode.NoPermission));
 
         var download = await files.DownloadAsync(id);   // 文件已删/物理丢失 → FileNotFound(44004)
         Response.Headers.XContentTypeOptions = "nosniff";   // 禁 MIME 嗅探(纵深防御)
@@ -70,6 +87,26 @@ public class SysFileController(IFileService files, IFileUrlSigner signer) : Cont
             return File(download.Content, safeType);        // 已知安全的图片/PDF:inline 渲染
         // 其余(含 svg/html/office/zip 及一切未知后缀):强制另存,浏览器不会把它当页面执行
         return File(download.Content, "application/octet-stream", download.OriginalName);
+    }
+
+    private async Task<FileAccessDecision> EvaluateReadAsync(long id, long? userId)
+    {
+        var services = HttpContext.RequestServices;
+        var guards = services.GetServices<IFileAccessGuard>().ToArray();
+        if (guards.Length == 0) return FileAccessDecision.Abstain;
+
+        var file = await services.GetRequiredService<IRepository<SysFile>>().GetByIdAsync(id);
+        if (file is null) return FileAccessDecision.Abstain;
+
+        var decision = FileAccessDecision.Abstain;
+        foreach (var guard in guards)
+        {
+            var result = await guard.EvaluateReadAsync(file, userId, HttpContext.RequestAborted);
+            if (result == FileAccessDecision.Deny) return result;
+            if (result == FileAccessDecision.Allow) decision = result;
+        }
+
+        return decision;
     }
 
     // 可安全 inline 渲染的后缀 → 服务端权威媒体类型(绝不取客户端自报值)。

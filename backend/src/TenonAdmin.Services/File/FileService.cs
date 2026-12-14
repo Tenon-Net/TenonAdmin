@@ -20,8 +20,16 @@ public class FileService(
     AdminUploadOptions options,
     IConfigService config,
     TimeProvider timeProvider,
-    ICurrentUser? currentUser = null) : IFileService   // 可选参数:默认 DI 注入;消费者子类省略也能编译(§5.3,同 FileGcService 成法)
+    ICurrentUser? currentUser = null,
+    IEnumerable<IFileAccessGuard>? accessGuards = null) : IFileService
 {
+    private readonly IEnumerable<IFileAccessGuard> _accessGuards = accessGuards ?? [];
+
+    /// <summary>保留已有构造签名供手工构造和消费方子类使用。</summary>
+    public FileService(IRepository<SysFile> files, IFileStorage storage, ChunkStorage chunks,
+        AdminUploadOptions options, IConfigService config, TimeProvider timeProvider, ICurrentUser? currentUser)
+        : this(files, storage, chunks, options, config, timeProvider, currentUser, []) { }
+
     /// <summary>上传约束配置项分组编码(配置中心「上传策略」Tab 按此分组加载)</summary>
     internal const string GROUP = "upload";
     internal const string KEY_MAX_SIZE = "sys.upload.maxSizeMb";
@@ -131,12 +139,30 @@ public class FileService(
         // 秒传:同内容哈希已存在则免传。为本引用方取/建独立记录(共享物理文件,不复用他人行 Id,T-D7);
         // 探针可重复调用,故按 (Hash, 当前用户) 幂等,避免重复探测泄漏孤儿行(见 ReferenceForCallerAsync)。
         var existing = await files.GetFirstAsync(f => f.Hash == input.FileHash);
-        if (existing is not null)
+        if (existing is not null && await CanReuseContentAsync(existing))
             return new ChunkInitOutput { Uploaded = true, File = await ReferenceForCallerAsync(existing, input.FileName, input.ContentType) };
 
         // uploadId 直接用 FileHash;返回已收分片供断点续传。
         var received = await chunks.GetReceivedIndexesAsync(input.FileHash);
         return new ChunkInitOutput { Uploaded = false, UploadId = input.FileHash, ReceivedIndexes = received };
+    }
+
+    /// <summary>受守卫管理的内容不能仅凭哈希生成可独立访问的新引用。</summary>
+    protected virtual async Task<bool> CanReuseContentAsync(SysFile file, CancellationToken cancellationToken = default)
+    {
+        var actorUserId = currentUser?.UserId;
+        foreach (var guard in _accessGuards)
+        {
+            if (await guard.EvaluateReadAsync(file, actorUserId, cancellationToken) != FileAccessDecision.Abstain)
+                return false;
+            if (actorUserId is not null &&
+                await guard.EvaluateReadAsync(file, null, cancellationToken) != FileAccessDecision.Abstain)
+                return false;
+            if (await guard.IsProtectedFromDeleteAsync(file, actorUserId, cancellationToken))
+                return false;
+        }
+
+        return true;
     }
 
     /// <inheritdoc />
@@ -148,7 +174,7 @@ public class FileService(
     {
         // 秒传兜底:完成时再查一次(并发下他人可能刚传完同 hash),命中则弃分片、为本引用方取/建独立记录(T-D7,幂等)。
         var existing = await files.GetFirstAsync(f => f.Hash == input.FileHash);
-        if (existing is not null)
+        if (existing is not null && await CanReuseContentAsync(existing))
         {
             await chunks.DiscardAsync(input.UploadId);
             return await ReferenceForCallerAsync(existing, input.FileName, input.ContentType);
@@ -184,12 +210,22 @@ public class FileService(
     /// <inheritdoc />
     public virtual async Task<FileDownload> DownloadAsync(long id)
     {
-        var file = await files.GetByIdAsync(id);
-        AdminException.ThrowIf(file is null, ErrorCode.FileNotFound);
-        // QA15: non-superadmin can only download own files
-        ValidateFileOwner(file!);
+        var file = await RequireFileAsync(id);
+        ValidateFileOwner(file);
+        return await OpenDownloadAsync(file);
+    }
 
-        var stream = await storage.OpenReadAsync(file!.StoragePath);
+    /// <inheritdoc />
+    public virtual async Task<FileDownload> DownloadAuthorizedAsync(long id) =>
+        await OpenDownloadAsync(await RequireFileAsync(id));
+
+    private async Task<SysFile> RequireFileAsync(long id) =>
+        await files.GetByIdAsync(id) ?? throw new AdminException(ErrorCode.FileNotFound);
+
+    /// <summary>打开已完成访问判断的文件载荷。</summary>
+    protected virtual async Task<FileDownload> OpenDownloadAsync(SysFile file)
+    {
+        var stream = await storage.OpenReadAsync(file.StoragePath);
         AdminException.ThrowIf(stream is null, ErrorCode.FileNotFound);   // 记录在、物理丢了也算不存在
 
         return new FileDownload
@@ -219,10 +255,9 @@ public class FileService(
     /// <inheritdoc />
     public virtual async Task DeleteAsync(long id)
     {
-        var file = await files.GetByIdAsync(id);
-        AdminException.ThrowIf(file is null, ErrorCode.FileNotFound);
-        // QA15: non-superadmin can only delete own files
-        ValidateFileOwner(file!);
+        var file = await RequireFileAsync(id);
+        ValidateFileOwner(file);
+        await EnsureDeleteAllowedAsync(file);
         await files.DeleteAsync(id);
     }
 
@@ -230,15 +265,27 @@ public class FileService(
     public virtual async Task DeleteBatchAsync(IReadOnlyCollection<long> ids)
     {
         if (ids.Count == 0) return;
-        // QA15: non-superadmin can only delete own files; check all targets first
-        if (currentUser is not null && !currentUser.IsSuperAdmin)
+        var enforceOwnership = currentUser is not null && !currentUser.IsSuperAdmin;
+        if (enforceOwnership || _accessGuards.Any())
         {
             var idList = ids.ToList();
             var targets = await files.AsQueryable().Where(f => idList.Contains(f.Id)).ToListAsync();
-            var ownerId = currentUser.UserId;
-            AdminException.ThrowIf(targets.Any(f => f.CreateUserId != ownerId), ErrorCode.FileNotFound);
+            if (enforceOwnership)
+            {
+                var ownerId = currentUser?.UserId;
+                AdminException.ThrowIf(targets.Any(f => f.CreateUserId != ownerId), ErrorCode.FileNotFound);
+            }
+            foreach (var file in targets) await EnsureDeleteAllowedAsync(file);
         }
         foreach (var id in ids) await files.DeleteAsync(id);
+    }
+
+    /// <summary>软删前校验业务引用，超管也受引用保护。</summary>
+    protected virtual async Task EnsureDeleteAllowedAsync(SysFile file, CancellationToken cancellationToken = default)
+    {
+        AdminException.ThrowIf(
+            await FileDeleteProtection.IsProtectedAsync(_accessGuards, file, currentUser?.UserId, cancellationToken),
+            ErrorCode.FileProtectedFromDelete);
     }
 
     /// <summary>

@@ -25,7 +25,8 @@ public class WfInstanceService(
     ICurrentUser? currentUser = null,
     IPermissionProvider? permissions = null,
     TimeProvider? timeProvider = null,
-    ILogger<WfInstanceService>? logger = null) : IWfInstanceService, IWfAiDecisionAuditReader
+    ILogger<WfInstanceService>? logger = null,
+    IEnumerable<IWorkflowInstanceReadPolicy>? readPolicies = null) : IWfInstanceService, IWfAiDecisionAuditReader
 {
     private const int MaximumAiAuditJsonCharacters = AiDecisionProposalParser.MaximumJsonCharacters;
     private static readonly HashSet<string> HistoryPayloadFields = new(StringComparer.OrdinalIgnoreCase)
@@ -52,6 +53,28 @@ public class WfInstanceService(
         DateTime CreateTime,
         long SortId,
         WfApprovalMode? ApprovalMode = null);
+
+    /// <summary>保留新增实例读取策略前的构造签名。</summary>
+    public WfInstanceService(
+        IRepository<WfInstance> instances,
+        IRepository<WfDefinition> definitions,
+        IRepository<WfDefinitionVersion> versions,
+        IRepository<WfHistory> histories,
+        IRepository<WfHisTask> hisTasks,
+        IRepository<WfTask> tasks,
+        IRepository<WfTaskActor> actors,
+        IRepository<WfCc> ccs,
+        IRepository<WfAiDecision> aiDecisions,
+        IRepository<SysUserRole> userRoles,
+        IWorkflowEngine engine,
+        ICurrentUser? currentUser,
+        IPermissionProvider? permissions,
+        TimeProvider? timeProvider,
+        ILogger<WfInstanceService>? logger)
+        : this(instances, definitions, versions, histories, hisTasks, tasks, actors, ccs,
+            aiDecisions, userRoles, engine, currentUser, permissions, timeProvider, logger, null)
+    {
+    }
 
     /// <summary>保留 M3b-0 前的构造签名，供继承内置服务的消费者继续编译。</summary>
     public WfInstanceService(
@@ -110,7 +133,7 @@ public class WfInstanceService(
                 continue;
             var model = WfModelJson.Deserialize(snapshot.ModelJson)
                         ?? throw WorkflowErrorCode.Exception(WorkflowErrorCode.DefinitionVersionNotFound);
-            if (!CanStart(model, userId, orgId, roleIds))
+            if (!model.AllowStandaloneStart || !CanStart(model, userId, orgId, roleIds))
                 continue;
             var unavailable = await DescribeUnavailableAsync(model, cancellationToken);
             // 已发布版本办理人不合法时不出现在发起列表里。详情和发起接口仍返回 48002。
@@ -303,7 +326,7 @@ public class WfInstanceService(
     {
         cancellationToken.ThrowIfCancellationRequested();
         var instance = await RequireInstanceAsync(instanceId);
-        await EnsureParticipantAsync(instance, currentUserId, cancellationToken);
+        await EnsureReadableAsync(instance, currentUserId, cancellationToken);
         await MarkMyCcReadAsync(instance.Id, currentUserId, cancellationToken);
 
         var version = await versions.AsQueryable()
@@ -525,7 +548,7 @@ public class WfInstanceService(
     {
         cancellationToken.ThrowIfCancellationRequested();
         var instance = await RequireInstanceAsync(instanceId);
-        await EnsureParticipantAsync(instance, currentUserId, cancellationToken);
+        await EnsureReadableAsync(instance, currentUserId, cancellationToken);
 
         var list = await histories.AsQueryable()
             .Where(h => h.InstanceId == instanceId)
@@ -1088,6 +1111,8 @@ public class WfInstanceService(
                       ?? throw WorkflowErrorCode.Exception(WorkflowErrorCode.DefinitionVersionNotFound);
         var model = WfModelJson.Deserialize(version.ModelJson)
                     ?? throw WorkflowErrorCode.Exception(WorkflowErrorCode.DefinitionVersionNotFound);
+        if (!model.AllowStandaloneStart)
+            throw WorkflowErrorCode.ModelActionDisabled(WorkflowErrorCode.StandaloneStartNotAllowed);
         var roleIds = await GetRoleIdsAsync(userId, cancellationToken);
         if (!CanStart(model, userId, orgId, roleIds))
         {
@@ -1306,6 +1331,29 @@ public class WfInstanceService(
         if (permissions is null) return false;
         var codes = await permissions.GetPermissionCodesAsync(userId, cancellationToken);
         return codes.Contains(MonitorPermission);
+    }
+
+    /// <summary>详情与历史允许非参与者经业务策略补充授权。独立审计沿用参与者校验。</summary>
+    protected virtual async Task EnsureReadableAsync(
+        WfInstance instance,
+        long userId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await EnsureParticipantAsync(instance, userId, cancellationToken);
+        }
+        catch (AdminException ex) when (
+            userId > 0 && (int)ex.Code == WorkflowErrorCode.InstanceAccessDenied && readPolicies is not null)
+        {
+            foreach (var policy in readPolicies)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (await policy.CanReadAsync(instance, userId, cancellationToken))
+                    return;
+            }
+            throw;
+        }
     }
 
     protected virtual async Task EnsureParticipantAsync(

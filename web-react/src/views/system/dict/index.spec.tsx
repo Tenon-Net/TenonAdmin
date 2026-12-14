@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, type ReactElement, type ReactNode } from 'react'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { App as AntdApp } from 'antd'
 import type { ProColumns } from '@ant-design/pro-components'
 import '@/locales'
@@ -14,7 +14,7 @@ vi.mock('@/hooks/useConfirm', () => ({ useConfirm: () => ({ confirm: confirmMock
 
 // mock DataTable(撞 pro-components 墙,只测接线):捕获 props(columns/onRowClick/activeRowKey/rowSelection/toolbar),
 // 用 forwardRef 暴露 reload=reloadMock 以断言重载。右侧字典项表是裸 antd Table,真渲染。
-let dt: { columns?: ProColumns<SysDictType>[]; onRowClick?: (r: SysDictType) => void; activeRowKey?: number | null; rowSelection?: { onChange?: (k: unknown) => void }; toolbar?: ReactNode } = {}
+let dt: { columns?: ProColumns<SysDictType>[]; onRowClick?: (r: SysDictType) => void; activeRowKey?: number | null; rowSelection?: { onChange?: (k: unknown) => void; getCheckboxProps?: (r: SysDictType) => { disabled?: boolean } }; toolbar?: ReactNode } = {}
 vi.mock('@/components/DataTable', async () => {
   const { forwardRef, useImperativeHandle } = await import('react')
   return {
@@ -104,6 +104,38 @@ describe('DictPage 主从接线', () => {
     useAuthStore.setState({ isSuperAdmin: false, permissionsLoaded: true, permissionCodes: [] })
     mount()
     expect((callRender(col('enabled'), TYPES[0]).props.children as AnyEl).props.disabled).toBe(true)
+  })
+
+  it('保护内置类型的删除、勾选、编码和启停，保留名称编辑', async () => {
+    const row = { ...TYPES[0], isSystem: true }
+    mount()
+    const [edit, remove] = (callRender(col('op'), row).props.children as AnyEl).props.children as [AnyEl, AnyEl]
+    expect(remove.props.disabled).toBe(true)
+    expect(dt.rowSelection?.getCheckboxProps?.(row)?.disabled).toBe(true)
+    expect((callRender(col('enabled'), row).props.children as AnyEl).props.disabled).toBe(true)
+
+    act(() => edit.props.onClick())
+    expect((await screen.findByPlaceholderText<HTMLInputElement>('类型编码')).disabled).toBe(true)
+    expect((screen.getByPlaceholderText<HTMLInputElement>('类型名称')).disabled).toBe(false)
+    expect((screen.getByRole<HTMLButtonElement>('switch')).disabled).toBe(true)
+  })
+
+  it('保护内置项的删除、勾选、值和启停，普通项仍可操作', async () => {
+    vi.mocked(dictAdminApi.items).mockResolvedValue([{ ...ITEMS_SEX[0], isSystem: true }, ITEMS_SEX[1]])
+    mount()
+    await act(async () => { dt.onRowClick!(TYPES[0]) })
+    const system = within((await screen.findByText('男')).closest('tr')!)
+    const regular = within(screen.getByText('女').closest('tr')!)
+    for (const [row, disabled] of [[system, true], [regular, false]] as const) {
+      expect(row.getByText('删除').closest('button')?.disabled).toBe(disabled)
+      expect(row.getByRole<HTMLInputElement>('checkbox').disabled).toBe(disabled)
+      expect(row.getByRole<HTMLButtonElement>('switch').disabled).toBe(disabled)
+    }
+
+    fireEvent.click(system.getByText('编辑'))
+    expect((await screen.findByPlaceholderText<HTMLInputElement>('值')).disabled).toBe(true)
+    expect(screen.getByPlaceholderText<HTMLInputElement>('显示文本').disabled).toBe(false)
+    expect(within(screen.getByRole('dialog')).getByRole<HTMLButtonElement>('switch').disabled).toBe(true)
   })
 
   it('类型操作列:stopPropagation + 删除走 confirm → remove + invalidate;无权限则空', async () => {

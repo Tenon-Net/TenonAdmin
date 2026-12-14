@@ -133,7 +133,9 @@ public static class WorkflowSetup
         // 消费者同时承担事务、fence、审计与 AI shadow-only 不变量。
         // 发起校验 / 完结回写在引擎内调用;详情 API 透出 Model.FormComponent 供前端动态挂载。
         services.TryAddScoped<IWorkflowFormBinder, NoOpWorkflowFormBinder>();
-        services.TryAddScoped<IWorkflowEngine, WorkflowEngine>();
+        // 保留引擎原构造签名和单项解析行为，只有内置引擎按注册顺序组合所有挂载点。
+        services.TryAddScoped<IWorkflowEngine>(sp => ActivatorUtilities.CreateInstance<WorkflowEngine>(
+            sp, new WorkflowFormBinders(sp.GetServices<IWorkflowFormBinder>())));
         services.TryAddScoped<WfNodeExecutionDispatcher>();
         services.TryAddScoped<IWfOutboxTransport, NoOpWfOutboxTransport>();
         services.TryAddScoped<WfOutboxDispatcher>();

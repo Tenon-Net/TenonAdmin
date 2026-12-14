@@ -10,6 +10,10 @@ TenonAdmin.Workflow 以 **AI 原生审批**为产品方向：M1–M2 建立可�
 
 **菜单归属（schema ≥ 6）**：员工侧「审批中心」挂 **业务中心**；治理侧「流程管理」挂 **系统**。测试人员入口见 [`vue-preview-qa-guide.md`](./vue-preview-qa-guide.md)。
 
+## 0.8.5 扩展契约
+
+参见[公开接口与接入示例](../upgrades/0.8.5.md)。引擎自有事务在提交后派发即时通知，复用外部事务时由调用方负责提交、回滚与后续通知。多模块表单挂载点按注册顺序在命令事务内执行。流程动作开关默认开启，按实例绑定的发布快照生效。只读补充策略仅用于实例详情与历史，AI 审计继续执行原有参与者和监控授权检查。
+
 ## 当前交付状态（2026-09-17，M3a-2 Vue、Task 8c 与 M3a-2 React port 均已完成）
 
 M3b-0 已交付：AI Decision 已接入既有 execution、scheduler、worker、dispatcher 和 tx2 链路，Provider/proposal/policy、人工兜底和 append-only AI 审计均沿同一执行路径落库。内置执行链全程 **shadow-only**；AI 永不自动批准、拒绝、完成 task 或推进 token，低风险自动放行仍未开放。消费者整体替换 `IWorkflowEngine` 时属于受信任的完全接管，须自行维持事务、fence、审计与 shadow-only 不变量；自定义 handler 同样不得旁路写工作流状态。

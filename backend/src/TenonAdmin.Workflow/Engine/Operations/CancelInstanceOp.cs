@@ -22,17 +22,7 @@ public class CancelInstanceOp : IWfOperation
             payload: new { status = WfInstanceStatus.Cancelled.ToString() },
             cancellationToken: cancellationToken);
 
-        await ctx.FormBinder.OnInstanceCompletedAsync(
-            new WfFormBindContext
-            {
-                InstanceId = ctx.Instance.Id,
-                DefinitionVersionId = ctx.Instance.DefinitionVersionId,
-                BusinessKey = ctx.Instance.BusinessKey,
-                VariablesJson = ctx.Instance.VariablesJson,
-                Status = WfInstanceStatus.Cancelled,
-                StarterUserId = ctx.Instance.StarterUserId,
-            },
-            cancellationToken);
+        await ctx.FormBinder.OnInstanceCompletedAsync(ctx.Binding(), cancellationToken);
 
         // 通知排队,事务提交后由 WorkflowEngine 统一派发。
         ctx.PendingInstanceCompletedNotification = new WfNotifyContext

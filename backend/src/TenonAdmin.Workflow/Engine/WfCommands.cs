@@ -52,7 +52,7 @@ public abstract class WfWriteCmd : IWfCommand
     }
 }
 
-/// <summary>引擎执行结果(事务已提交)。服务层据此发通知 / 返回 DTO。</summary>
+/// <summary>引擎执行结果。复用外部事务时仍须等待调用方提交。</summary>
 public sealed class WfEngineResult
 {
     public required long InstanceId { get; init; }
@@ -214,6 +214,9 @@ public sealed class TimeoutFireCmd : IWfCommand
 /// <summary>撤销实例:仅发起人、仅无人已批的 Running 实例可撤销。</summary>
 public sealed class CancelInstanceCmd : WfWriteCmd
 {
+    /// <summary>本次操作意见，传给同事务表单挂载点。</summary>
+    public string? Comment { get; init; }
+
     public required long InstanceId { get; init; }
 
     public required long CallerUserId { get; init; }
@@ -244,6 +247,9 @@ public sealed class ReturnTaskCmd : WfWriteCmd
 /// </summary>
 public sealed class ResubmitInstanceCmd : WfWriteCmd
 {
+    /// <summary>本次操作意见，传给同事务表单挂载点。</summary>
+    public string? Comment { get; init; }
+
     public required long InstanceId { get; init; }
 
     public required long CallerUserId { get; init; }

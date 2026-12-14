@@ -24,6 +24,10 @@ public class WorkflowEngine(
     IIdGenerator idGenerator,
     IWfDelegationService? delegation = null) : IWorkflowEngine
 {
+    // 消费方直接构造或继承引擎时，单个挂载点同样受 CanHandle 约束。
+    private readonly WorkflowFormBinders _formBinders = formBinder as WorkflowFormBinders
+        ?? new WorkflowFormBinders([formBinder]);
+
     /// <inheritdoc />
     public virtual async Task<WfEngineResult> ExecuteAsync(
         IWfCommand command,
@@ -40,7 +44,8 @@ public class WorkflowEngine(
             var db = instances.Db;
             WfExecutionContext? ctx = null;
             var identity = TryCreateIdentity(command);
-            var tran = await db.Ado.UseTranAsync(async () =>
+            var ownsTransaction = db.Ado.Transaction is null;
+            async Task<WfEngineResult> ExecuteInTransactionAsync()
             {
                 // 幂等短路必须在 switch **之前**:任何 BeginXxxAsync 一跑就已经改了状态(领待办、插实例),
                 // 那时再短路等于推进了两次却只回一次结果。identity 为 null = 本次不做幂等(没带 key,或
@@ -99,21 +104,30 @@ public class WorkflowEngine(
                     await receipts.CommitAsync(identity, 0, SerializeResult(result), cancellationToken);
 
                 return result;
-            });
+            }
 
-            if (!tran.IsSuccess)
-                throw tran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
+            WfEngineResult outcome;
+            if (ownsTransaction)
+            {
+                var tran = await db.Ado.UseTranAsync(ExecuteInTransactionAsync);
+                if (!tran.IsSuccess)
+                    throw tran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
 
-            // 事务已提交:此时才派发排队的通知(不能在事务内发——提交失败时不该已经推过,
-            // 且真实 SignalR 网关会让客户端在提交落盘前就收到推送去查询,读到脏数据)。
-            // 命中回执短路时 ctx 保持 null,于是本守卫**顺带**挡掉了「重试把通知再推一遍」——
-            // 第一次已经推过了,不必为此另写分支。
-            if (ctx is not null)
-                await DispatchPendingNotificationsAsync(ctx, cancellationToken);
+                // 命中回执时 ctx 为空，避免重试重复通知。
+                if (ctx is not null)
+                    await DispatchPendingNotificationsAsync(ctx, cancellationToken);
+                outcome = tran.Data;
+            }
+            else
+            {
+                // SqlSugar 嵌套 UseTran 会提交外层事务。只有调用方知道最终提交结果，
+                // 这里不派发即时通知，也不拦截或回滚调用方的异常。
+                outcome = await ExecuteInTransactionAsync();
+            }
 
             TenonDiagnostics.RecordWorkflowCommand(
                 commandName, timeProvider.GetElapsedTime(started).TotalMilliseconds, succeeded: true, activity);
-            return tran.Data;
+            return outcome;
         }
         catch (Exception ex)
         {
@@ -198,7 +212,8 @@ public class WorkflowEngine(
 
             CancelInstanceCmd cancel => WfOperationIdentity.Create(
                 null, WfCommandType.Cancel, WfTargetType.Instance,
-                cancel.InstanceId, cancel.CallerUserId, key),
+                cancel.InstanceId, cancel.CallerUserId, key,
+                cancel.Comment is null ? null : PayloadHash(new { cancel.Comment })),
 
             AdminForceTransferCmd force => WfOperationIdentity.Create(
                 null, WfCommandType.AdminForceTransfer, WfTargetType.Instance,
@@ -240,6 +255,7 @@ public class WorkflowEngine(
         {
             command.VariablesJson,
             SelectedUserIdsByNode = CanonicalSelectedUsers(command.SelectedUserIdsByNode),
+            command.Comment,
         });
 
     private static string PayloadHash(object payload) =>
@@ -408,9 +424,12 @@ public class WorkflowEngine(
             actorUserId: cmd.StarterUserId,
             allowAnyFileOwner: cmd.AllowAnyFileOwner);
 
-        await formBinder.ValidateOnStartAsync(
+        await _formBinders.ValidateOnStartAsync(
             new WfFormBindContext
             {
+                DefinitionId = version.DefinitionId,
+                ActorUserId = cmd.StarterUserId,
+                NodeId = model.Root.Id,
                 InstanceId = 0,
                 DefinitionVersionId = cmd.DefinitionVersionId,
                 BusinessKey = cmd.BusinessKey,
@@ -420,12 +439,10 @@ public class WorkflowEngine(
             },
             cancellationToken);
 
-        var leaderLevels = ResolveLeaderLevels(model);
-        var leaderChainByLevel = await SnapshotLeaderChainsAsync(
-            cmd.StarterUserId, cmd.StarterOrgId, leaderLevels, cancellationToken);
-
         var instance = new WfInstance
         {
+            // 主管链解析发生在 INSERT 前，预分配与落库相同的实例 Id。
+            Id = idGenerator.NextId(),
             DefinitionVersionId = cmd.DefinitionVersionId,
             BusinessKey = cmd.BusinessKey,
             StarterUserId = cmd.StarterUserId,
@@ -434,10 +451,12 @@ public class WorkflowEngine(
             SelectedUserIdsJson = cmd.SelectedUserIdsByNode is null
                 ? null
                 : System.Text.Json.JsonSerializer.Serialize(cmd.SelectedUserIdsByNode, WfModelJson.Options),
-            LeaderChainJson = leaderChainByLevel is null
-                ? null
-                : System.Text.Json.JsonSerializer.Serialize(leaderChainByLevel, WfModelJson.Options),
         };
+        var leaderChainByLevel = await SnapshotLeaderChainsAsync(
+            cmd.StarterUserId, cmd.StarterOrgId, LeaderLevelsFor(model, instance), cancellationToken);
+        instance.LeaderChainJson = leaderChainByLevel is null
+            ? null
+            : System.Text.Json.JsonSerializer.Serialize(leaderChainByLevel, WfModelJson.Options);
         await db.Insertable(instance).ExecuteCommandAsync();
 
         var token = new WfToken
@@ -455,7 +474,7 @@ public class WorkflowEngine(
             Agenda = agenda,
             ApproverResolver = approverResolver,
             Delegation = delegation,
-            FormBinder = formBinder,
+            FormBinder = _formBinders,
             Options = options,
             TimeProvider = timeProvider,
             ConditionEvaluator = conditionEvaluator,
@@ -537,7 +556,7 @@ public class WorkflowEngine(
             Agenda = agenda,
             ApproverResolver = approverResolver,
             Delegation = delegation,
-            FormBinder = formBinder,
+            FormBinder = _formBinders,
             Options = options,
             TimeProvider = timeProvider,
             ConditionEvaluator = conditionEvaluator,
@@ -590,6 +609,8 @@ public class WorkflowEngine(
     {
         var state = await LoadTaskBeginStateAsync(
             db, cmd.TaskId, ReassignmentBeginOptions, cancellationToken);
+        if (!state.Model.AllowTransfer)
+            throw WorkflowErrorCode.ModelActionDisabled(WorkflowErrorCode.TransferNotAllowed);
         var ctx = CreateTaskExecutionContext(db, cmd.RequestId, cmd.UserId, state);
         ctx.Agenda.Plan(new TransferTaskOp(state.Task, cmd.UserId, cmd.ToUserId, cmd.Comment));
         return ctx;
@@ -609,6 +630,8 @@ public class WorkflowEngine(
     {
         var state = await LoadTaskBeginStateAsync(
             db, cmd.TaskId, ReassignmentBeginOptions, cancellationToken);
+        if (!state.Model.AllowDelegate)
+            throw WorkflowErrorCode.ModelActionDisabled(WorkflowErrorCode.DelegateNotAllowed);
         var ctx = CreateTaskExecutionContext(db, cmd.RequestId, cmd.UserId, state);
         ctx.Agenda.Plan(new DelegateTaskOp(state.Task, cmd.UserId, cmd.ToUserId, cmd.Comment));
         return ctx;
@@ -708,7 +731,7 @@ public class WorkflowEngine(
         Agenda = new WfAgenda(),
         ApproverResolver = approverResolver,
         Delegation = delegation,
-        FormBinder = formBinder,
+        FormBinder = _formBinders,
         Options = options,
         TimeProvider = timeProvider,
         ConditionEvaluator = conditionEvaluator,
@@ -781,6 +804,8 @@ public class WorkflowEngine(
 
         var model = WfModelJson.Deserialize(version.ModelJson)
                     ?? throw WorkflowErrorCode.Exception(WorkflowErrorCode.ModelInvalid);
+        if (!model.AllowCancel)
+            throw WorkflowErrorCode.ModelActionDisabled(WorkflowErrorCode.CancelNotAllowed);
 
         // 版本必须在「无人同意」复查之前拍下来,并且一直用到 token CAS。
         // 中间如果重读,读提交会看到并发同意提交后的新版本,WHERE version=@new 仍然命中。
@@ -806,7 +831,7 @@ public class WorkflowEngine(
             Agenda = agenda,
             ApproverResolver = approverResolver,
             Delegation = delegation,
-            FormBinder = formBinder,
+            FormBinder = _formBinders,
             Options = options,
             TimeProvider = timeProvider,
             ConditionEvaluator = conditionEvaluator,
@@ -814,6 +839,7 @@ public class WorkflowEngine(
             RequestId = cmd.RequestId,
             ActorType = WfHistoryActorType.Human,
             ActorUserId = cmd.CallerUserId,
+            OperationComment = cmd.Comment,
             IdGenerator = idGenerator,
             Instance = instance,
             Token = token,
@@ -933,7 +959,7 @@ public class WorkflowEngine(
             Agenda = new WfAgenda(),
             ApproverResolver = approverResolver,
             Delegation = delegation,
-            FormBinder = formBinder,
+            FormBinder = _formBinders,
             Options = options,
             TimeProvider = timeProvider,
             ConditionEvaluator = conditionEvaluator,
@@ -991,6 +1017,8 @@ public class WorkflowEngine(
 
         var model = WfModelJson.Deserialize(version.ModelJson)
                     ?? throw WorkflowErrorCode.Exception(WorkflowErrorCode.ModelInvalid);
+        if (!model.AllowReturn)
+            throw WorkflowErrorCode.ModelActionDisabled(WorkflowErrorCode.ReturnNotAllowed);
 
         var agenda = new WfAgenda();
         var ctx = new WfExecutionContext
@@ -999,7 +1027,7 @@ public class WorkflowEngine(
             Agenda = agenda,
             ApproverResolver = approverResolver,
             Delegation = delegation,
-            FormBinder = formBinder,
+            FormBinder = _formBinders,
             Options = options,
             TimeProvider = timeProvider,
             ConditionEvaluator = conditionEvaluator,
@@ -1093,7 +1121,7 @@ public class WorkflowEngine(
             Agenda = agenda,
             ApproverResolver = approverResolver,
             Delegation = delegation,
-            FormBinder = formBinder,
+            FormBinder = _formBinders,
             Options = options,
             TimeProvider = timeProvider,
             ConditionEvaluator = conditionEvaluator,
@@ -1306,16 +1334,36 @@ public class WorkflowEngine(
         }
     }
 
+    // 用本次调用独有的参数集携带上下文，保留两个既有 virtual 方法及其覆写路径。
+    private sealed class LeaderLevels : Dictionary<int, Dictionary<string, System.Text.Json.JsonElement>?>
+    {
+        internal WfInstance? Instance { get; set; }
+        internal Dictionary<int, string> NodeIds { get; } = [];
+    }
+
+    private LeaderLevels LeaderLevelsFor(WfModel model, WfInstance instance)
+    {
+        var levels = ResolveLeaderLevels(model);
+        if (levels is not LeaderLevels snapshot)
+        {
+            snapshot = new LeaderLevels();
+            foreach (var (level, parameters) in levels)
+                snapshot.Add(level, parameters);
+        }
+        snapshot.Instance = instance;
+        return snapshot;
+    }
+
     /// <summary>
     /// 扫描整棵模型树(含分支臂内,经 <see cref="WfModelIndex"/>)找出所有 <c>multiLeader</c> 节点,
     /// 将 <c>level</c> 归一化到至少 1 后去重,并保留该 level 首个节点的真实参数包。
     /// 内置 provider 只读取 level;消费者自定义 provider 若让同 level 节点的其它参数不同,
-    /// 当前按 level 键控的快照由首个节点参数胜出。若需逐节点快照,应另行扩展 SPI 传入 NodeId。
+    /// 当前按 level 键控的快照使用首个节点的参数和 NodeId。
     /// </summary>
     protected virtual IReadOnlyDictionary<int, Dictionary<string, System.Text.Json.JsonElement>?> ResolveLeaderLevels(
         WfModel model)
     {
-        var levels = new Dictionary<int, Dictionary<string, System.Text.Json.JsonElement>?>();
+        var levels = new LeaderLevels();
         foreach (var node in WfModelIndex.Build(model).Nodes)
         {
             var assignee = node.Props?.Assignee;
@@ -1324,7 +1372,8 @@ public class WorkflowEngine(
                 continue;
 
             var level = Math.Max(1, ApproverParamReader.GetInt(assignee.Params, "level", 1));
-            levels.TryAdd(level, assignee.Params);
+            if (levels.TryAdd(level, assignee.Params))
+                levels.NodeIds.Add(level, node.Id);
         }
 
         return levels;
@@ -1344,6 +1393,7 @@ public class WorkflowEngine(
         if (leaderLevels.Count == 0)
             return null;
 
+        var snapshot = leaderLevels as LeaderLevels;
         var chains = new Dictionary<int, IReadOnlyList<long>>();
         foreach (var (level, nodeParams) in leaderLevels.OrderBy(pair => pair.Key))
         {
@@ -1356,6 +1406,10 @@ public class WorkflowEngine(
                 ApproverProviderKeys.MultiLeader,
                 new ApproverResolveContext
                 {
+                    InstanceId = snapshot?.Instance?.Id,
+                    BusinessKey = snapshot?.Instance?.BusinessKey,
+                    VariablesJson = snapshot?.Instance?.VariablesJson,
+                    NodeId = snapshot?.NodeIds.GetValueOrDefault(level),
                     InitiatorUserId = starterUserId,
                     InitiatorOrgId = starterOrgId,
                     Params = levelParams,
@@ -1414,6 +1468,8 @@ public class WorkflowEngine(
 
         var model = WfModelJson.Deserialize(version.ModelJson)
                     ?? throw WorkflowErrorCode.Exception(WorkflowErrorCode.ModelInvalid);
+        if (!model.AllowDirectResubmit)
+            throw WorkflowErrorCode.ModelActionDisabled(WorkflowErrorCode.ResubmitNotAllowed);
 
         var variablesJson = await WfFormRuntime.ApplyAsync(
             db,
@@ -1426,17 +1482,20 @@ public class WorkflowEngine(
             actorUserId: cmd.CallerUserId,
             allowAnyFileOwner: cmd.AllowAnyFileOwner);
 
-        await formBinder.ValidateOnStartAsync(
-            new WfFormBindContext
-            {
-                InstanceId = instance.Id,
-                DefinitionVersionId = instance.DefinitionVersionId,
-                BusinessKey = instance.BusinessKey,
-                VariablesJson = variablesJson,
-                Status = WfInstanceStatus.Running,
-                StarterUserId = instance.StarterUserId,
-            },
-            cancellationToken);
+        var binding = new WfFormBindContext
+        {
+            InstanceId = instance.Id,
+            DefinitionId = version.DefinitionId,
+            DefinitionVersionId = instance.DefinitionVersionId,
+            ActorUserId = cmd.CallerUserId,
+            Comment = cmd.Comment,
+            NodeId = model.Root.Id,
+            BusinessKey = instance.BusinessKey,
+            VariablesJson = variablesJson,
+            Status = WfInstanceStatus.Running,
+            StarterUserId = instance.StarterUserId,
+        };
+        await _formBinders.ValidateOnStartAsync(binding, cancellationToken);
 
         if (cmd.VariablesJson is not null)
             instance.VariablesJson = variablesJson;
@@ -1453,9 +1512,8 @@ public class WorkflowEngine(
         if (starter is not null)
             starterOrgId = starter.OrgId;
 
-        var leaderLevels = ResolveLeaderLevels(model);
         var leaderChainByLevel = await SnapshotLeaderChainsAsync(
-            instance.StarterUserId, starterOrgId, leaderLevels, cancellationToken);
+            instance.StarterUserId, starterOrgId, LeaderLevelsFor(model, instance), cancellationToken);
         instance.LeaderChainJson = leaderChainByLevel is null
             ? null
             : System.Text.Json.JsonSerializer.Serialize(leaderChainByLevel, WfModelJson.Options);
@@ -1472,7 +1530,7 @@ public class WorkflowEngine(
             Agenda = agenda,
             ApproverResolver = approverResolver,
             Delegation = delegation,
-            FormBinder = formBinder,
+            FormBinder = _formBinders,
             Options = options,
             TimeProvider = timeProvider,
             ConditionEvaluator = conditionEvaluator,
@@ -1480,6 +1538,7 @@ public class WorkflowEngine(
             RequestId = cmd.RequestId,
             ActorType = WfHistoryActorType.Human,
             ActorUserId = cmd.CallerUserId,
+            OperationComment = cmd.Comment,
             IdGenerator = idGenerator,
             Instance = instance,
             Token = token,
@@ -1523,6 +1582,7 @@ public class WorkflowEngine(
             new { starterUserId = cmd.CallerUserId },
             cancellationToken);
 
+        await _formBinders.OnInstanceResubmittingAsync(binding, cancellationToken);
         agenda.Plan(new EnterNodeOp(model.Root));
         return ctx;
     }
@@ -1676,7 +1736,7 @@ public class WorkflowEngine(
             Agenda = agenda,
             ApproverResolver = approverResolver,
             Delegation = delegation,
-            FormBinder = formBinder,
+            FormBinder = _formBinders,
             Options = options,
             TimeProvider = timeProvider,
             ConditionEvaluator = conditionEvaluator,

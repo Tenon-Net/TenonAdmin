@@ -39,8 +39,8 @@ public class MenuController(IMenuService menuService) : ControllerBase
         Result<IReadOnlyList<PermissionRouteItem>>.Ok(
             endpoints.Endpoints
                 .OfType<RouteEndpoint>()
-                // 只列受权端点:没挂 [RolePermission] 的(匿名/仅登录)本就不参与角色授权,列出来只会误导
-                .Where(e => e.Metadata.GetMetadata<RolePermissionAttribute>() is not null)
+                .Where(e => e.Metadata.GetMetadata<RolePermissionAttribute>() is not null ||
+                    e.Metadata.GetMetadata<RolePermissionFallbackAttribute>() is not null)
                 .SelectMany(e => (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [])
                     .Select(m => new PermissionRouteItem
                     {

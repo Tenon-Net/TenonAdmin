@@ -33,7 +33,7 @@ public class DictController(IDictService dictService) : ControllerBase
     public async Task<Result<long>> AddType(DictTypeInput input) =>
         Result<long>.Ok(await dictService.AddTypeAsync(input));
 
-    /// <summary>更新字典类型(Code 创建后不可变,此处仅 Name/Sort/Enabled/Remark 生效)</summary>
+    /// <summary>更新字典类型。编码创建后不可变，内置类型禁止停用或提交不同编码。</summary>
     [HttpPut("type/{id}")]
     [RolePermission]
     public async Task<Result<bool>> UpdateType(long id, DictTypeInput input)

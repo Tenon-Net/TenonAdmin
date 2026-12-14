@@ -77,6 +77,37 @@ public sealed class WfExecutionContext
     /// <summary>当前 Agenda 步关联的节点(Enter/Leave 时更新)。</summary>
     public WfNode? CurrentNode { get; set; }
 
+    // 议程推进可能经过抄送、汇合等节点，完结回调仍需保留触发本次变更的审批节点和意见。
+    internal string? OperationNodeId { get; set; }
+    internal string? OperationComment { get; set; }
+
+    internal WfFormBindContext Binding(string? nodeId = null, string? comment = null) => new()
+    {
+        InstanceId = Instance.Id,
+        DefinitionId = DefinitionVersion.DefinitionId,
+        DefinitionVersionId = Instance.DefinitionVersionId,
+        BusinessKey = Instance.BusinessKey,
+        VariablesJson = Instance.VariablesJson,
+        Status = Instance.Status,
+        StarterUserId = Instance.StarterUserId,
+        ActorUserId = ActorUserId,
+        Comment = comment ?? OperationComment,
+        NodeId = nodeId ?? OperationNodeId ?? Token.NodeId,
+    };
+
+    internal ApproverResolveContext ApproverContext(WfNode node) => new()
+    {
+        InstanceId = Instance.Id,
+        BusinessKey = Instance.BusinessKey,
+        VariablesJson = Instance.VariablesJson,
+        NodeId = node.Id,
+        InitiatorUserId = Instance.StarterUserId,
+        InitiatorOrgId = StarterOrgId,
+        Params = node.Props?.Assignee?.Params,
+        SelectedUserIds = GetSelectedUserIds(node.Id),
+        LeaderChainByLevel = LeaderChainByLevel,
+    };
+
     // ── 结果累加(事务提交后读) ──
 
     public long? CreatedTaskId { get; set; }

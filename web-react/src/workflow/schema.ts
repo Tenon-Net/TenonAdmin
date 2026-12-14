@@ -176,7 +176,28 @@ export interface WfNode {
   next?: WfNode | null
 }
 
-export interface WfModel {
+interface WfActionPolicy {
+  allowStandaloneStart?: boolean
+  allowTransfer?: boolean
+  allowDelegate?: boolean
+  allowReturn?: boolean
+  allowDirectResubmit?: boolean
+  allowCancel?: boolean
+}
+
+/** 旧版本没有动作开关，仅显式 false 禁用。管理员干预使用独立授权。 */
+export function allowsWfAction(model: WfActionPolicy | null | undefined, action: string): boolean {
+  switch (action) {
+    case 'transfer': return model?.allowTransfer !== false
+    case 'delegate': return model?.allowDelegate !== false
+    case 'return': return model?.allowReturn !== false
+    case 'cancel': return model?.allowCancel !== false
+    case 'resubmit': return model?.allowDirectResubmit !== false
+    default: return true
+  }
+}
+
+export interface WfModel extends WfActionPolicy {
   version: number
   root: WfNode
   formSchema?: WfFormSchema | null

@@ -24,6 +24,12 @@ public interface IApproverProvider
 /// <summary>一次审批人解析的输入上下文(由引擎在进入审批/抄送节点时组装)。</summary>
 public sealed class ApproverResolveContext
 {
+    /// <summary>当前流程实例及解析节点。主管链快照取同层级首个节点。</summary>
+    public long? InstanceId { get; init; }
+    public string? BusinessKey { get; init; }
+    public string? VariablesJson { get; init; }
+    public string? NodeId { get; init; }
+
     /// <summary>发起人用户 Id。</summary>
     public required long InitiatorUserId { get; init; }
 

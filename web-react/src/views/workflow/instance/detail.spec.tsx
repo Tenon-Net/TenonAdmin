@@ -358,6 +358,26 @@ describe('WfInstanceDetailPage 动词', () => {
     expect(vi.mocked(wfTaskApi.approve).mock.calls[0]![0]).toMatchObject({ taskId: 78 })
   })
 
+  it('禁用的动作从详情页和更多菜单移除，仍可执行其他审批操作', async () => {
+    mount(detailOf({
+      myPendingTasks: [pendingTask(77, '经理审批')],
+      model: { ...detailOf().model, allowTransfer: false, allowDelegate: false, allowReturn: false, allowCancel: false },
+    }))
+    await screen.findByRole('button', { name: /同\s*意/ })
+    expect(screen.queryByRole('button', { name: /退\s*回/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /撤\s*销/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /更\s*多/ }))
+    await screen.findByRole('menuitem', { name: /加\s*签/ })
+    expect(screen.queryByRole('menuitem', { name: /转\s*办/ })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /委\s*托/ })).toBeNull()
+  })
+
+  it('退回后关闭直接重提时不显示重提按钮', async () => {
+    mount(detailOf({ model: { ...detailOf().model, allowDirectResubmit: false } }), [{ eventType: 14, sequence: 4 }])
+    await screen.findByRole('button', { name: /撤\s*销/ })
+    expect(screen.queryByRole('button', { name: /重新提交/ })).toBeNull()
+  })
+
   it('转办未选人时被挡住,不发请求', async () => {
     mount(detailOf({ myPendingTasks: [pendingTask(77, '经理审批')] }))
 

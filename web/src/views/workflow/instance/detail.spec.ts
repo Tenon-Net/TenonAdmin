@@ -76,6 +76,24 @@ async function mountDetail(detail: Record<string, unknown>, history: unknown[] =
 }
 
 describe('workflow instance detail variables', () => {
+  it.each([true, false])('按模型显示退回、转办、委托和撤销，缺省允许 (%s)', async (enabled) => {
+    const host = await mountDetail({
+      id: 1, status: 1, starterUserId: 1, myPendingTasks: [{ taskId: 2, nodeId: 'review' }],
+      model: enabled ? {} : { allowReturn: false, allowTransfer: false, allowDelegate: false, allowCancel: false },
+    })
+    const labels = Array.from(host.querySelectorAll('button'), button => button.textContent?.trim())
+    expect(labels).toContain('同意')
+    for (const label of ['退回', '更多', '撤销']) expect(labels.includes(label)).toBe(enabled)
+  })
+
+  it.each([true, false])('退回后重提按钮遵循模型策略 (%s)', async (enabled) => {
+    const host = await mountDetail({
+      id: 1, status: 1, starterUserId: 1, model: { allowDirectResubmit: enabled },
+    }, [{ eventType: 14, sequence: 4 }])
+    const labels = Array.from(host.querySelectorAll('button'), button => button.textContent?.trim())
+    expect(labels.includes('重新提交')).toBe(enabled)
+  })
+
   it('用原始十进制字符串 Id 加载详情和历史', async () => {
     const id = '9007199254740993'
     await mountDetail({ id, definitionName: '大 Id 流程', status: 1, hisTasks: [] }, [], id)

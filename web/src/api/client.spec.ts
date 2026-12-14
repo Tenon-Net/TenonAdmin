@@ -57,3 +57,22 @@ describe('CSRF Cookie', () => {
     expect(user.accessToken).toBe('new-access-token')
   })
 })
+
+describe('可选 Integration 路径', () => {
+  it('保留大整数路径参数，并复用会话与 CSRF 中间件', async () => {
+    useUserStore().accessToken = 'test-session'
+    transport.mockResolvedValueOnce(Response.json({ code: 0, data: true }))
+    const { integrationAppApi } = await import('./integration')
+    await expect(integrationAppApi.setEnabled('9007199254740993', true)).resolves.toBe(true)
+    const request = transport.mock.calls[0]![0]
+    expect(request.url).toContain('/api/v1/integration/app/9007199254740993/enable')
+    expect(request.headers.get('Authorization')).toBe('Bearer test-session')
+    expect(request.headers.get('X-Tenon-CSRF')).toBe('%E0%A4%A')
+  })
+
+  it('未安装时保留宿主的 404 响应，不把缺失端点当作成功', async () => {
+    transport.mockResolvedValueOnce(Response.json({ title: 'Not Found' }, { status: 404 }))
+    const { integrationCatalogApi } = await import('./integration')
+    await expect(integrationCatalogApi.meta()).rejects.toMatchObject({ code: 404 })
+  })
+})

@@ -101,6 +101,7 @@ public class FileGcService(
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var files = scope.ServiceProvider.GetRequiredService<IRepository<SysFile>>();
+        var guards = scope.ServiceProvider.GetServices<IFileAccessGuard>();
 
         // 软删行对普通查询不可见,必须显式解除软删过滤器才看得到回收对象。
         // ponytail: 只按 IsDelete 筛,保留期在内存里判——软删行是有限集(收完就没了),不值得为它跟各方言的
@@ -120,6 +121,9 @@ public class FileGcService(
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
+                if (await FileDeleteProtection.IsProtectedAsync(guards, file, null, cancellationToken))
+                    continue;
+
                 // 共享判定(T-D7):秒传去重下多条独立记录可共享同一物理文件。删盘前查是否仍有他行(含未删/软删,
                 // 故 ClearFilter)引用同一 StoragePath——有则只硬删本记录、保留物理文件,由最后一个引用方回收时删盘。
                 var sharedByOthers = await files.AsQueryable()
@@ -131,7 +135,7 @@ public class FileGcService(
                 await files.Db.Deleteable<SysFile>().Where(f => f.Id == file.Id).ExecuteCommandAsync();
                 removed++;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 // 一条坏记录(路径畸形、文件被占用)不该拖垮整趟:记下来,继续收下一条。
                 logger.LogWarning(ex, "TenonAdmin 磁盘回收:跳过文件 Id={Id},StoragePath={Path}", file.Id, file.StoragePath);

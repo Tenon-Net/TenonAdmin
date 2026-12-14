@@ -125,13 +125,23 @@ public class RecycleBinController(
             "position" => await Repo<SysPosition>().HardDeleteAsync(id),
             "module" => await Repo<SysModule>().HardDeleteAsync(id),
             "config" => await Repo<SysConfig>().HardDeleteAsync(id),
-            "dict" => await Repo<SysDictType>().HardDeleteAsync(id),
+            "dict" => await PurgeDictTypeAsync(id),
             "menu" => await Repo<SysMenu>().HardDeleteAsync(id),
             "job" => await Repo<SysJob>().HardDeleteAsync(id),
             _ => throw new AdminException(ErrorCode.RecycleInvalidType),
         };
         AdminException.ThrowIf(rows == 0, ErrorCode.RecycleNotFound);
         return Result<bool>.Ok(true);
+    }
+
+    private async Task<int> PurgeDictTypeAsync(long id)
+    {
+        // 回收站接收任意 Id，不能让直接请求绕过字典服务的保护。
+        var type = await db.Queryable<SysDictType>().ClearFilter<ISoftDelete>().Where(t => t.Id == id).FirstAsync();
+        if (type is null) return 0;
+        AdminException.ThrowIf(type.Id < 1000, ErrorCode.SeedDataProtected);
+        AdminException.ThrowIf(type.IsSystem, ErrorCode.SystemDictProtected);
+        return type.IsDelete ? await Repo<SysDictType>().HardDeleteAsync(id) : 0;
     }
 
     /// <summary>QA23: purge user → clean associations before hard-delete.</summary>

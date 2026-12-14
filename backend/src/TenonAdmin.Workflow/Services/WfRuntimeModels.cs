@@ -65,6 +65,24 @@ public record WfRuntimeModelOutput
     public WfRuntimeNodeOutput Root { get; init; } = new();
     public WfFormSchema? FormSchema { get; init; }
     public string? FormComponent { get; init; }
+
+    /// <inheritdoc cref="WfModel.AllowStandaloneStart"/>
+    public bool AllowStandaloneStart { get; init; } = true;
+
+    /// <inheritdoc cref="WfModel.AllowTransfer"/>
+    public bool AllowTransfer { get; init; } = true;
+
+    /// <inheritdoc cref="WfModel.AllowDelegate"/>
+    public bool AllowDelegate { get; init; } = true;
+
+    /// <inheritdoc cref="WfModel.AllowReturn"/>
+    public bool AllowReturn { get; init; } = true;
+
+    /// <inheritdoc cref="WfModel.AllowDirectResubmit"/>
+    public bool AllowDirectResubmit { get; init; } = true;
+
+    /// <inheritdoc cref="WfModel.AllowCancel"/>
+    public bool AllowCancel { get; init; } = true;
 }
 
 /// <summary>运行时模型的节点拓扑投影。</summary>

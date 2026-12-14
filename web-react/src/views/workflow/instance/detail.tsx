@@ -1,5 +1,6 @@
 // 审批实例详情:摘要 + 流程图回放 + 并行分支 + 业务表单 + 审批记录 + 事件流 + 全套办理动词。
 // 约定式路由:views/workflow/instance/detail.tsx → /workflow/instance/:id/detail。对应 Vue 侧 instance/detail.vue。
+import { allowsWfAction } from '@/workflow/schema'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
@@ -266,8 +267,9 @@ export default function WfInstanceDetailPage() {
 
   const buttonLabels: WfButtonLabels = currentNode?.props?.buttonLabels ?? {}
   const canUrge = isStarter && isRunning && currentTasks.length > 0
-  const canCancel = isStarter && isRunning && !hasApproveHistory
-  const canResubmit = canResubmitInstance({
+  const allowed = (action: WfTaskActionKind) => allowsWfAction(detail?.model, action)
+  const canCancel = allowed('cancel') && isStarter && isRunning && !hasApproveHistory
+  const awaitingResubmit = canResubmitInstance({
     isStarter,
     isRunning,
     currentTasks,
@@ -275,6 +277,7 @@ export default function WfInstanceDetailPage() {
     history,
     forks,
   })
+  const canResubmit = awaitingResubmit && allowed('resubmit')
   const canTakeBack = isRunning
     && normalizeWfId(detail?.myTakeBackTaskId) !== null
     && normalizeWfId(myUserId) !== null
@@ -285,10 +288,8 @@ export default function WfInstanceDetailPage() {
   // 同意、拒绝、退回留在外面;转办、委托、加签、减签和催办收进「更多」。
   const moreItems: NonNullable<MenuProps['items']> = []
   if (myPendingTasks.length > 0) {
-    moreItems.push(
-      { key: 'transfer', label: btnText('transfer', 'workflow.detail.transfer') },
-      { key: 'delegate', label: btnText('delegate', 'workflow.detail.delegate') },
-    )
+    if (allowed('transfer')) moreItems.push({ key: 'transfer', label: btnText('transfer', 'workflow.detail.transfer') })
+    if (allowed('delegate')) moreItems.push({ key: 'delegate', label: btnText('delegate', 'workflow.detail.delegate') })
     if (hasPerm('POST:/api/v1/workflow/task/add-sign')) {
       moreItems.push({ key: 'addSign', label: t('workflow.detail.addSign') })
     }
@@ -344,10 +345,10 @@ export default function WfInstanceDetailPage() {
 
   const adminItems: NonNullable<MenuProps['items']> = []
   if (isRunning) {
-    if (!canResubmit && hasPerm('POST:/api/v1/workflow/instance/force-transfer')) {
+    if (!awaitingResubmit && hasPerm('POST:/api/v1/workflow/instance/force-transfer')) {
       adminItems.push({ key: 'transfer', label: t('workflow.monitor.forceTransfer') })
     }
-    if (!canResubmit && hasPerm('POST:/api/v1/workflow/instance/skip')) {
+    if (!awaitingResubmit && hasPerm('POST:/api/v1/workflow/instance/skip')) {
       adminItems.push({ key: 'skip', label: t('workflow.monitor.skip') })
     }
     if (hasPerm('POST:/api/v1/workflow/instance/terminate')) {
@@ -392,7 +393,7 @@ export default function WfInstanceDetailPage() {
                 <Button danger onClick={() => openAction('reject')}>
                   {btnText('reject', 'workflow.detail.reject')}
                 </Button>
-                <Button onClick={() => openAction('return')}>{btnText('return', 'workflow.detail.return')}</Button>
+                {allowed('return') ? <Button onClick={() => openAction('return')}>{btnText('return', 'workflow.detail.return')}</Button> : null}
                 {moreItems.length > 0 ? (
                   <Dropdown
                     menu={{ items: moreItems, onClick: ({ key }) => openAction(key as WfTaskActionKind) }}

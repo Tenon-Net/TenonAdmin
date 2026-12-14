@@ -27,4 +27,8 @@ public class SysDictItem : BaseEntity
 
     [SugarColumn(ColumnDescription = "是否启用")]
     public bool Enabled { get; set; } = true;
+
+    /// <summary>是否为内置字典项。旧库补列后的空值按 false 读取。</summary>
+    [SugarColumn(IsNullable = true, ColumnDescription = "是否为内置字典项")]
+    public bool IsSystem { get; set; }
 }

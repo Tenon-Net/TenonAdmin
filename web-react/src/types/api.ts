@@ -193,6 +193,7 @@ export interface SysDictType {
   name: string
   sort: number
   enabled: boolean
+  isSystem?: boolean
   remark?: string | null
   createTime?: string
 }
@@ -205,10 +206,11 @@ export interface SysDictItem {
   value: string
   sort: number
   enabled: boolean
+  isSystem?: boolean
   createTime?: string
 }
 
-/** 字典类型新增/编辑入参(后端 DictTypeInput;code 创建后不可改,更新时服务端忽略)。 */
+/** 字典类型新增/编辑入参。编码创建后不可改，更新内置类型时须传现有编码。 */
 export interface DictTypeInput {
   code: string
   name: string

@@ -348,17 +348,7 @@ public class AdminTerminateOp(string? reason) : IWfOperation
             },
             cancellationToken);
 
-        await ctx.FormBinder.OnInstanceCompletedAsync(
-            new WfFormBindContext
-            {
-                InstanceId = ctx.Instance.Id,
-                DefinitionVersionId = ctx.Instance.DefinitionVersionId,
-                BusinessKey = ctx.Instance.BusinessKey,
-                VariablesJson = ctx.Instance.VariablesJson,
-                Status = WfInstanceStatus.Terminated,
-                StarterUserId = ctx.Instance.StarterUserId,
-            },
-            cancellationToken);
+        await ctx.FormBinder.OnInstanceCompletedAsync(ctx.Binding(comment: text), cancellationToken);
 
         ctx.PendingInstanceCompletedNotification = new WfNotifyContext
         {
@@ -448,6 +438,8 @@ public class AdminSkipNodeOp(string? reason) : IWfOperation
             },
             cancellationToken);
 
+        ctx.OperationComment = text;
+        ctx.OperationNodeId = node.Id;
         ctx.Agenda.Plan(new TakeTransitionOp(node, ctx.Token));
     }
 }
