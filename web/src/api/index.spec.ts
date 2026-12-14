@@ -1,5 +1,14 @@
-import { describe, it, expect } from 'vitest'
-import { unwrap, toPage, ApiError, fileDownloadHttpError, fileDownloadJsonError } from './index'
+import { describe, it, expect, expectTypeOf } from 'vitest'
+import { unwrap, toPage, ApiError, fileDownloadHttpError, fileDownloadJsonError, orgApi, recycleApi, type RecycleBinItem } from './index'
+import type { ApiId } from '@/types/api'
+
+it('回收站和机构复制支持字符串形式的大整数编号', () => {
+  expectTypeOf<RecycleBinItem['id']>().toEqualTypeOf<ApiId>()
+  expectTypeOf<RecycleBinItem['deletedBy']>().toEqualTypeOf<ApiId | null>()
+  expectTypeOf(recycleApi.restore).parameter(1).toEqualTypeOf<ApiId>()
+  expectTypeOf(recycleApi.purge).parameter(1).toEqualTypeOf<ApiId>()
+  expectTypeOf(orgApi.copy).returns.resolves.toEqualTypeOf<ApiId>()
+})
 
 // 零 mock:直接手工构造 openapi-fetch 返回形状 { data, error, response },测 unwrap 的分支覆盖。
 describe('unwrap', () => {

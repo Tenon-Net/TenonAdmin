@@ -430,7 +430,7 @@ export const orgApi = {
     client.DELETE('/api/v1/sys/org/{id}', { params: { path: { id } } }).then((r) => unwrap<boolean>(r)),
   /** 复制机构子树(整支克隆挂到源节点同级),返回新根 Id。 */
   copy: (id: ApiId, body?: { name?: string }) =>
-    client.POST('/api/v1/sys/org/{id}/copy', { params: { path: { id } }, body }).then((r) => unwrap<number>(r)),
+    client.POST('/api/v1/sys/org/{id}/copy', { params: { path: { id } }, body }).then((r) => unwrap<ApiId>(r)),
 }
 
 export const positionApi = {
@@ -931,15 +931,21 @@ export const jobApi = {
 
 // ── 回收站 ────────────────────────────────────────────────────────
 
-export interface RecycleBinItem { id: number; name: string; code: string | null; deletedAt: string | null; deletedBy: number | null }
+export interface RecycleBinItem {
+  id: ApiId
+  name: string
+  code: string | null
+  deletedAt: string | null
+  deletedBy: ApiId | null
+}
 
 export const recycleApi = {
   page: (type: string) => (params: { page: number; pageSize: number }) =>
     client.GET('/api/v1/sys/recycle/{type}/page', { params: { path: { type }, query: pageParams(params) } })
       .then((r) => toPage<RecycleBinItem>(r)),
-  restore: (type: string, id: number) =>
+  restore: (type: string, id: ApiId) =>
     client.POST('/api/v1/sys/recycle/{type}/{id}/restore', { params: { path: { type, id } } }).then((r) => unwrap<boolean>(r)),
-  purge: (type: string, id: number) =>
+  purge: (type: string, id: ApiId) =>
     client.DELETE('/api/v1/sys/recycle/{type}/{id}', { params: { path: { type, id } } }).then((r) => unwrap<boolean>(r)),
 }
 
