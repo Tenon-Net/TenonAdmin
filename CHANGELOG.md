@@ -16,6 +16,22 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 <!-- #region releases -->
 ## Unreleased
 
+## 0.8.5 - 2026-12-14
+
+### Added
+
+- 工作流支持按业务上下文匹配多个表单挂载点，退回、重提、审批节点通过和终态回写均在命令事务中执行。审批人解析可读取实例、业务键、变量和节点。
+- 流程模型可限制通用发起、转办、委托、退回、重提和撤销。Vue 与 React 详情页同步隐藏禁用动作。新增实例只读策略，可单独授权详情和历史。
+- 文件守卫支持引用防删、物理回收保护和下载三态授权。显式拒绝优先，全部弃权时保留原有角色与上传者权限检查。签名预览也可禁止匿名访问。
+- 字典类型与字典项新增可空的 `IsSystem` 列，旧行按普通记录处理。内置记录禁止删除、停用和修改标识，两套前端同步限制操作。
+
+### Fixed
+
+- 工作流引擎复用调用方已有的 SqlSugar 事务，避免提前提交和回滚后误发通知。外层事务的提交后通知由调用方负责。
+- Vue 模板在宿主未启用 Integration、重新生成 OpenAPI 后仍可通过类型检查与构建。
+
+[公开接口清单与升级示例](https://github.com/Tenon-Net/TenonAdmin/blob/main/docs/upgrades/0.8.5.md)
+
 ## 0.8.4 - 2026-12-14
 
 ### Changed
