@@ -161,7 +161,7 @@ public class PermissionInsightTests
         const long orgHr = 7;
         const long targetMenuId = 130;
         using var f = new AdminAppFactory();
-        long hrUserId;
+        long hrUserId, opRoleId;
         string scopedAccount;
 
         using (var scope = f.Services.CreateScope())
@@ -173,6 +173,7 @@ public class PermissionInsightTests
 
             var opRole = new SysRole { Name = "分支洞察员", Code = "in-op-" + Guid.CreateVersion7().ToString("N")[..6], Enabled = true };
             await roles.InsertAsync(opRole);
+            opRoleId = opRole.Id;
             await rbac.SetRoleMenusAsync(opRole.Id, [159, 160, 161, 162, 163, targetMenuId]);
             await rbac.SetRoleDataScopeAsync(opRole.Id, DataScopeType.Org);
 
@@ -214,6 +215,71 @@ public class PermissionInsightTests
         Assert.Contains("技术部洞察员", names);
         Assert.DoesNotContain("人事部机密用户", names);
         Assert.True(data.GetProperty("hiddenHolderCount").GetInt32() >= 1);
+
+        var page = await (await c.GetAsync($"/api/v1/sys/rbac/insight/users?roleId={opRoleId}")).ReadEnvelope();
+        Assert.Equal(0, page.GetProperty("code").GetInt32());
+        Assert.Equal(1, page.GetProperty("data").GetProperty("total").GetInt32());
+        var visible = Assert.Single(page.GetProperty("data").GetProperty("items").EnumerateArray());
+        Assert.Equal(scopedAccount, visible.GetProperty("account").GetString());
+    }
+
+    [Fact]
+    public async Task SearchUsers_FiltersBeforePagingLargeRole_WithExpiredDisabledAndDeletedAssignments()
+    {
+        using var f = new AdminAppFactory();
+        using var scope = f.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var insight = sp.GetRequiredService<IPermissionInsightService>();
+        var roles = Enumerable.Range(0, 5).Select(i => new SysRole
+        {
+            Code = $"insight-page-{i}", Name = $"洞察分页角色{i}", Enabled = i != 0, IsDelete = i == 4,
+        }).ToList();
+        await sp.GetRequiredService<IRepository<SysRole>>().InsertRangeAsync(roles);
+        var people = Enumerable.Range(0, 506).Select(i => new SysUser
+        {
+            Id = 710000 + i, Name = $"分页用户{i}", Account = $"insight-page-{i}",
+            Enabled = i != 6, IsSuperAdmin = i == 7, IsDelete = i == 504, OrgId = 3,
+        }).ToList();
+        await sp.GetRequiredService<IRepository<SysUser>>().InsertRangeAsync(people);
+        var past = DateTime.UtcNow.AddDays(-1);
+        var future = DateTime.UtcNow.AddDays(1);
+        // 角色筛选允许查停用角色的持有人，但该角色不参与活跃角色计数。
+        var links = people.Select((u, i) => new SysUserRole
+        {
+            UserId = u.Id, RoleId = roles[0].Id, ExpiresAt = i == 505 ? past : null,
+        }).ToList();
+        foreach (var i in new[] { 0, 1, 2, 4 })
+        {
+            links.Add(new SysUserRole { UserId = people[i].Id, RoleId = roles[1].Id });
+            links.Add(new SysUserRole { UserId = people[i].Id, RoleId = roles[2].Id });
+            links.Add(new SysUserRole
+            {
+                UserId = people[i].Id, RoleId = roles[3].Id, IsDelete = i == 2,
+                ExpiresAt = i == 1 ? past : future,
+            });
+        }
+        links.Add(new SysUserRole { UserId = people[3].Id, RoleId = roles[4].Id });
+        await sp.GetRequiredService<IRepository<SysUserRole>>().InsertRangeAsync(links);
+
+        var input = new InsightUserQueryInput { Keyword = "insight-page-", RoleId = roles[0].Id, Size = 2 };
+        var first = await insight.SearchUsersAsync(input with { Size = 3 });
+        Assert.Equal(504, first.Total);
+        Assert.Equal([3, 2, 2], first.Items.Select(u => u.ActiveRoleIds.Count).ToArray());
+        Assert.DoesNotContain(roles[3].Id, first.Items[2].ActiveRoleIds);
+        var overlap = await insight.SearchUsersAsync(input with { Filter = " Overlap ", Current = 2, Size = 1 });
+        Assert.Equal(2, overlap.Total);
+        Assert.Equal(people[4].Id, Assert.Single(overlap.Items).Id);
+        var none = await insight.SearchUsersAsync(input with { Filter = "noRole", OrgId = 3 });
+        Assert.Equal(498, none.Total);
+        Assert.Equal([people[3].Id, people[5].Id], none.Items.Select(u => u.Id).ToArray());
+        Assert.All(none.Items, u =>
+        {
+            Assert.Empty(u.ActiveRoleIds);
+            Assert.Equal(roles[0].Id, Assert.Single(u.DisabledRoleIds));
+        });
+        var empty = await insight.SearchUsersAsync(input with { Filter = "overlap", Current = 3 });
+        Assert.Equal(2, empty.Total);
+        Assert.Empty(empty.Items);
     }
 
     [Fact]

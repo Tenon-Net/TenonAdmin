@@ -168,87 +168,15 @@ public class PermissionInsightService(
     public virtual async Task<PagedList<InsightUserItem>> SearchUsersAsync(InsightUserQueryInput input, CancellationToken cancellationToken = default)
     {
         var nowUtc = NowUtc;
-        var allRoles = await roles.AsQueryable().OrderBy(r => r.Sort).OrderBy(r => r.Id).ToListAsync();
-        var enabledRoleIds = allRoles.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();
-        var disabledRoleIds = allRoles.Where(r => !r.Enabled).Select(r => r.Id).ToHashSet();
-        var validRoleIds = allRoles.Select(r => r.Id).ToHashSet();
-
-        var roleHolders = input.RoleId is long filterRoleId
-            ? await ActiveUserRoles(nowUtc).Where(x => x.RoleId == filterRoleId).Select(x => x.UserId).ToListAsync()
-            : null;
-        if (roleHolders is { Count: 0 })
-            return EmptyPage(input);
-
-        var query = BuildScopedUserQuery(input, roleHolders is { Count: <= 500 } ? roleHolders : null);
-        var mode = (input.Filter ?? "all").Trim();
-
-        List<UserRowProj> pageRows;
-        int total;
-        var current = Math.Max(1, input.Current);
-        var size = Math.Clamp(input.Size <= 0 ? 20 : input.Size, 1, 200);
-
-        if (string.Equals(mode, "all", StringComparison.OrdinalIgnoreCase) && (roleHolders is null || roleHolders.Count <= 500))
-        {
-            var paged = await query.OrderBy(u => u.Id).ToPagedListAsync(current, size);
-            pageRows = paged.Items.ToList();
-            total = paged.Total;
-            current = paged.Current;
-            size = paged.Size;
-        }
-        else
-        {
-            // "noRole" / "overlap" 或超大角色持有集合走一次轻量投影并在内存精确分页，避免 4 方言 IN 列表超限或子查询差异。
-            var candidateRows = await query.OrderBy(u => u.Id).ToListAsync();
-            if (candidateRows.Count == 0)
-                return EmptyPage(input);
-
-            var roleSetFilter = roleHolders is { Count: > 500 } ? roleHolders.ToHashSet() : null;
-            List<UserRolePair> candidateLinks;
-            if (candidateRows.Count <= 500)
-            {
-                var candidateIds = candidateRows.Select(u => u.Id).ToList();
-                candidateLinks = (await ActiveUserRoles(nowUtc)
-                    .Where(ur => candidateIds.Contains(ur.UserId))
-                    .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
-                    .ToListAsync())
-                    .Where(ur => validRoleIds.Contains(ur.RoleId))
-                    .ToList();
-            }
-            else
-            {
-                var candidateIdSet = candidateRows.Select(u => u.Id).ToHashSet();
-                candidateLinks = (await ActiveUserRoles(nowUtc)
-                    .Select(ur => new UserRolePair { UserId = ur.UserId, RoleId = ur.RoleId })
-                    .ToListAsync())
-                    .Where(ur => candidateIdSet.Contains(ur.UserId) && validRoleIds.Contains(ur.RoleId))
-                    .ToList();
-            }
-
-            var activeRoleCountByUser = candidateLinks
-                .Where(ur => enabledRoleIds.Contains(ur.RoleId))
-                .GroupBy(ur => ur.UserId)
-                .ToDictionary(g => g.Key, g => g.Select(x => x.RoleId).Distinct().Count());
-
-            IEnumerable<UserRowProj> filtered = candidateRows;
-            if (roleSetFilter is not null)
-                filtered = filtered.Where(u => roleSetFilter.Contains(u.Id));
-            if (string.Equals(mode, "noRole", StringComparison.OrdinalIgnoreCase))
-                filtered = filtered.Where(u => u.Enabled && !u.IsSuperAdmin && activeRoleCountByUser.GetValueOrDefault(u.Id) == 0);
-            else if (string.Equals(mode, "overlap", StringComparison.OrdinalIgnoreCase))
-                filtered = filtered.Where(u => u.Enabled && activeRoleCountByUser.GetValueOrDefault(u.Id) >= 3);
-
-            var list = filtered.ToList();
-            total = list.Count;
-            pageRows = list.Skip((current - 1) * size).Take(size).ToList();
-        }
-
-        var items = await HydrateInsightUsersAsync(pageRows, enabledRoleIds, disabledRoleIds);
+        var page = await BuildScopedUserQuery(input, nowUtc)
+            .OrderBy(u => u.Id)
+            .ToPagedListAsync(input.Current, input.Size);
         return new PagedList<InsightUserItem>
         {
-            Current = current,
-            Size = size,
-            Total = total,
-            Items = items,
+            Current = page.Current,
+            Size = page.Size,
+            Total = page.Total,
+            Items = await HydrateInsightUsersAsync(page.Items, nowUtc),
         };
     }
 
@@ -406,9 +334,7 @@ public class PermissionInsightService(
         var hiddenHolderCount = totalHolders - scopedHolders.Count;
         var visibleRows = scopedHolders.Take(HolderDisplayLimit).ToList();
 
-        var enabledRoleIds = allRoles.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();
-        var disabledRoleIds = allRoles.Where(r => !r.Enabled).Select(r => r.Id).ToHashSet();
-        var holders = await HydrateInsightUsersAsync(visibleRows, enabledRoleIds, disabledRoleIds);
+        var holders = await HydrateInsightUsersAsync(visibleRows, nowUtc);
 
         var summary = ToInsightRoleSummary(role, roleScope, grantedIds, exclusiveIds.Count, totalHolders, activeHolderCount);
         var diagnostics = BuildRoleDiagnostics(summary, exclusiveIds, hiddenHolderCount, menuById);
@@ -440,8 +366,6 @@ public class PermissionInsightService(
 
         var validRoleIds = allRoles.Select(r => r.Id).ToHashSet();
         var validMenuIds = allMenus.Select(m => m.Id).ToHashSet();
-        var enabledRoleIds = allRoles.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();
-        var disabledRoleIds = allRoles.Where(r => !r.Enabled).Select(r => r.Id).ToHashSet();
 
         var grantingRoleIds = allRoleMenus
             .Where(rm => rm.MenuId == menuId && validRoleIds.Contains(rm.RoleId))
@@ -532,7 +456,7 @@ public class PermissionInsightService(
         var scopedHolders = FilterInScope(activeHoldersAll).ToList();
         var hiddenHolderCount = activeHoldersAll.Count - scopedHolders.Count;
         var visibleRows = scopedHolders.Take(HolderDisplayLimit).ToList();
-        var holders = await HydrateInsightUsersAsync(visibleRows, enabledRoleIds, disabledRoleIds);
+        var holders = await HydrateInsightUsersAsync(visibleRows, nowUtc);
 
         var rootModuleId = RootModuleId(target.Id, menuById);
         var node = ToInsightMenuNode(target, rootModuleId, highSensCodes, activeGrantingRoleIds.Count);
@@ -570,7 +494,7 @@ public class PermissionInsightService(
             ? await mfaPolicy.GetEffectiveHighSensitivityPermissionsAsync(cancellationToken)
             : HighSensitivityPermissions.Default;
 
-    private ISugarQueryable<UserRowProj> BuildScopedUserQuery(InsightUserQueryInput input, List<long>? holders)
+    private ISugarQueryable<UserRowProj> BuildScopedUserQuery(InsightUserQueryInput input, DateTime nowUtc)
     {
         var scope = dataScope?.Current;
         var isSuperAdmin = currentUser?.IsSuperAdmin == true;
@@ -581,23 +505,49 @@ public class PermissionInsightService(
         var includeSelf = scope?.IncludeSelf == true;
         var kw = string.IsNullOrWhiteSpace(input.Keyword) ? null : input.Keyword.Trim();
 
-        return users.AsQueryable()
+        var query = users.AsQueryable()
             .WhereIF(kw != null, u => u.Account.Contains(kw!) || u.Name.Contains(kw!))
             .WhereIF(input.OrgId.HasValue, u => u.OrgId == input.OrgId!.Value)
-            .WhereIF(holders != null, u => holders!.Contains(u.Id))
             // 同 UserService.BuildListQuery: 布尔标记写 `includeSelf == true` 以兼容 SQL Server 谓词上下文。
             .WhereIF(scopeOrgIds != null, u =>
                 (u.OrgId != null && scopeOrgIds!.Contains(u.OrgId.Value))
-                || (includeSelf == true && u.Id == selfId))
-            .Select(u => new UserRowProj
-            {
-                Id = u.Id,
-                Account = u.Account,
-                Name = u.Name,
-                OrgId = u.OrgId,
-                Enabled = u.Enabled,
-                IsSuperAdmin = u.IsSuperAdmin,
-            });
+                || (includeSelf == true && u.Id == selfId));
+
+        // 按角色查持有人时仍可查停用角色。体检则只统计未过期、未软删且启用的角色。
+        if (input.RoleId is long roleId)
+            query = query.Where(u => SqlFunc.Subqueryable<SysUserRole>()
+                .Where(ur => ur.UserId == u.Id && ur.RoleId == roleId && ur.IsDelete == false
+                    && (ur.ExpiresAt == null || ur.ExpiresAt > nowUtc))
+                .Any());
+
+        var mode = input.Filter?.Trim();
+        if (string.Equals(mode, "noRole", StringComparison.OrdinalIgnoreCase))
+            query = query.Where(u => u.Enabled == true && u.IsSuperAdmin == false
+                && SqlFunc.Subqueryable<SysUserRole>()
+                    .InnerJoin<SysRole>((ur, r) => ur.RoleId == r.Id)
+                    .Where((ur, r) => ur.UserId == u.Id && ur.IsDelete == false
+                        && (ur.ExpiresAt == null || ur.ExpiresAt > nowUtc)
+                        && r.IsDelete == false && r.Enabled == true)
+                    .NotAny());
+        else if (string.Equals(mode, "overlap", StringComparison.OrdinalIgnoreCase))
+            // (UserId, RoleId) 唯一，按关联计数等于该用户的不同生效角色数。
+            query = query.Where(u => u.Enabled == true
+                && SqlFunc.Subqueryable<SysUserRole>()
+                    .InnerJoin<SysRole>((ur, r) => ur.RoleId == r.Id)
+                    .Where((ur, r) => ur.UserId == u.Id && ur.IsDelete == false
+                        && (ur.ExpiresAt == null || ur.ExpiresAt > nowUtc)
+                        && r.IsDelete == false && r.Enabled == true)
+                    .Count() >= 3);
+
+        return query.Select(u => new UserRowProj
+        {
+            Id = u.Id,
+            Account = u.Account,
+            Name = u.Name,
+            OrgId = u.OrgId,
+            Enabled = u.Enabled,
+            IsSuperAdmin = u.IsSuperAdmin,
+        });
     }
 
     private async Task<List<UserRowProj>> LoadUsersByIdsAsync(IReadOnlyCollection<long> userIds)
@@ -638,9 +588,7 @@ public class PermissionInsightService(
     }
 
     private async Task<List<InsightUserItem>> HydrateInsightUsersAsync(
-        IReadOnlyList<UserRowProj> rows,
-        IReadOnlySet<long> enabledRoleIds,
-        IReadOnlySet<long> disabledRoleIds)
+        IReadOnlyList<UserRowProj> rows, DateTime nowUtc)
     {
         if (rows.Count == 0) return [];
         var uids = rows.Select(r => r.Id).ToList();
@@ -651,15 +599,18 @@ public class PermissionInsightService(
             : (await orgs.AsQueryable().Where(o => orgIds.Contains(o.Id)).Select(o => new { o.Id, o.Name }).ToListAsync())
                 .ToDictionary(o => o.Id, o => o.Name);
 
-        var nowUtc = NowUtc;
-        var links = await ActiveUserRoles(nowUtc)
-            .Where(ur => uids.Contains(ur.UserId))
+        // 先关联再过滤，避免 ORM 把预筛选的关联表包装成派生表。筛选和回填使用同一到期时刻。
+        var links = await userRoles.AsQueryable()
+            .InnerJoin<SysRole>((ur, r) => ur.RoleId == r.Id)
+            .Where((ur, r) => uids.Contains(ur.UserId) && ur.IsDelete == false && r.IsDelete == false
+                && (ur.ExpiresAt == null || ur.ExpiresAt > nowUtc))
+            .Select((ur, r) => new { ur.UserId, ur.RoleId, r.Enabled })
             .ToListAsync();
-        var roleMap = links.GroupBy(x => x.UserId).ToDictionary(g => g.Key, g => g.Select(x => x.RoleId).Distinct().ToList());
+        var roleMap = links.ToLookup(x => x.UserId);
 
         return rows.Select(u =>
         {
-            var rids = roleMap.GetValueOrDefault(u.Id) ?? [];
+            var userLinks = roleMap[u.Id];
             return new InsightUserItem
             {
                 Id = u.Id,
@@ -669,8 +620,8 @@ public class PermissionInsightService(
                 OrgName = u.OrgId is { } oid && orgNames.TryGetValue(oid, out var on) ? on : null,
                 Enabled = u.Enabled,
                 IsSuperAdmin = u.IsSuperAdmin,
-                ActiveRoleIds = rids.Where(enabledRoleIds.Contains).ToList(),
-                DisabledRoleIds = rids.Where(disabledRoleIds.Contains).ToList(),
+                ActiveRoleIds = userLinks.Where(r => r.Enabled).Select(r => r.RoleId).ToList(),
+                DisabledRoleIds = userLinks.Where(r => !r.Enabled).Select(r => r.RoleId).ToList(),
             };
         }).ToList();
     }
@@ -1069,14 +1020,6 @@ public class PermissionInsightService(
                 .Select(id => id!.Value)
                 .Distinct()
                 .ToList();
-
-    private static PagedList<InsightUserItem> EmptyPage(InsightUserQueryInput input) => new()
-    {
-        Current = Math.Max(1, input.Current),
-        Size = Math.Clamp(input.Size <= 0 ? 20 : input.Size, 1, 200),
-        Total = 0,
-        Items = [],
-    };
 
     private interface IScopedUserNode
     {
