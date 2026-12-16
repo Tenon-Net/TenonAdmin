@@ -16,6 +16,20 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 <!-- #region releases -->
 ## Unreleased
 
+## 0.8.7 - 2026-12-16
+
+### Added
+
+- `TenonAdmin.Services` 新增可替换票据服务 `IExternalAuthTicketService` / `ExternalAuthTicketService`（`TryAddScoped` 注册）与 `ExternalAuthTicket`；`IAuthService` 新增默认接口方法 `CompleteExternalTicketExchangeAsync`，`IConfigService` 新增默认接口方法 `GetFreshValueByKeyAsync`（内置实现直查数据库权威值，尊重子类覆写 `GetValueByKeyAsync`），`ISessionService` 新增默认接口方法 `ValidateRefreshTokenBindingAsync` / `ResolveOwnedSessionIdAsync`，`ITokenProvider` 新增默认接口方法 `ValidateAccessTokenAsync`（`JwtTokenProvider` 已实现）。
+- `TenonAdmin.SqlSugar` 新增嵌套安全事务扩展 `SqlSugarTransactionExtensions`（`ExecuteInTransactionAsync`、`TryExecuteInTransactionAsync`、`RunAfterCommitAsync`、`RunWithBestEffortAfterCommitAsync`、`HasTrackedTransaction`、`EnsureAfterCommitSupported` 及嵌套失败 `RollbackOnly` 传染保护）。
+
+### Fixed
+
+- 修复 `ExternalAuthController.Exchange` 直接读缓存跳过 `IAuthService` 且未复核外部提供方启用状态、用户状态与会话/令牌绑定的安全缺口；票据升级为携带 `Provider`/`UserId`/`SessionId` 的包装载荷（兼容内存与 Redis 旧格式 `LoginOutput` 反序列化，默认 fail-closed 拒绝无 provider 旧票据，可通过子类覆写 `AllowLegacyTicketWithoutProvider` / `AllowOutputTokenReplacement` 调整策略），保留控制器 8 参构造函数兼容，兑换拒绝或签票取消时自动吊销未交付会话，并支持外部登录提供方开关与开户策略直查数据库避免并发慢读陈旧缓存旁路。
+- 修复 `SqlSugarRepository.DeleteAsync`/`RestoreAsync`（含唯一字符串列 `_del_{id}` 释放）及系统、工作流、集成模块中内层 `UseTranAsync` 提前提交或回滚外层物理事务的原子性隐患；统一改为参与既有外层事务并延迟缓存失效/实时通知/告警等副作用至最外层提交后独立执行；修复 `DeliveryDispatcher` 并发派发缺失 `ExecutionContext.SuppressFlow()` 导致的 `SqlSugarScope` 事务上下文串扰、`SessionService.OpenAsync` 单端并发预热降级与吊销恢复，以及活跃事务内 `ConfigService`/`RbacPermissionProvider`/`DataScopeProvider`/`MenuService`/`OpenAppAuthorizationService`/`SessionService`/`SessionActivityTracker` 读写共享缓存导致的回滚污染。
+
+[公开接口清单与升级示例](https://github.com/Tenon-Net/TenonAdmin/blob/main/docs/upgrades/0.8.7.md)
+
 ## 0.8.6 - 2026-12-16
 
 ### Added
