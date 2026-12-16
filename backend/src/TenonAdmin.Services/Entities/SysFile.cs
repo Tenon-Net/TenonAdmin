@@ -33,7 +33,14 @@ public class SysFile : BaseEntity
     [SugarColumn(ColumnDescription = "文件大小(字节)")]
     public long SizeBytes { get; set; }
 
-    /// <summary>内容 SHA-256(hex,小写);分片上传落库,供「秒传」按内容去重。单文件上传暂不计算(留 null)。</summary>
+    /// <summary>内容 SHA-256(hex,小写);单文件上传与分片上传均在落盘时计算并写入,供「秒传」按内容去重。</summary>
     [SugarColumn(Length = 64, IsNullable = true, ColumnDescription = "内容哈希(SHA-256)")]
     public string? Hash { get; set; }
+
+    /// <summary>
+    /// 可选业务关联标识(最长 64 字符);非空时受过滤唯一索引约束(<c>WHERE CorrelationId IS NOT NULL AND IsDelete = 0</c>),
+    /// 确保每个非空关联标识至多对应一行有效 <c>SysFile</c>。
+    /// </summary>
+    [SugarColumn(Length = 64, IsNullable = true, ColumnDescription = "业务关联标识")]
+    public string? CorrelationId { get; set; }
 }

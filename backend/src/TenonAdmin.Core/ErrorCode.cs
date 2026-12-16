@@ -362,6 +362,14 @@ public enum ErrorCode
     [MsgKey("error.file.protectedFromDelete")]
     FileProtectedFromDelete = 44007,
 
+    /// <summary>文件业务关联标识不合法（长度超过 64 字符）。</summary>
+    [MsgKey("error.file.correlationIdInvalid")]
+    FileCorrelationIdInvalid = 44008,
+
+    /// <summary>文件业务关联标识已被有效文件记录占用。</summary>
+    [MsgKey("error.file.correlationIdDuplicate")]
+    FileCorrelationIdDuplicate = 44009,
+
     // ── 45xxx 消息通知 ───────────────────────────────────────────────
 
     /// <summary>通知不存在(或已被删除)</summary>

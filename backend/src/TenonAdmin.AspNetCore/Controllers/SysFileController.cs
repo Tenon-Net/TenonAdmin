@@ -24,7 +24,7 @@ public class SysFileController(IFileService files, IFileUrlSigner signer) : Cont
     [HttpPost("upload")]
     [RolePermission]
     [OperationLog("上传文件")]   // 入参是 IFormFile,脱敏器序列化不了会记占位串,不影响记录本次操作
-    public async Task<Result<FileUploadOutput>> Upload(IFormFile file)
+    public async Task<Result<FileUploadOutput>> Upload(IFormFile file, [FromForm] string? correlationId = null)
     {
         // 控制器只负责把 IFormFile 拆成"流 + 元数据"喂给服务;IFormFile 不入 Services 层
         await using var stream = file.OpenReadStream();
@@ -34,6 +34,7 @@ public class SysFileController(IFileService files, IFileUrlSigner signer) : Cont
             FileName = file.FileName,
             Size = file.Length,
             ContentType = file.ContentType,
+            CorrelationId = correlationId,
         });
         return Result<FileUploadOutput>.Ok(WithViewUrl(output));
     }

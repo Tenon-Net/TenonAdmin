@@ -44,4 +44,16 @@ public class AdminUploadOptions
     /// 续传中的会话每收一片就刷新,不受影响。
     /// </summary>
     public int GcChunkTtlHours { get; set; } = 24;
+
+    /// <summary>
+    /// 是否启用孤儿物理文件清扫（默认关闭，需显式开启）。
+    /// <para>仅当存储实现 <see cref="IEnumerableFileStorage"/>、存储根目录由当前进程独占托管（无未入库业务文件且无跨实例共享未协调目录）
+    /// 时建议开启；开启后仅扫描 <c>yyyyMMdd/</c> 日期分桶目录内超过 <see cref="GcOrphanGraceHours"/> 且无任何 <c>sys_file</c> 记录（含软删）的孤儿文件。</para>
+    /// </summary>
+    public bool EnableOrphanGc { get; set; }
+
+    /// <summary>
+    /// 孤儿文件清扫宽限期(小时):仅在 <see cref="EnableOrphanGc"/> 为 true 且该值大于 0 时生效。
+    /// </summary>
+    public int GcOrphanGraceHours { get; set; } = 24;
 }

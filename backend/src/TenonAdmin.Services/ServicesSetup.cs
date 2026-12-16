@@ -176,6 +176,7 @@ public static class ServicesSetup
         services.TryAddSingleton<IFileStorage, LocalFileStorage>();
         services.TryAddSingleton<ChunkStorage>();
         services.TryAddScoped<IFileService, FileService>();
+        services.TryAddEnumerable(ServiceDescriptor.Transient<ISchemaInitializer, SysFileSchemaInitializer>());
         // 磁盘回收(T-D2):软删文件过保留期后删盘 + 弃单分片按 TTL 清扫。双注册——单例可被覆写/直接调 SweepAsync,
         // 同一实例再作为后台任务托管(同 RuntimeRateLimit 的成法),避免被实例化两份。
         services.TryAddSingleton<FileGcService>();

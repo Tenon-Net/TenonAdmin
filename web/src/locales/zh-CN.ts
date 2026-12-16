@@ -1292,7 +1292,7 @@ export default {
     dict: { typeNotFound: '字典类型不存在', typeCodeExists: '字典类型编码已存在', itemNotFound: '字典项不存在', seedProtected: '种子数据受保护,不可删除', itemValueExists: '字典项值在该类型下已存在', systemProtected: '内置字典类型或字典项不可删除、停用或更改标识' },
     config: { notFound: '配置不存在', keyExists: '配置键已存在' },
     notice: { notFound: '通知不存在', receiverRequired: '定向发布必须指定至少一个接收对象', receiverNotFound: '接收对象不存在或已停用' },
-    file: { protectedFromDelete: '文件仍被引用，无法删除', empty: '文件为空', tooLarge: '文件超出大小限制', extNotAllowed: '不支持的文件类型', notFound: '文件不存在', chunkMissing: '分片缺失,请重试上传', chunkHashMismatch: '文件校验失败,请重新上传' },
+    file: { protectedFromDelete: '文件仍被引用，无法删除', empty: '文件为空', tooLarge: '文件超出大小限制', extNotAllowed: '不支持的文件类型', notFound: '文件不存在', chunkMissing: '分片缺失,请重试上传', chunkHashMismatch: '文件校验失败,请重新上传', correlationIdInvalid: '文件关联标识无效(长度不能超过 64)', correlationIdDuplicate: '文件关联标识已被使用' },
     excel: { providerMissing: '未安装 Excel 支持包,请安装 TenonAdmin.Excel 并调用 AddTenonAdminExcel()' },
     import: {
       fileEmpty: '导入文件为空',

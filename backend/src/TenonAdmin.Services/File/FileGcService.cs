@@ -84,13 +84,80 @@ public class FileGcService(
         return claims == 1;   // 第一个 INCR 到 1 的副本领走这一轮
     }
 
-    /// <summary>跑一趟完整回收(软删文件 + 弃单分片),返回各自清掉的数量。测试与手动触发直接调它(<b>不过租约</b>)。</summary>
+    /// <summary>跑一趟完整回收(软删文件 + 孤儿文件 + 弃单分片),返回各自清掉的数量。测试与手动触发直接调它(<b>不过租约</b>)。</summary>
     public virtual async Task<(int Files, int ChunkSessions)> SweepAsync(CancellationToken cancellationToken = default)
     {
         var files = await ReclaimDeletedFilesAsync(cancellationToken);
+        var orphans = await SweepOrphanFilesAsync(cancellationToken);
         var sessions = await chunks.SweepStaleAsync(
             TimeSpan.FromHours(options.GcChunkTtlHours), time.GetUtcNow(), cancellationToken);
-        return (files, sessions);
+        return (files + orphans, sessions);
+    }
+
+    /// <summary>
+    /// 清扫超过宽限期且无任何 <c>sys_file</c> 记录（含软删）引用的孤儿物理文件。
+    /// <para>仅在 <see cref="AdminUploadOptions.EnableOrphanGc"/> 为 true、存储实现 <see cref="IEnumerableFileStorage"/>
+    /// 且 <see cref="AdminUploadOptions.GcOrphanGraceHours"/> &gt; 0 时执行，且只扫描 <c>yyyyMMdd/</c> 上传日期分桶路径。
+    /// 判定严格遵守「先查在途上传 → 再查库（解除软删过滤）」顺序，避免“先过期、后落库”的慢上传被误删。</para>
+    /// </summary>
+    public virtual async Task<int> SweepOrphanFilesAsync(CancellationToken cancellationToken = default)
+    {
+        if (!options.EnableOrphanGc || storage is not IEnumerableFileStorage enumerable || options.GcOrphanGraceHours <= 0)
+            return 0;
+
+        var cutoff = time.GetUtcNow() - TimeSpan.FromHours(options.GcOrphanGraceHours);
+        var tracker = FileUploadInFlightTracker.ForStorage(storage);
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var files = scope.ServiceProvider.GetRequiredService<IRepository<SysFile>>();
+
+        var removed = 0;
+        await foreach (var entry in enumerable.ListFilesAsync(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (entry.LastModifiedUtc > cutoff)
+                continue;
+
+            var path = FileUploadInFlightTracker.Normalize(entry.RelativePath);
+            if (!IsManagedUploadPath(path))
+                continue;
+
+            try
+            {
+                // 必须先判在途、再查库:在途上传直到 InsertAsync 完成后才退出追踪,
+                // 因此「不在途且库无记录」必然意味着不是并发慢上传。
+                if (tracker.IsInFlight(path))
+                    continue;
+
+                var referenced = await files.AsQueryable()
+                    .ClearFilter<ISoftDelete>()
+                    .Where(f => f.StoragePath == path)
+                    .AnyAsync();
+                if (referenced)
+                    continue;
+
+                await storage.DeleteAsync(path, cancellationToken);
+                removed++;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "TenonAdmin 孤儿文件回收:跳过文件 StoragePath={Path}", path);
+            }
+        }
+        return removed;
+    }
+
+    /// <summary>仅识别 TenonAdmin 上传服务写入的 <c>yyyyMMdd/...</c> 日期分桶路径，避免误删存储根内的其他目录或文件。</summary>
+    private static bool IsManagedUploadPath(string normalizedPath)
+    {
+        if (normalizedPath.Length <= 9 || normalizedPath[8] != '/')
+            return false;
+        for (var i = 0; i < 8; i++)
+        {
+            if (normalizedPath[i] is < '0' or > '9')
+                return false;
+        }
+        return true;
     }
 
     /// <summary>

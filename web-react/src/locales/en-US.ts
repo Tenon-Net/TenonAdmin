@@ -1290,7 +1290,7 @@ export default {
     dict: { typeNotFound: 'Dict type not found', typeCodeExists: 'Dict type code exists', itemNotFound: 'Dict item not found', seedProtected: 'Seed data is protected and cannot be deleted', itemValueExists: 'Dict item value already exists under this type', systemProtected: 'Built-in dictionary types and items cannot be deleted, disabled, or assigned a different identifier' },
     config: { notFound: 'Config not found', keyExists: 'Config key exists' },
     notice: { notFound: 'Notification not found', receiverRequired: 'At least one receiver must be specified', receiverNotFound: 'Receiver does not exist or is disabled' },
-    file: { protectedFromDelete: 'This file is still in use and cannot be deleted', empty: 'Empty file', tooLarge: 'File too large', extNotAllowed: 'File type not allowed', notFound: 'File not found', chunkMissing: 'Missing chunk, please retry upload', chunkHashMismatch: 'File integrity check failed, please re-upload' },
+    file: { protectedFromDelete: 'This file is still in use and cannot be deleted', empty: 'Empty file', tooLarge: 'File too large', extNotAllowed: 'File type not allowed', notFound: 'File not found', chunkMissing: 'Missing chunk, please retry upload', chunkHashMismatch: 'File integrity check failed, please re-upload', correlationIdInvalid: 'Invalid file correlation ID (max 64 characters)', correlationIdDuplicate: 'File correlation ID is already in use' },
     excel: { providerMissing: 'Excel support is not installed; install TenonAdmin.Excel and call AddTenonAdminExcel()' },
     import: {
       fileEmpty: 'Import file is empty',

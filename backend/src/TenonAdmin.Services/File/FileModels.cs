@@ -19,6 +19,9 @@ public record FileUploadInput
 
     /// <summary>声明的 Content-Type(仅记录,不作安全依据)</summary>
     public string? ContentType { get; init; }
+
+    /// <summary>可选业务关联标识(最长 64 字符;非空时原子落库并保证有效记录全局唯一)</summary>
+    public string? CorrelationId { get; init; }
 }
 
 /// <summary>上传出参:新文件 Id + 展示信息。</summary>
@@ -72,6 +75,9 @@ public record ChunkInitInput
 
     /// <summary>声明的 Content-Type(仅记录)</summary>
     public string? ContentType { get; init; }
+
+    /// <summary>可选业务关联标识(最长 64 字符;秒传命中时同样新建带该标识的独立引用行)</summary>
+    public string? CorrelationId { get; init; }
 }
 
 /// <summary>分片上传初始化出参:秒传命中直接给文件,否则给 uploadId + 已收分片(断点续传)。</summary>
@@ -120,4 +126,7 @@ public record ChunkCompleteInput
 
     /// <summary>声明的 Content-Type(仅记录)</summary>
     public string? ContentType { get; init; }
+
+    /// <summary>可选业务关联标识(最长 64 字符;非空时原子落库并保证有效记录全局唯一)</summary>
+    public string? CorrelationId { get; init; }
 }

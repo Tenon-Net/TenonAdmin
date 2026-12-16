@@ -53,11 +53,19 @@ internal sealed class DatabaseInitializer(
             if (!tran.IsSuccess) throw tran.ErrorException;
             logger.LogInformation("TenonAdmin: CodeFirst 建表完成({Count} 个实体:{Tables})",
                 entityTypes.Length, string.Join(", ", entityTypes.Select(t => t.Name)));
+
+            await using var schemaScope = scopeFactory.CreateAsyncScope();
+            foreach (var initializer in schemaScope.ServiceProvider.GetServices<ISchemaInitializer>())
+                await initializer.InitializeAsync(db, cancellationToken);
         }
         else
         {
             // 建表被跳过 ⇒ 没人替库补列。升级路径上这是最要命的一条,见方法注释。
             EnsureExistingTablesHaveEntityColumns(entityTypes);
+
+            await using var schemaScope = scopeFactory.CreateAsyncScope();
+            foreach (var initializer in schemaScope.ServiceProvider.GetServices<ISchemaInitializer>())
+                await initializer.ValidateAsync(db, cancellationToken);
         }
 
         if (options.EnableSeed)

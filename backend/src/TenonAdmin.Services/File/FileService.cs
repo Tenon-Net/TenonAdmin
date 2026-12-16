@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using Microsoft.Extensions.Logging;
 using SqlSugar;
 using TenonAdmin.Core;
 using TenonAdmin.SqlSugar;
@@ -21,14 +23,22 @@ public class FileService(
     IConfigService config,
     TimeProvider timeProvider,
     ICurrentUser? currentUser = null,
-    IEnumerable<IFileAccessGuard>? accessGuards = null) : IFileService
+    IEnumerable<IFileAccessGuard>? accessGuards = null,
+    ILogger<FileService>? logger = null) : IFileService
 {
+    private const int MaxCorrelationIdLength = 64;
     private readonly IEnumerable<IFileAccessGuard> _accessGuards = accessGuards ?? [];
 
     /// <summary>保留已有构造签名供手工构造和消费方子类使用。</summary>
     public FileService(IRepository<SysFile> files, IFileStorage storage, ChunkStorage chunks,
         AdminUploadOptions options, IConfigService config, TimeProvider timeProvider, ICurrentUser? currentUser)
-        : this(files, storage, chunks, options, config, timeProvider, currentUser, []) { }
+        : this(files, storage, chunks, options, config, timeProvider, currentUser, [], null) { }
+
+    /// <summary>保留 8 参构造签名以维持既有二进制兼容。</summary>
+    public FileService(IRepository<SysFile> files, IFileStorage storage, ChunkStorage chunks,
+        AdminUploadOptions options, IConfigService config, TimeProvider timeProvider, ICurrentUser? currentUser,
+        IEnumerable<IFileAccessGuard>? accessGuards)
+        : this(files, storage, chunks, options, config, timeProvider, currentUser, accessGuards, null) { }
 
     /// <summary>上传约束配置项分组编码(配置中心「上传策略」Tab 按此分组加载)</summary>
     internal const string GROUP = "upload";
@@ -38,10 +48,14 @@ public class FileService(
     /// <inheritdoc />
     public virtual async Task<FileUploadOutput> UploadAsync(FileUploadInput input)
     {
+        var correlationId = NormalizeCorrelationId(input.CorrelationId);
         var ext = Path.GetExtension(input.FileName).ToLowerInvariant();
         await ValidateUploadAsync(ext, input.Size);
-        // 单文件上传不计算内容哈希(IFormFile 流单向不可回读);hash 留 null,秒传主要惠及分片(大)文件。
-        return await PersistAsync(input.Content, input.FileName, ext, input.ContentType, input.Size, hash: null);
+
+        // 单文件上传在落盘时单遍计算 SHA-256 并写入 SysFile.Hash(格式与分片上传一致:小写 hex)。
+        return correlationId is null
+            ? await PersistAsync(input.Content, input.FileName, ext, input.ContentType, input.Size, hash: null)
+            : await PersistAsync(input.Content, input.FileName, ext, input.ContentType, input.Size, hash: null, correlationId);
     }
 
     /// <summary>
@@ -66,24 +80,99 @@ public class FileService(
     /// 第三关 + 落存储 + 记账:重写成安全存储名(<c>{日期}/{GUIDv7}{后缀}</c>,原始名绝不进物理路径)→
     /// 交 <see cref="IFileStorage"/> 落盘 → 写 <c>sys_file</c>。单文件与分片完成共用。
     /// </summary>
-    protected virtual async Task<FileUploadOutput> PersistAsync(Stream content, string fileName, string ext, string? contentType, long size, string? hash)
+    protected virtual Task<FileUploadOutput> PersistAsync(
+        Stream content, string fileName, string ext, string? contentType, long size, string? hash) =>
+        PersistAsync(content, fileName, ext, contentType, size, hash, correlationId: null);
+
+    /// <summary>
+    /// 落存储 + 原子记账(含可选 <paramref name="correlationId"/> 与失败补偿删除):
+    /// <list type="number">
+    ///   <item>若 <paramref name="hash"/> 为空,在 <see cref="IFileStorage.SaveAsync"/> 期间单遍计算 SHA-256(小写 hex)。</item>
+    ///   <item>在途追踪覆盖「落盘 → 落库/补偿删除」全区间,防止慢上传被孤儿 GC 误删。</item>
+    ///   <item><see cref="IFileStorage.SaveAsync"/> 成功后若 <c>InsertAsync</c> 抛异常,尽力调用
+    ///         <see cref="IFileStorage.DeleteAsync"/> 清理刚落盘的物理文件,再重抛原异常(关联标识唯一冲突转业务错码)。</item>
+    /// </list>
+    /// </summary>
+    protected virtual async Task<FileUploadOutput> PersistAsync(
+        Stream content, string fileName, string ext, string? contentType, long size, string? hash, string? correlationId)
     {
+        var normalizedCorrelationId = NormalizeCorrelationId(correlationId);
         var date = timeProvider.GetUtcNow().ToString("yyyyMMdd");
         var storagePath = $"{date}/{Guid.CreateVersion7():N}{ext}";
-        await storage.SaveAsync(content, storagePath);
+
+        var tracker = FileUploadInFlightTracker.ForStorage(storage);
+        using var initialLease = tracker.Enter(storagePath);
+
+        string resolvedHash;
+        string savedPath;
+        if (string.IsNullOrWhiteSpace(hash))
+        {
+            if (content.CanSeek)
+            {
+                // 可回退流先流式计算 SHA-256 再复位，保留 CanSeek/Length 供 S3 等替换存储使用直传优化
+                var startPosition = content.Position;
+                resolvedHash = Convert.ToHexStringLower(await SHA256.HashDataAsync(content));
+                content.Position = startPosition;
+                savedPath = await storage.SaveAsync(content, storagePath);
+            }
+            else
+            {
+                using var hashingStream = new Sha256HashingReadStream(content);
+                savedPath = await storage.SaveAsync(hashingStream, storagePath);
+                await hashingStream.DrainToEndAsync();
+                resolvedHash = hashingStream.GetHashHex();
+            }
+        }
+        else
+        {
+            resolvedHash = hash.Trim().ToLowerInvariant();
+            savedPath = await storage.SaveAsync(content, storagePath);
+        }
+
+        var persistedPath = string.IsNullOrWhiteSpace(savedPath) ? storagePath : savedPath;
+        using var persistedLease = string.Equals(
+            FileUploadInFlightTracker.Normalize(persistedPath),
+            FileUploadInFlightTracker.Normalize(storagePath),
+            StringComparison.Ordinal)
+            ? null
+            : tracker.Enter(persistedPath);
 
         var entity = new SysFile
         {
             OriginalName = fileName,
-            StoragePath = storagePath,
+            StoragePath = persistedPath,
             Extension = ext,
             ContentType = contentType,
             SizeBytes = size,
-            Hash = hash,
+            Hash = resolvedHash,
+            CorrelationId = normalizedCorrelationId,
         };
-        await files.InsertAsync(entity);   // 雪花 Id / 上传时间 / 上传人由 AOP 回填
+
+        try
+        {
+            await files.InsertAsync(entity);   // 雪花 Id / 上传时间 / 上传人由 AOP 回填;CorrelationId 同句原子落库
+        }
+        catch (Exception ex)
+        {
+            await DeleteStorageBestEffortAsync(persistedPath);
+            if (await IsCorrelationIdConflictAsync(ex, normalizedCorrelationId))
+                throw new AdminException(ErrorCode.FileCorrelationIdDuplicate);
+            throw;
+        }
 
         return ToOutput(entity);
+    }
+
+    private async Task DeleteStorageBestEffortAsync(string storagePath)
+    {
+        try
+        {
+            await storage.DeleteAsync(storagePath);
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "TenonAdmin 文件落库失败后补偿删除物理文件失败: StoragePath={Path}", storagePath);
+        }
     }
 
     private static FileUploadOutput ToOutput(SysFile f) => new()
@@ -102,12 +191,25 @@ public class FileService(
     /// 故按 <c>(Hash, 当前用户)</c> 去重:同一用户对同一内容至多一行,跨用户仍各自独立(T-D7 隔离)。</para>
     /// <para>取不到当前用户时(消费者子类未注入 <see cref="ICurrentUser"/>)退回直接新建,行为与幂等前一致。</para>
     /// </summary>
-    protected virtual async Task<FileUploadOutput> ReferenceForCallerAsync(SysFile existing, string fileName, string? contentType)
+    protected virtual Task<FileUploadOutput> ReferenceForCallerAsync(SysFile existing, string fileName, string? contentType) =>
+        ReferenceForCallerAsync(existing, fileName, contentType, correlationId: null);
+
+    /// <summary>
+    /// 秒传引用解析(支持可选 <paramref name="correlationId"/>):
+    /// 传入非空 <paramref name="correlationId"/> 时,绝不返回既有文件行,始终原子新建携带该标识的独立引用行。
+    /// </summary>
+    protected virtual async Task<FileUploadOutput> ReferenceForCallerAsync(
+        SysFile existing, string fileName, string? contentType, string? correlationId)
     {
+        var normalizedCorrelationId = NormalizeCorrelationId(correlationId);
+        if (normalizedCorrelationId is not null)
+            return await ReferenceExistingAsync(existing, fileName, contentType, normalizedCorrelationId);
+
         if (currentUser?.UserId is long uid)
         {
-            var mine = await files.GetFirstAsync(f => f.Hash == existing.Hash && f.CreateUserId == uid);
-            if (mine is not null) return ToOutput(mine);   // 幂等:本用户已有同内容引用行 → 复用,不再插
+            var mine = await files.GetFirstAsync(
+                f => f.Hash == existing.Hash && f.CreateUserId == uid && f.CorrelationId == null);
+            if (mine is not null) return ToOutput(mine);   // 幂等:本用户已有同内容无关联标识引用行 → 复用,不再插
         }
         return await ReferenceExistingAsync(existing, fileName, contentType);
     }
@@ -118,8 +220,16 @@ public class FileService(
     /// 引用其 <c>StoragePath</c> 时才由 <c>FileGcService</c> 删除(见其 <c>ReclaimDeletedFilesAsync</c> 的共享判定)。
     /// <para>原实现直接返回既有行,两个引用方共享同一 Id/记录,一方删除即让另一方的引用悬空、GC 到期删盘后彻底丢失。</para>
     /// </summary>
-    protected virtual async Task<FileUploadOutput> ReferenceExistingAsync(SysFile existing, string fileName, string? contentType)
+    protected virtual Task<FileUploadOutput> ReferenceExistingAsync(SysFile existing, string fileName, string? contentType) =>
+        ReferenceExistingAsync(existing, fileName, contentType, correlationId: null);
+
+    /// <summary>
+    /// 秒传命中时新建独立 <c>sys_file</c> 引用行,并将非空 <paramref name="correlationId"/> 随插入语句原子落库。
+    /// </summary>
+    protected virtual async Task<FileUploadOutput> ReferenceExistingAsync(
+        SysFile existing, string fileName, string? contentType, string? correlationId)
     {
+        var normalizedCorrelationId = NormalizeCorrelationId(correlationId);
         var entity = new SysFile
         {
             OriginalName = fileName,                       // 引用方各自的原始名
@@ -128,19 +238,37 @@ public class FileService(
             ContentType = contentType ?? existing.ContentType,
             SizeBytes = existing.SizeBytes,
             Hash = existing.Hash,
+            CorrelationId = normalizedCorrelationId,
         };
-        await files.InsertAsync(entity);   // 新雪花 Id / 上传时间 / 上传人(= 当前引用方)由 AOP 回填
+        try
+        {
+            await files.InsertAsync(entity);   // 新雪花 Id / 上传时间 / 上传人(= 当前引用方)由 AOP 回填
+        }
+        catch (Exception ex)
+        {
+            if (await IsCorrelationIdConflictAsync(ex, normalizedCorrelationId))
+                throw new AdminException(ErrorCode.FileCorrelationIdDuplicate);
+            throw;
+        }
         return ToOutput(entity);
     }
 
     /// <inheritdoc />
     public virtual async Task<ChunkInitOutput> ChunkInitAsync(ChunkInitInput input)
     {
+        var correlationId = NormalizeCorrelationId(input.CorrelationId);
+        var fileHash = input.FileHash.Trim().ToLowerInvariant();
+
         // 秒传:同内容哈希已存在则免传。为本引用方取/建独立记录(共享物理文件,不复用他人行 Id,T-D7);
-        // 探针可重复调用,故按 (Hash, 当前用户) 幂等,避免重复探测泄漏孤儿行(见 ReferenceForCallerAsync)。
-        var existing = await files.GetFirstAsync(f => f.Hash == input.FileHash);
+        // 携带非空 CorrelationId 时绝不复用旧行,始终新建带该 CorrelationId 的独立引用行。
+        var existing = await files.GetFirstAsync(f => f.Hash == fileHash);
         if (existing is not null && await CanReuseContentAsync(existing))
-            return new ChunkInitOutput { Uploaded = true, File = await ReferenceForCallerAsync(existing, input.FileName, input.ContentType) };
+        {
+            var output = correlationId is null
+                ? await ReferenceForCallerAsync(existing, input.FileName, input.ContentType)
+                : await ReferenceForCallerAsync(existing, input.FileName, input.ContentType, correlationId);
+            return new ChunkInitOutput { Uploaded = true, File = output };
+        }
 
         // uploadId 直接用 FileHash;返回已收分片供断点续传。
         var received = await chunks.GetReceivedIndexesAsync(input.FileHash);
@@ -172,12 +300,18 @@ public class FileService(
     /// <inheritdoc />
     public virtual async Task<FileUploadOutput> ChunkCompleteAsync(ChunkCompleteInput input)
     {
-        // 秒传兜底:完成时再查一次(并发下他人可能刚传完同 hash),命中则弃分片、为本引用方取/建独立记录(T-D7,幂等)。
-        var existing = await files.GetFirstAsync(f => f.Hash == input.FileHash);
+        var correlationId = NormalizeCorrelationId(input.CorrelationId);
+        var fileHash = input.FileHash.Trim().ToLowerInvariant();
+
+        // 秒传兜底:完成时再查一次(并发下他人可能刚传完同 hash),命中则为本引用方取/建独立记录(T-D7),成功后弃分片。
+        var existing = await files.GetFirstAsync(f => f.Hash == fileHash);
         if (existing is not null && await CanReuseContentAsync(existing))
         {
+            var refOutput = correlationId is null
+                ? await ReferenceForCallerAsync(existing, input.FileName, input.ContentType)
+                : await ReferenceForCallerAsync(existing, input.FileName, input.ContentType, correlationId);
             await chunks.DiscardAsync(input.UploadId);
-            return await ReferenceForCallerAsync(existing, input.FileName, input.ContentType);
+            return refOutput;
         }
 
         var ext = Path.GetExtension(input.FileName).ToLowerInvariant();
@@ -188,20 +322,21 @@ public class FileService(
             await using var content = merged.Content;   // DeleteOnClose:用完即删合并临时文件
 
             // 完整性:服务端单遍重算的 SHA-256 必须与客户端声明一致(防漏片/传输损坏)。
-            AdminException.ThrowIf(!string.Equals(merged.Sha256, input.FileHash, StringComparison.OrdinalIgnoreCase),
+            AdminException.ThrowIf(!string.Equals(merged.Sha256, fileHash, StringComparison.OrdinalIgnoreCase),
                 ErrorCode.ChunkHashMismatch);
             await ValidateUploadAsync(ext, merged.Size);   // 复用三道关(大小/后缀)
 
-            var output = await PersistAsync(content, input.FileName, ext, input.ContentType, merged.Size, input.FileHash);
+            var output = correlationId is null
+                ? await PersistAsync(content, input.FileName, ext, input.ContentType, merged.Size, merged.Sha256)
+                : await PersistAsync(content, input.FileName, ext, input.ContentType, merged.Size, merged.Sha256, correlationId);
             await chunks.DiscardAsync(input.UploadId);
             return output;
         }
-        catch (AdminException)
+        catch (AdminException ex) when (ex.Code != ErrorCode.FileCorrelationIdDuplicate)
         {
-            // 合并之后才做的三道校验(哈希不符/超大/后缀不许)属于<b>永久性拒绝</b>:同样的分片再传一次还是被拒,
+            // 合并之后才做的内容校验(哈希不符/超大/后缀不许)属于<b>永久性拒绝</b>:同样的分片再传一次还是被拒,
             // 留着它们就是纯粹的泄漏——每一次被拒的上传都漏一份。清掉。
-            // (只认 AdminException:落库失败之类的暂时性故障保留分片,客户端可以只重试 complete,不必重传整个文件;
-            //  就算它再也不回来,弃单清扫也会按 TTL 兜底。)
+            // (CorrelationId 冲突与其他暂时性故障保留分片,避免误清同哈希并发上传的分片。)
             await chunks.DiscardAsync(input.UploadId);
             throw;
         }
@@ -307,5 +442,99 @@ public class FileService(
             .Select(e => (e.StartsWith('.') ? e : "." + e).ToLowerInvariant())
             .ToArray();
         return exts.Length == 0 ? null : exts;
+    }
+
+    private static string? NormalizeCorrelationId(string? correlationId)
+    {
+        if (correlationId is null) return null;
+        var trimmed = correlationId.Trim();
+        AdminException.ThrowIf(trimmed.Length == 0 || trimmed.Length > MaxCorrelationIdLength, ErrorCode.FileCorrelationIdInvalid);
+        return trimmed;
+    }
+
+    private async Task<bool> IsCorrelationIdConflictAsync(Exception ex, string? correlationId)
+    {
+        if (correlationId is null || !DatabaseExceptionClassifier.IsDuplicateKey(ex))
+            return false;
+        try
+        {
+            // 仅在库中确实存在同 CorrelationId 有效行时才转译为业务冲突，避免误吞主键冲突等其他唯一键异常
+            return await files.AnyAsync(f => f.CorrelationId == correlationId);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>单遍只读 SHA-256 计算流：透传读取结果同时增量计算内容哈希，不关闭外层传入流。</summary>
+    private sealed class Sha256HashingReadStream(Stream inner) : Stream
+    {
+        private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        private bool _eof;
+        private string? _hex;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var read = inner.Read(buffer, offset, count);
+            if (read > 0) _hash.AppendData(buffer, offset, read);
+            else _eof = true;
+            return read;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            var read = inner.Read(buffer);
+            if (read > 0) _hash.AppendData(buffer[..read]);
+            else _eof = true;
+            return read;
+        }
+
+        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            var read = await inner.ReadAsync(buffer.AsMemory(offset, count), cancellationToken);
+            if (read > 0) _hash.AppendData(buffer, offset, read);
+            else _eof = true;
+            return read;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var read = await inner.ReadAsync(buffer, cancellationToken);
+            if (read > 0) _hash.AppendData(buffer.Span[..read]);
+            else _eof = true;
+            return read;
+        }
+
+        /// <summary>若下游自定义存储未将流读至末尾，补读余量以确保哈希覆盖全部字节。</summary>
+        public async Task DrainToEndAsync(CancellationToken cancellationToken = default)
+        {
+            if (_eof) return;
+            var buffer = new byte[16384];
+            while (await ReadAsync(buffer.AsMemory(), cancellationToken) > 0) { }
+        }
+
+        public string GetHashHex() => _hex ??= Convert.ToHexStringLower(_hash.GetHashAndReset());
+
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _hash.Dispose();
+            base.Dispose(disposing);
+        }
     }
 }

@@ -4612,6 +4612,8 @@ export interface paths {
                 content: {
                     "multipart/form-data": {
                         file?: components["schemas"]["IFormFile"];
+                    } & {
+                        correlationId?: string;
                     };
                 };
             };
@@ -9723,6 +9725,8 @@ export interface components {
             chunkCount?: number | string;
             /** @description 声明的 Content-Type(仅记录) */
             contentType?: null | string;
+            /** @description 可选业务关联标识(最长 64 字符;非空时原子落库并保证有效记录全局唯一) */
+            correlationId?: null | string;
         };
         /** @description 分片上传初始化入参:客户端切片前先算整文件 SHA-256,携文件元信息问询秒传/断点。 */
         ChunkInitInput: {
@@ -9742,6 +9746,8 @@ export interface components {
             chunkCount?: number | string;
             /** @description 声明的 Content-Type(仅记录) */
             contentType?: null | string;
+            /** @description 可选业务关联标识(最长 64 字符;秒传命中时同样新建带该标识的独立引用行) */
+            correlationId?: null | string;
         };
         /** @description 分片上传初始化出参:秒传命中直接给文件,否则给 uploadId + 已收分片(断点续传)。 */
         ChunkInitOutput: {
@@ -14560,8 +14566,13 @@ export interface components {
              * @description 文件大小(字节)
              */
             sizeBytes?: number | string;
-            /** @description 内容 SHA-256(hex,小写);分片上传落库,供「秒传」按内容去重。单文件上传暂不计算(留 null)。 */
+            /** @description 内容 SHA-256(hex,小写);单文件上传与分片上传均在落盘时计算并写入,供「秒传」按内容去重。 */
             hash?: null | string;
+            /**
+             * @description 可选业务关联标识(最长 64 字符);非空时受过滤唯一索引约束(`WHERE CorrelationId IS NOT NULL AND IsDelete = 0`),
+             *     确保每个非空关联标识至多对应一行有效 `SysFile`。
+             */
+            correlationId?: null | string;
             isDelete?: boolean;
             /** Format: date-time */
             createTime?: string;
