@@ -41,6 +41,23 @@ public static class TokenClaimNames
 public record TokenPair(string AccessToken, DateTimeOffset ExpiresAt, string RefreshToken, DateTimeOffset RefreshExpiresAt);
 
 /// <summary>
+/// <see cref="ITokenProvider.ValidateAccessTokenAsync"/> 的结构化校验结果。
+/// </summary>
+/// <param name="IsSupported">令牌提供者是否实现了访问令牌校验（自定义兼容实现继承默认接口方法时为 <c>false</c>）。</param>
+/// <param name="Subject">校验通过后解析出的主体信息（<see cref="IsSupported"/> 为 <c>true</c> 且令牌非法时为 <c>null</c>）。</param>
+public readonly record struct AccessTokenValidationResult(bool IsSupported, TokenSubject? Subject)
+{
+    /// <summary>当前 <see cref="ITokenProvider"/> 未覆写访问令牌校验能力。</summary>
+    public static AccessTokenValidationResult Unsupported => new(false, null);
+
+    /// <summary>访问令牌签名、签发方、有效期或必填声明校验未通过。</summary>
+    public static AccessTokenValidationResult Invalid => new(true, null);
+
+    /// <summary>访问令牌校验通过。</summary>
+    public static AccessTokenValidationResult Valid(TokenSubject subject) => new(true, subject);
+}
+
+/// <summary>
 /// 令牌提供者(扩展点,设计 §5.5)。
 /// <para>默认实现为 JWT(AspNetCore 层,基于 <c>Microsoft.AspNetCore.Authentication.JwtBearer</c> 体系)。
 /// 典型替换场景:自定义令牌格式、对接 API 网关统一签发。</para>
@@ -56,4 +73,12 @@ public interface ITokenProvider
     /// 现有自定义令牌实现无需改动即可编译;要支持会话时长可配,覆写本方法即可。
     /// </summary>
     TokenPair Create(TokenSubject subject, TimeSpan? accessTtl, TimeSpan? refreshTtl) => Create(subject);
+
+    /// <summary>
+    /// 校验访问令牌的签名、签发方与有效期，并解析主体（至少包含 <c>UserId</c> 与 <c>SessionId</c>）。
+    /// <para>默认返回 <see cref="AccessTokenValidationResult.Unsupported"/> 以保持未覆写本方法的现有自定义 <see cref="ITokenProvider"/>
+    /// 向后兼容；内置 <c>JwtTokenProvider</c> 已覆写并返回 <see cref="AccessTokenValidationResult.Valid"/> 或 <see cref="AccessTokenValidationResult.Invalid"/>。</para>
+    /// </summary>
+    Task<AccessTokenValidationResult> ValidateAccessTokenAsync(string accessToken, CancellationToken cancellationToken = default) =>
+        Task.FromResult(AccessTokenValidationResult.Unsupported);
 }

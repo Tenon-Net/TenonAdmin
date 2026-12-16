@@ -121,12 +121,11 @@ public class SqlSugarRepository<TEntity>(ISqlSugarClient db, TimeProvider? time 
         var uniqueCols = GetUniqueStringColumns();
         if (uniqueCols.Length > 0)
         {
-            var result = await db.Ado.UseTranAsync(async () =>
+            await db.ExecuteInTransactionAsync(async () =>
             {
                 await ReleaseUniqueColumnsAsync(id, uniqueCols);
                 await SoftDeleteCoreAsync(id);
             });
-            if (!result.IsSuccess) throw result.ErrorException;
             return 1;
         }
 
@@ -179,7 +178,7 @@ public class SqlSugarRepository<TEntity>(ISqlSugarClient db, TimeProvider? time 
                     throw new AdminException(Core.ErrorCode.RecycleUniqueConflict);
             }
 
-            var result = await db.Ado.UseTranAsync(async () =>
+            await db.ExecuteInTransactionAsync(async () =>
             {
                 await db.Updateable(entity)
                     .UpdateColumns(uniqueCols.Select(p => p.Name).ToArray())
@@ -190,7 +189,6 @@ public class SqlSugarRepository<TEntity>(ISqlSugarClient db, TimeProvider? time 
                     .Where(e => e.Id == id)
                     .ExecuteCommandAsync();
             });
-            if (!result.IsSuccess) throw result.ErrorException;
             return 1;
         }
 

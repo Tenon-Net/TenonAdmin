@@ -61,7 +61,7 @@ public class PartnerTicketService(IRepository<PartnerTicket> tickets, IDeliveryO
         await directory.EnsurePartnerExistsAsync(input.PartnerCode, cancellationToken);
 
         PartnerTicketCreated? created = null;
-        var result = await tickets.Db.Ado.UseTranAsync(async () =>
+        await tickets.Db.ExecuteInTransactionAsync(async () =>
         {
             var ticket = new PartnerTicket
             {
@@ -78,7 +78,6 @@ public class PartnerTicketService(IRepository<PartnerTicket> tickets, IDeliveryO
             }, cancellationToken);
             created = new PartnerTicketCreated(ticket.Id, enqueued.DeliveryKey);
         });
-        if (!result.IsSuccess) throw result.ErrorException;
         return created!;
     }
 }

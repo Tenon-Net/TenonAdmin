@@ -19,6 +19,13 @@ public interface IConfigService
     /// </summary>
     Task<string?> GetValueByKeyAsync(string key);
 
+    /// <summary>
+    /// 按配置键直查数据库权威值（不读写共享缓存），用于外部登录提供方开关等安全 kill-switch 复核，
+    /// 避免并发慢读回填陈旧缓存导致停用开关短暂失效。
+    /// <para>默认回退 <see cref="GetValueByKeyAsync"/> 以兼容既有自定义实现。</para>
+    /// </summary>
+    Task<string?> GetFreshValueByKeyAsync(string key) => GetValueByKeyAsync(key);
+
     /// <summary>取站点信息(匿名展示白名单:仅站点标题等安全暴露的键,不泄露任意配置)。</summary>
     Task<SiteInfoOutput> GetSiteInfoAsync();
 

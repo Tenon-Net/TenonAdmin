@@ -23,6 +23,16 @@ public class SessionActivityTracker(
         try
         {
             var now = Now;
+            if (sessions.Db.Ado.Transaction is not null)
+            {
+                // 活动事务内仅更新当前事务视图的数据库活动时间，绝不读写共享缓存或节流键，防止外层回滚后污染共享缓存并错误延长空闲有效期。
+                var txUpdated = await sessions.Db.Updateable<SysSession>()
+                    .SetColumns(s => s.LastActivityAt == now)
+                    .Where(s => s.SessionId == sessionId && s.RevokedAt == null && s.ExpiresAt > now)
+                    .ExecuteCommandAsync();
+                return txUpdated > 0;
+            }
+
             var key = CacheKeys.Session(sessionId);
             var info = await cache.GetAsync<SessionCacheInfo>(key, cancellationToken);
             if (info is not null)

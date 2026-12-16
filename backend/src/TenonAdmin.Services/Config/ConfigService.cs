@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using SqlSugar;
 using TenonAdmin.Core;
 using TenonAdmin.SqlSugar;
@@ -15,6 +16,12 @@ public class ConfigService(
     AdminCacheOptions cacheOptions,
     IEventBus events) : IConfigService
 {
+    private static readonly ConcurrentDictionary<Type, bool> OverridesGetValueCache = new();
+
+    private static bool OverridesGetValueByKey(Type runtimeType) =>
+        OverridesGetValueCache.GetOrAdd(
+            runtimeType,
+            static t => t.GetMethod(nameof(GetValueByKeyAsync), [typeof(string)])?.DeclaringType != typeof(ConfigService));
     /// <inheritdoc />
     public virtual async Task<PagedList<SysConfig>> PageAsync(ConfigPageInput input)
     {
@@ -45,6 +52,13 @@ public class ConfigService(
     /// <inheritdoc />
     public virtual async Task<string?> GetValueByKeyAsync(string key)
     {
+        if (configs.Db.Ado.Transaction is not null)
+        {
+            // 事务内读取本事务写入但尚未提交的最新值时，绝不回填共享缓存，避免外层回滚后污染后续请求。
+            var txConfig = await configs.GetFirstAsync(c => c.ConfigKey == key);
+            return txConfig is null ? null : (txConfig.ConfigValue ?? "");
+        }
+
         var cacheKey = CacheKeys.Config(key);
         var cached = await cache.GetAsync<string>(cacheKey);
         if (cached is not null) return cached;
@@ -56,6 +70,18 @@ public class ConfigService(
         var ttl = cacheOptions.PermissionMinutes > 0 ? TimeSpan.FromMinutes(cacheOptions.PermissionMinutes) : (TimeSpan?)null;
         await cache.SetAsync(cacheKey, value, ttl);
         return value;
+    }
+
+    /// <inheritdoc />
+    public virtual async Task<string?> GetFreshValueByKeyAsync(string key)
+    {
+        // 若消费方子类覆写了 GetValueByKeyAsync（例如叠加宿主配置源/特性开关），尊重子类覆写以维持完全向后兼容；
+        // 内置未覆写实现则直查数据库权威值，避免并发慢读回写陈旧缓存绕过安全开关。
+        if (OverridesGetValueByKey(GetType()))
+            return await GetValueByKeyAsync(key);
+
+        var config = await configs.GetFirstAsync(c => c.ConfigKey == key);
+        return config is null ? null : (config.ConfigValue ?? "");
     }
 
     /// <inheritdoc />
@@ -76,6 +102,7 @@ public class ConfigService(
     // ponytail: 少量键逐条查改足够;键集变大再合并成 IN 查询 + 批量更新。
     public virtual async Task SaveValuesAsync(IReadOnlyCollection<ConfigBatchItem> items)
     {
+        configs.Db.EnsureAfterCommitSupported();
         foreach (var item in items)
         {
             var entity = await configs.GetFirstAsync(c => c.ConfigKey == item.ConfigKey);
@@ -135,6 +162,7 @@ public class ConfigService(
     /// <inheritdoc />
     public virtual async Task<long> AddAsync(ConfigInput input)
     {
+        configs.Db.EnsureAfterCommitSupported();
         // 查重纳入软删行:唯一索引覆盖已软删行,漏检会撞库唯一约束抛原生 500(P1-10)。已软删的键视为永久保留。
         AdminException.ThrowIf(
             await configs.AsQueryable().ClearFilter<ISoftDelete>().AnyAsync(c => c.ConfigKey == input.ConfigKey),
@@ -157,6 +185,7 @@ public class ConfigService(
     /// <inheritdoc />
     public virtual async Task UpdateAsync(long id, ConfigInput input)
     {
+        configs.Db.EnsureAfterCommitSupported();
         var entity = await GetAsync(id);
         entity.ConfigValue = input.ConfigValue;
         entity.Name = input.Name;
@@ -170,16 +199,16 @@ public class ConfigService(
     /// <inheritdoc />
     public virtual async Task DeleteAsync(long id)
     {
+        configs.Db.EnsureAfterCommitSupported();
         var config = await GetAsync(id);
         AdminException.ThrowIf(config.Id < 1000, ErrorCode.SeedDataProtected);
         await configs.DeleteAsync(id);
         await InvalidateAsync(config.ConfigKey);
     }
 
-    /// <summary>失效指定键的缓存并广播变更事件,供其他订阅者(如需要即时感知配置变化的模块)响应。</summary>
-    private async Task InvalidateAsync(string key)
-    {
-        await cache.RemoveAsync(CacheKeys.Config(key));
-        await events.PublishAsync(new ConfigChangedEvent(key));
-    }
+    /// <summary>失效指定键的缓存并广播变更事件(若在托管事务内则延后至最外层提交后独立执行),供其他订阅者响应。</summary>
+    private Task InvalidateAsync(string key) =>
+        configs.Db.RunAfterCommitAsync(
+            () => cache.RemoveAsync(CacheKeys.Config(key)),
+            () => events.PublishAsync(new ConfigChangedEvent(key)).AsTask());
 }

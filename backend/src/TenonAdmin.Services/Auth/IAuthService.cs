@@ -44,6 +44,16 @@ public interface IAuthService
     /// </summary>
     Task<LoginOutput> LoginByExternalIdentityAsync(Core.ExternalIdentity identity, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// 外部登录一次性票据兑换策略钩子（默认透传 <see cref="ExternalAuthTicket.Output"/>）。
+    /// <para>提供默认接口实现以保持既有 <see cref="IAuthService"/> 消费方实现向后兼容；
+    /// 消费方覆写本方法或替换 <see cref="IExternalAuthTicketService"/> 即可单点拦截全部 <c>/api/v1/auth/external/exchange</c> 请求。</para>
+    /// </summary>
+    Task<LoginOutput> CompleteExternalTicketExchangeAsync(
+        ExternalAuthTicket ticket,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(ticket.Output);
+
     /// <summary>用刷新令牌换发新令牌对(轮换 + 复用检测,设计 §15);失败抛 40007。</summary>
     Task<LoginOutput> RefreshAsync(RefreshInput input);
 

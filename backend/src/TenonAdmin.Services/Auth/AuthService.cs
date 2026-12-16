@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using TenonAdmin.Core;
@@ -35,6 +36,12 @@ public class AuthService(
     AdminSecurityOptions? security = null) : IAuthService
 {
     private readonly AdminSecurityOptions security = security ?? new AdminSecurityOptions();
+    private readonly AsyncLocal<SessionIdSlot?> _openedSessionSlot = new();
+
+    private sealed class SessionIdSlot
+    {
+        public string? SessionId { get; set; }
+    }
 
     // 先检查宿主是否能签发令牌，再消费挑战、更新账号状态或调用外部身份提供方。
     private ITokenProvider RequireTokenProvider() =>
@@ -341,14 +348,52 @@ public class AuthService(
     {
         RequireTokenProvider();
         AdminException.ThrowIf(externalProviders is null || externalBindings is null || rbac is null, ErrorCode.OAuthProviderDisabled);
+        users.Db.EnsureAfterCommitSupported();
         SysUser? user = null;
         try
         {
             user = await ResolveExternalUserAsync(identity);            // 找绑定 / 按策略开户 or 拒绝
             await CheckLoginPolicyAsync(user);                          // 停用检查(复用)
             await CheckTotpSecondFactorAsync(user);                     // Level3:外部登录不得绕过强制 TOTP
-            var pair = await CreateTokenAsync(user);                    // 签发令牌 + 开会话(复用)
-            await OnLoginSucceededAsync(user, pair);                    // 成功后置(复用)
+            var sessionSlot = new SessionIdSlot();
+            var previousSlot = _openedSessionSlot.Value;
+            TokenPair pair;
+            _openedSessionSlot.Value = sessionSlot;
+            try
+            {
+                pair = await CreateTokenAsync(user);                    // 签发令牌 + 开会话(复用)
+            }
+            finally
+            {
+                _openedSessionSlot.Value = previousSlot;
+            }
+            try
+            {
+                await OnLoginSucceededAsync(user, pair);                // 成功后置(复用)
+            }
+            catch
+            {
+                try
+                {
+                    var sid = sessionSlot.SessionId;
+                    if (string.IsNullOrWhiteSpace(sid))
+                    {
+                        var validation = await RequireTokenProvider()
+                            .ValidateAccessTokenAsync(pair.AccessToken, CancellationToken.None);
+                        if (validation.IsSupported && validation.Subject is { SessionId: { Length: > 0 } parsedSid })
+                            sid = parsedSid;
+                    }
+                    if (!string.IsNullOrWhiteSpace(sid))
+                        await sessions.RevokeAsync(sid);
+                }
+                catch
+                {
+                    // 清理失败不得掩盖原始登录异常
+                }
+                throw;
+            }
+            if (!string.IsNullOrWhiteSpace(sessionSlot.SessionId))
+                ExternalAuthSessionTracker.Record(user.Id, pair, sessionSlot.SessionId);
             return BuildLoginOutput(user, pair);                        // 出参(复用)
         }
         catch (AdminException ex)
@@ -357,6 +402,12 @@ public class AuthService(
             throw;
         }
     }
+
+    /// <inheritdoc />
+    public virtual Task<LoginOutput> CompleteExternalTicketExchangeAsync(
+        ExternalAuthTicket ticket,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(ticket.Output);
 
     /// <summary>解析外部身份:按 code 选 provider(不存在/被运营关掉抛 40013),调其 ExchangeAsync 换身份。</summary>
     protected virtual async Task<ExternalIdentity> ResolveExternalIdentityAsync(
@@ -391,6 +442,7 @@ public class AuthService(
     /// <summary>自动开户:建本地账号(随机口令占位、免改密)+ 落默认角色/机构 + 写绑定,同事务;失败整体回滚。</summary>
     protected virtual async Task<SysUser> ProvisionExternalUserAsync(ExternalIdentity identity)
     {
+        users.Db.EnsureAfterCommitSupported();
         var (roleIds, orgId) = await externalBindings!.GetProvisionDefaultsAsync(identity.Provider);
         var user = new SysUser
         {
@@ -407,20 +459,34 @@ public class AuthService(
             OrgId = orgId,
         };
 
-        var tran = await users.Db.Ado.UseTranAsync(async () =>
+        var attempt = await users.Db.TryExecuteInTransactionAsync(async () =>
         {
             await users.InsertAsync(user);       // AOP 回填雪花 Id
             if (roleIds.Count > 0) await rbac!.SetUserRolesAsync(user.Id, roleIds);
             await externalBindings!.BindAsync(user.Id, identity);
         });
-        if (!tran.IsSuccess)
+        if (!attempt.IsSuccess)
         {
-            // 并发首登竞态:另一路已抢先给同一外部身份开好户并绑定,本路事务撞唯一约束整体回滚(无孤儿用户)。
-            // 改用对方已建的账号 → 让并发首登幂等,而非把裸库唯一约束异常甩成 500(批次 D 复查 L1)。
-            var raced = await externalBindings!.FindByExternalAsync(identity.Provider, identity.Subject);
-            if (raced is not null && await users.GetByIdAsync(raced.UserId) is { } winner)
-                return winner;
-            throw tran.ErrorException;   // 非竞态的真失败(rbac/DB 等):原样抛,交由外层记日志 + 500
+            var ex = attempt.Exception!;
+            if (attempt.RolledBack
+                && (ex is AdminException { Code: ErrorCode.OAuthAlreadyBound }
+                    || DatabaseExceptionClassifier.IsDuplicateKey(ex)))
+            {
+                // 并发首登竞态:包含“生成账号唯一键撞车”和“绑定唯一索引冲突”两种情况；
+                // 仅当本层拥有事务且已确认完整回滚时才按原 (Provider, Subject) 回查胜出账号；
+                // 回查本身失败不得覆盖原始异常。
+                try
+                {
+                    var raced = await externalBindings!.FindByExternalAsync(identity.Provider, identity.Subject);
+                    if (raced is not null && await users.GetByIdAsync(raced.UserId) is { } winner)
+                        return winner;
+                }
+                catch
+                {
+                    // 保留原始并发冲突异常
+                }
+            }
+            ExceptionDispatchInfo.Capture(ex).Throw();
         }
         return user;
     }
@@ -463,6 +529,8 @@ public class AuthService(
         var pair = issuer.Create(new TokenSubject(user.Id, user.Account, sessionId, user.IsSuperAdmin, user.OrgId),
             TimeSpan.FromMinutes(accessMin), TimeSpan.FromMinutes(refreshMin));
         await sessions.OpenAsync(user, sessionId, pair);
+        if (_openedSessionSlot.Value is { } slot)
+            slot.SessionId = sessionId;
         return pair;
     }
 

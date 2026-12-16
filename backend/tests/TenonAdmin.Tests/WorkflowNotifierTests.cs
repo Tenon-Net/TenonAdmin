@@ -300,6 +300,7 @@ public class WorkflowNotifierTests
     internal sealed class CapturingWorkflowNotifier : IWorkflowNotifier
     {
         public List<(WfNotifyContext Ctx, IReadOnlyList<long> UserIds)> TaskAssignedCalls { get; } = [];
+        public List<CancellationToken> TaskAssignedTokens { get; } = [];
         public List<WfNotifyContext> InstanceCompletedCalls { get; } = [];
         public List<(WfNotifyContext Ctx, long TaskId, long? FromUserId, IReadOnlyList<long> ToUserIds)> TaskUrgedCalls { get; } = [];
 
@@ -307,6 +308,7 @@ public class WorkflowNotifierTests
             WfNotifyContext ctx, IReadOnlyList<long> userIds, CancellationToken cancellationToken = default)
         {
             TaskAssignedCalls.Add((ctx, userIds));
+            TaskAssignedTokens.Add(cancellationToken);
             return Task.CompletedTask;
         }
 

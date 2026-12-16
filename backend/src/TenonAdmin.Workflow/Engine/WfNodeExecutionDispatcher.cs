@@ -59,18 +59,16 @@ public class WfNodeExecutionDispatcher(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
         cancellationToken.ThrowIfCancellationRequested();
+        if (db.Ado.Transaction is not null)
+            throw new InvalidOperationException("WfNodeExecutionDispatcher.RunAsync 不得在已有活动数据库事务内调用，否则领取状态尚未提交即执行节点处理器。");
 
         var nowUtc = time.GetUtcNow().UtcDateTime;
 
         // tx1(领取):事务内只有 ClaimAsync 那一次条件 UPDATE + 读回(其类注释明写"必须在事务内才成立")。
-        var tran = await db.Ado.UseTranAsync(() =>
+        var claimed = await db.ExecuteInTransactionAsync(() =>
             WfNodeExecutionStore.ClaimAsync(db, executionId, owner, nowUtc, leaseDuration, cancellationToken));
-        if (!tran.IsSuccess)
-            throw tran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
-        if (tran.Data is null)
+        if (claimed is null)
             return null; // 本拍没领到。
-
-        var claimed = tran.Data;
         var nodeType = claimed.NodeType.ToString();
         var nodeStarted = time.GetTimestamp();
         using var activity = TenonDiagnostics.StartWorkflowNodeActivity(nodeType, claimed.NodeId);

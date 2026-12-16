@@ -3,7 +3,7 @@ using TenonAdmin.SqlSugar;
 
 namespace TenonAdmin.Services;
 
-/// <summary><see cref="ISysUserExternalService"/> 默认实现:绑定表 CRUD + 运营配置读取(读穿透缓存,走 <see cref="IConfigService"/>)。</summary>
+/// <summary><see cref="ISysUserExternalService"/> 默认实现:绑定表 CRUD + 运营配置读取(启用/开户策略等安全 kill-switch 经 <see cref="IConfigService.GetFreshValueByKeyAsync"/> 直查数据库权威值,默认值走 <see cref="IConfigService"/> 读穿透缓存)。</summary>
 public class SysUserExternalService(IRepository<SysUserExternal> repo, IConfigService config) : ISysUserExternalService
 {
     // 运营配置键(批次 D 折中:连接走 appsettings,这些开关走 sys_config;{code} = provider 码)
@@ -62,14 +62,14 @@ public class SysUserExternalService(IRepository<SysUserExternal> repo, IConfigSe
     /// <inheritdoc />
     public virtual async Task<bool> IsEnabledAsync(string provider)
     {
-        var v = await config.GetValueByKeyAsync(EnabledKey(provider));
+        var v = await config.GetFreshValueByKeyAsync(EnabledKey(provider));
         return v is null || IsTrue(v);                                  // 缺省启用(配了连接就默认可用)
     }
 
     /// <inheritdoc />
     public virtual async Task<ExternalUnboundPolicy> GetUnboundPolicyAsync(string provider)
     {
-        var v = await config.GetValueByKeyAsync(ProvisioningKey(provider));
+        var v = await config.GetFreshValueByKeyAsync(ProvisioningKey(provider));
         return string.Equals(v?.Trim(), "provision", StringComparison.OrdinalIgnoreCase)
             ? ExternalUnboundPolicy.Provision
             : ExternalUnboundPolicy.Reject;                             // 缺省拒绝(Q1 安全默认)

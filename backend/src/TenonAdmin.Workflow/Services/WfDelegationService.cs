@@ -149,7 +149,8 @@ public class WfDelegationService(
                 reactivatingDeleted ? WfDelegationRuleChangeType.Enabled : WfDelegationRuleChangeType.Created);
         }, cancellationToken);
         if (!transaction.Replayed)
-            await NotifyRuleChangedAsync(transaction.Data.Output, transaction.Data.ChangeType, cancellationToken);
+            await rules.Db.RunAfterCommitAsync(() =>
+                NotifyRuleChangedAsync(transaction.Data.Output, transaction.Data.ChangeType, CancellationToken.None));
         return transaction.Data.Output;
     }
 
@@ -211,7 +212,8 @@ public class WfDelegationService(
             return new DelegationUpdateResult(await ToOutputAsync(rule, cancellationToken), changeType);
         }, cancellationToken);
         if (!transaction.Replayed)
-            await NotifyRuleChangedAsync(transaction.Data.Output, transaction.Data.ChangeType, cancellationToken);
+            await rules.Db.RunAfterCommitAsync(() =>
+                NotifyRuleChangedAsync(transaction.Data.Output, transaction.Data.ChangeType, CancellationToken.None));
         return transaction.Data.Output;
     }
 
@@ -249,7 +251,8 @@ public class WfDelegationService(
             return await ToOutputAsync(rule, cancellationToken);
         }, cancellationToken);
         if (!transaction.Replayed)
-            await NotifyRuleChangedAsync(transaction.Data, WfDelegationRuleChangeType.Deleted, cancellationToken);
+            await rules.Db.RunAfterCommitAsync(() =>
+                NotifyRuleChangedAsync(transaction.Data, WfDelegationRuleChangeType.Deleted, CancellationToken.None));
     }
 
     public virtual async Task<IReadOnlyList<WfDelegationAssignment>> ResolveAsync(
@@ -540,14 +543,22 @@ public class WfDelegationService(
         Version = rule.Version,
     };
 
-    private async Task<TransactionResult<T>> InTransactionAsync<T>(
+    private Task<TransactionResult<T>> InTransactionAsync<T>(
         WfOperationIdentity? identity,
         Func<Task<T>> action,
         CancellationToken cancellationToken)
     {
+        rules.Db.EnsureAfterCommitSupported();
+        if (rules.Db.Ado.Transaction is { } outerTx
+            && rules.Db.CurrentConnectionConfig.DbType == DbType.MySql
+            && outerTx.IsolationLevel is not (System.Data.IsolationLevel.ReadCommitted or System.Data.IsolationLevel.Serializable))
+        {
+            throw new InvalidOperationException(
+                "MySQL 下工作流委托规则写入要求 ReadCommitted 或 Serializable 隔离级别以保证环检测读取最新提交，不能嵌套在其他隔离级别的外层事务中。");
+        }
+
         // 委托环检测必须在取得 scope 锁后看到最新提交;MySQL 默认 RepeatableRead 会复用锁前的快照。
-        await rules.Db.Ado.BeginTranAsync(System.Data.IsolationLevel.ReadCommitted);
-        try
+        return rules.Db.ExecuteInTransactionAsync(async () =>
         {
             if (identity is not null)
             {
@@ -557,9 +568,7 @@ public class WfDelegationService(
                     if (identity.PayloadHash is not null && hit.PayloadHash != identity.PayloadHash)
                         throw WorkflowErrorCode.Exception(WorkflowErrorCode.RequestPayloadConflict);
 
-                    var replay = new TransactionResult<T>(DeserializeReceiptResult<T>(hit), true);
-                    await rules.Db.Ado.CommitTranAsync();
-                    return replay;
+                    return new TransactionResult<T>(DeserializeReceiptResult<T>(hit), true);
                 }
             }
 
@@ -570,14 +579,8 @@ public class WfDelegationService(
                     0,
                     JsonSerializer.Serialize(result, WfModelJson.Options),
                     cancellationToken);
-            await rules.Db.Ado.CommitTranAsync();
-            return new(result, false);
-        }
-        catch
-        {
-            await rules.Db.Ado.RollbackTranAsync();
-            throw;
-        }
+            return new TransactionResult<T>(result, false);
+        }, System.Data.IsolationLevel.ReadCommitted);
     }
 
     private async Task<WfOperationIdentity?> FindAddReplayIdentityAsync(

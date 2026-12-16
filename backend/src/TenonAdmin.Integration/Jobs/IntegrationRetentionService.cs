@@ -39,12 +39,11 @@ public class IntegrationRetentionService(ISqlSugarClient db, IntegrationOptions 
                 .OrderBy(d => d.Id).Take(batch).Select(d => d.Id).ToListAsync(cancellationToken);
             if (ids.Count == 0) break;
             var deleted = 0;
-            var result = await db.Ado.UseTranAsync(async () =>
+            await db.ExecuteInTransactionAsync(async () =>
             {
                 await db.Deleteable<IntegrationDeliveryAttempt>().Where(a => ids.Contains(a.DeliveryId)).ExecuteCommandAsync(cancellationToken);
                 deleted = await db.Deleteable<IntegrationDelivery>().In(ids).ExecuteCommandAsync(cancellationToken);
             });
-            if (!result.IsSuccess) throw result.ErrorException;
             total += deleted;
             if (ids.Count < batch) break;
         }

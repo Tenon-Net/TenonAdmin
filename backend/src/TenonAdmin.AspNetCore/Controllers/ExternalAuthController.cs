@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using TenonAdmin.Core;
@@ -21,16 +22,59 @@ namespace TenonAdmin.AspNetCore;
 [ApiController]
 [Route("api/v1/auth/external")]
 [Module("ExternalAuth")]
-public class ExternalAuthController(
-    IEnumerable<IExternalAuthProvider> externalProviders,
-    ISysUserExternalService externalBindings,
-    IAuthService auth,
-    ICacheProvider cache,
-    ICurrentUser currentUser,
-    AdminExternalAuthOptions options,
-    IWebHostEnvironment env,
-    AuthCookieService cookies) : ControllerBase
+public class ExternalAuthController : ControllerBase
 {
+    private readonly IEnumerable<IExternalAuthProvider> externalProviders;
+    private readonly ISysUserExternalService externalBindings;
+    private readonly IAuthService auth;
+    private readonly ICacheProvider cache;
+    private readonly ICurrentUser currentUser;
+    private readonly AdminExternalAuthOptions options;
+    private readonly IWebHostEnvironment env;
+    private readonly AuthCookieService cookies;
+    private readonly IExternalAuthTicketService? externalTickets;
+
+    /// <summary>
+    /// 保留原八参数构造函数签名（兼顾源码与已编译程序集二进制兼容）。
+    /// 当通过手工实例化本重载调用 <c>Callback</c>/<c>Exchange</c> 时，依赖当前 HTTP 请求的
+    /// <see cref="HttpContext.RequestServices"/> 解析 <see cref="IExternalAuthTicketService"/>；
+    /// 完整 DI 场景下由九参数 <see cref="ActivatorUtilitiesConstructorAttribute"/> 重载直接注入。
+    /// </summary>
+    public ExternalAuthController(
+        IEnumerable<IExternalAuthProvider> externalProviders,
+        ISysUserExternalService externalBindings,
+        IAuthService auth,
+        ICacheProvider cache,
+        ICurrentUser currentUser,
+        AdminExternalAuthOptions options,
+        IWebHostEnvironment env,
+        AuthCookieService cookies)
+        : this(externalProviders, externalBindings, auth, cache, currentUser, options, env, cookies, externalTickets: null)
+    {
+    }
+
+    [ActivatorUtilitiesConstructor]
+    public ExternalAuthController(
+        IEnumerable<IExternalAuthProvider> externalProviders,
+        ISysUserExternalService externalBindings,
+        IAuthService auth,
+        ICacheProvider cache,
+        ICurrentUser currentUser,
+        AdminExternalAuthOptions options,
+        IWebHostEnvironment env,
+        AuthCookieService cookies,
+        IExternalAuthTicketService? externalTickets)
+    {
+        this.externalProviders = externalProviders;
+        this.externalBindings = externalBindings;
+        this.auth = auth;
+        this.cache = cache;
+        this.currentUser = currentUser;
+        this.options = options;
+        this.env = env;
+        this.cookies = cookies;
+        this.externalTickets = externalTickets;
+    }
     private static readonly TimeSpan STATE_TTL = TimeSpan.FromMinutes(5);      // 授权→回调往返窗口
     private static readonly TimeSpan TICKET_TTL = TimeSpan.FromSeconds(120);   // 回调→前端换令牌窗口
     private static readonly TimeSpan PENDING_LINK_TTL = TimeSpan.FromMinutes(15); // 未绑定→账密登录后认领窗口
@@ -38,6 +82,11 @@ public class ExternalAuthController(
     private const string PENDING_COOKIE = "tn_oauth_pending";                  // pending-link binder(防换浏览器抢绑)
 
     private long CurrentUserId => currentUser.UserId ?? throw new AdminException(ErrorCode.TokenInvalid);
+
+    private IExternalAuthTicketService TicketService =>
+        externalTickets
+        ?? HttpContext?.RequestServices.GetService<IExternalAuthTicketService>()
+        ?? throw new InvalidOperationException("外部登录票据兑换需要宿主注册 IExternalAuthTicketService。");
 
     /// <summary>登录页可用的外部登录方式(仅回 code/名称/图标;读运营启用开关过滤)。</summary>
     [HttpGet("providers")]
@@ -122,9 +171,8 @@ public class ExternalAuthController(
             try
             {
                 var output = await auth.LoginByExternalIdentityAsync(identity, cancellationToken);
-                var ticket = RandomToken();
-                await cache.SetAsync(CacheKeys.OAuthTicket(ticket), output, TICKET_TTL, cancellationToken);
-                return Redirect(FrontendResultUrl($"ticket={ticket}"));
+                var ticket = await TicketService.IssueAsync(provider, output, TICKET_TTL, cancellationToken);
+                return Redirect(FrontendResultUrl($"ticket={Uri.EscapeDataString(ticket)}"));
             }
             catch (AdminException ex) when (ex.Code == ErrorCode.OAuthAccountNotBound)
             {
@@ -172,9 +220,8 @@ public class ExternalAuthController(
     [AllowAnonymous]
     public async Task<Result<LoginOutput>> Exchange(ExternalExchangeInput input, CancellationToken cancellationToken)
     {
-        var output = await cache.GetAndRemoveAsync<LoginOutput>(CacheKeys.OAuthTicket(input.Ticket), cancellationToken);
-        AdminException.ThrowIf(output is null, ErrorCode.OAuthStateInvalid);
-        return Result<LoginOutput>.Ok(cookies.ApplyAuthCookies(HttpContext, output!));
+        var output = await TicketService.ExchangeAsync(input.Ticket, cancellationToken);
+        return Result<LoginOutput>.Ok(cookies.ApplyAuthCookies(HttpContext, output));
     }
 
     /// <summary>

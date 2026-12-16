@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using SqlSugar;
 using TenonAdmin.Core;
+using TenonAdmin.SqlSugar;
 
 namespace TenonAdmin.Integration;
 
@@ -37,6 +38,10 @@ public class DeliveryDispatcher(
     /// <inheritdoc />
     public virtual async Task<DeliveryDispatchSummary> RunOnceAsync(CancellationToken cancellationToken = default)
     {
+        if (db.Ado.Transaction is not null)
+            throw new InvalidOperationException(
+                "DeliveryDispatcher.RunOnceAsync 必须自行管理领取/回写短事务，不能在已有外部活动事务中调用。");
+
         var summary = new DeliveryDispatchSummary();
         var candidates = await LoadCandidatesAsync(time.GetUtcNow().UtcDateTime, cancellationToken);
         summary.Scanned = candidates.Count;
@@ -62,24 +67,30 @@ public class DeliveryDispatcher(
         {
             var idx = i;
             var group = groups[idx];
-            tasks[idx] = Task.Run(async () =>
+            // SuppressFlow 是必须的:SqlSugarScope 按 AsyncLocal 隔离连接与事务状态,
+            // LoadCandidatesAsync 已在当前 ExecutionContext 初始化主上下文;不掐断流转,
+            // 多个并发适配器分组的 Task.Run 会共享同一 SqlSugarProvider 连接与事务。
+            using (ExecutionContext.SuppressFlow())
             {
-                await gate.WaitAsync(cancellationToken);
-                try
+                tasks[idx] = Task.Run(async () =>
                 {
-                    var local = new DeliveryDispatchSummary();
-                    await using var scope = scopeFactory.CreateAsyncScope();
-                    if (scope.ServiceProvider.GetService<IDeliveryDispatcher>() is DeliveryDispatcher scoped)
-                        await scoped.ProcessBatchAsync(group, local, cancellationToken);
-                    else
-                        await ProcessBatchAsync(group, local, cancellationToken);
-                    groupSummaries[idx] = local;
-                }
-                finally
-                {
-                    gate.Release();
-                }
-            }, cancellationToken);
+                    await gate.WaitAsync(cancellationToken);
+                    try
+                    {
+                        var local = new DeliveryDispatchSummary();
+                        await using var scope = scopeFactory.CreateAsyncScope();
+                        if (scope.ServiceProvider.GetService<IDeliveryDispatcher>() is DeliveryDispatcher scoped)
+                            await scoped.ProcessBatchAsync(group, local, cancellationToken);
+                        else
+                            await ProcessBatchAsync(group, local, cancellationToken);
+                        groupSummaries[idx] = local;
+                    }
+                    finally
+                    {
+                        gate.Release();
+                    }
+                }, cancellationToken);
+            }
         }
 
         await Task.WhenAll(tasks);
@@ -361,7 +372,7 @@ public class DeliveryDispatcher(
         if (!await DeliveryStore.ApplyWithAttemptAsync(db, row, transition, attempt, LateNote, CancellationToken.None)) return;
         summary.Claimed++;
         Count(transition, summary);
-        await alerts.PublishAsync(row, transition, CancellationToken.None);
+        await db.RunAfterCommitAsync(() => alerts.PublishAsync(row, transition, CancellationToken.None));
     }
 
     /// <summary>回写(短事务):按领取时的栅栏迁移 + 追加尝试记录;迟到的成功/受理证据可推进仍在待核对的记录。</summary>
@@ -379,7 +390,7 @@ public class DeliveryDispatcher(
         if (applied)
         {
             Count(transition, summary);
-            await alerts.PublishAsync(claimed, transition, CancellationToken.None);
+            await db.RunAfterCommitAsync(() => alerts.PublishAsync(claimed, transition, CancellationToken.None));
             return;
         }
 

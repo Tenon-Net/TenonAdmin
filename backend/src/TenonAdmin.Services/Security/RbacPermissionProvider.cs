@@ -25,6 +25,13 @@ public class RbacPermissionProvider(
     /// <inheritdoc />
     public virtual async Task<IReadOnlyCollection<string>> GetPermissionCodesAsync(long userId, CancellationToken cancellationToken = default)
     {
+        if (userRoles.Db.Ado.Transaction is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // 事务内直查当前事务视图，不读写共享缓存，避免读到旧缓存或将未提交变更回填共享缓存（回滚后污染后续请求）。
+            return await LoadFromDatabaseAsync(userId);
+        }
+
         var key = CacheKeys.UserPermissions(userId);
         var cached = await cache.GetAsync<string[]>(key, cancellationToken);
         if (cached is not null) return cached;

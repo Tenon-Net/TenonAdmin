@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using TenonAdmin.Core;
 using TenonAdmin.SqlSugar;
 
@@ -37,6 +38,7 @@ public class RbacService(
     public virtual async Task SetRoleMenusAsync(long roleId, IReadOnlyCollection<long> menuIds)
     {
         EnsureSuperAdmin();   // QA36:角色菜单授权超管专属
+        roleMenus.Db.EnsureAfterCommitSupported();
         AdminException.ThrowIf(!await roles.AnyAsync(r => r.Id == roleId), ErrorCode.RoleNotFound);
 
         var links = menuIds.Distinct().Select(mid => new SysRoleMenu { RoleId = roleId, MenuId = mid }).ToList();
@@ -44,10 +46,11 @@ public class RbacService(
             deleteExisting: () => roleMenus.Db.Deleteable<SysRoleMenu>().Where(x => x.RoleId == roleId).ExecuteCommandAsync(),
             insertNew: links);
 
-        // 授权变了 → 失效所有挂该角色用户的权限缓存(下次请求即按新授权重算)
+        // 授权变了 → 提交后失效所有挂该角色用户的权限缓存(下次请求即按新授权重算)
         var affectedUsers = await userRoles.AsQueryable().Where(x => x.RoleId == roleId).Select(x => x.UserId).ToListAsync();
-        await InvalidatePermissionsAsync(affectedUsers);
-        await cache.IncrementAsync(CacheKeys.PortalGeneration);   // 授权变动改门户模块/菜单树 → 门户缓存整体失效
+        await roleMenus.Db.RunAfterCommitAsync(
+            () => InvalidatePermissionsAsync(affectedUsers),
+            () => cache.IncrementAsync(CacheKeys.PortalGeneration));   // 授权变动改门户模块/菜单树 → 门户缓存整体失效
     }
 
     /// <inheritdoc />
@@ -55,6 +58,7 @@ public class RbacService(
     {
         EnsureSuperAdmin();   // QA36:角色菜单授权超管专属
         if (items is null || items.Count == 0) return;
+        roleMenus.Db.EnsureAfterCommitSupported();
 
         // 同角色重复传入时以最后一项为准,保持与前端变更合并语义一致。
         var normalized = new Dictionary<long, List<long>>();
@@ -92,8 +96,9 @@ public class RbacService(
             .ToListAsync())
             .Distinct()
             .ToList();
-        await InvalidatePermissionsAsync(affectedUsers);
-        await cache.IncrementAsync(CacheKeys.PortalGeneration);
+        await roleMenus.Db.RunAfterCommitAsync(
+            () => InvalidatePermissionsAsync(affectedUsers),
+            () => cache.IncrementAsync(CacheKeys.PortalGeneration));
     }
 
     /// <inheritdoc />
@@ -146,6 +151,7 @@ public class RbacService(
         if (grantPolicy is not null && rolesToCheck.Count > 0)
             await grantPolicy.EnsureGrantableAsync(rolesToCheck, userId, user!.OrgId);
 
+        roleMenus.Db.EnsureAfterCommitSupported();
         var links = byRole
             .Select(kv => new SysUserRole { UserId = userId, RoleId = kv.Key, ExpiresAt = kv.Value })
             .ToList();
@@ -153,10 +159,11 @@ public class RbacService(
             deleteExisting: () => userRoles.Db.Deleteable<SysUserRole>().Where(x => x.UserId == userId).ExecuteCommandAsync(),
             insertNew: links);
 
-        // 角色变了 → 权限与数据范围都可能变,两者缓存都失效
-        await InvalidatePermissionsAsync([userId]);
-        await InvalidateScopesAsync([userId]);
-        await cache.IncrementAsync(CacheKeys.PortalGeneration);   // 用户角色变动改其门户模块/菜单树 → 门户缓存整体失效
+        // 角色变了 → 提交后失效权限与数据范围缓存及门户代际
+        await roleMenus.Db.RunAfterCommitAsync(
+            () => InvalidatePermissionsAsync([userId]),
+            () => InvalidateScopesAsync([userId]),
+            () => cache.IncrementAsync(CacheKeys.PortalGeneration));   // 用户角色变动改其门户模块/菜单树 → 门户缓存整体失效
     }
 
     /// <inheritdoc />
@@ -312,6 +319,7 @@ public class RbacService(
                 await grantPolicy.EnsureGrantableAsync([roleId], u.Id, u.OrgId);
         }
 
+        roleMenus.Db.EnsureAfterCommitSupported();
         var links = byUser
             .Select(kv => new SysUserRole { UserId = kv.Key, RoleId = roleId, ExpiresAt = kv.Value })
             .ToList();
@@ -320,15 +328,17 @@ public class RbacService(
             insertNew: links);
 
         var affected = oldByUser.Keys.Union(byUser.Keys).Distinct().ToList();
-        await InvalidatePermissionsAsync(affected);
-        await InvalidateScopesAsync(affected);
-        await cache.IncrementAsync(CacheKeys.PortalGeneration);
+        await roleMenus.Db.RunAfterCommitAsync(
+            () => InvalidatePermissionsAsync(affected),
+            () => InvalidateScopesAsync(affected),
+            () => cache.IncrementAsync(CacheKeys.PortalGeneration));
     }
 
     /// <inheritdoc />
     public virtual async Task SetRoleDataScopeAsync(long roleId, DataScopeType scopeType, IReadOnlyCollection<long>? customOrgIds = null)
     {
         EnsureSuperAdmin();   // QA09:数据范围配置超管专属
+        roleMenus.Db.EnsureAfterCommitSupported();
         AdminException.ThrowIf(!await roles.AnyAsync(r => r.Id == roleId), ErrorCode.RoleNotFound);
 
         // 自定义机构仅 Custom 有意义;非 Custom 一律清空,避免残留误导
@@ -347,7 +357,7 @@ public class RbacService(
         }
 
         var affectedUsers = await userRoles.AsQueryable().Where(x => x.RoleId == roleId).Select(x => x.UserId).ToListAsync();
-        await InvalidateScopesAsync(affectedUsers);
+        await roleMenus.Db.RunAfterCommitAsync(() => InvalidateScopesAsync(affectedUsers));
     }
 
     /// <inheritdoc />
@@ -359,10 +369,11 @@ public class RbacService(
     {
         // 菜单 → 授它的角色(sys_role_menu) → 挂这些角色的用户(sys_user_role) → 失效其权限缓存。
         // 菜单 CRUD 低频,过量失效无害(下次请求按新授权重算);软删菜单不清 sys_role_menu,故删后此扇出仍能命中受影响用户。
+        roleMenus.Db.EnsureAfterCommitSupported();
         var roleIds = await roleMenus.AsQueryable().Where(x => x.MenuId == menuId).Select(x => x.RoleId).ToListAsync();
         if (roleIds.Count == 0) return;
         var affectedUsers = await userRoles.AsQueryable().Where(x => roleIds.Contains(x.RoleId)).Select(x => x.UserId).ToListAsync();
-        await InvalidatePermissionsAsync(affectedUsers);
+        await roleMenus.Db.RunAfterCommitAsync(() => InvalidatePermissionsAsync(affectedUsers));
     }
 
     /// <inheritdoc />
@@ -371,60 +382,79 @@ public class RbacService(
         // 机构树结构变更影响"本机构及以下/自定义"范围的解析结果,受影响用户集难以精确圈定(跨角色、跨层级)。
         // ponytail: 机构增改删极低频,直接失效全体用户 scope 最简且正确;若用户量巨大 + Redis 使 N 次删成本显著,
         //           再收窄为"仅 OrgAndChildren/Custom 范围角色所属用户",或改 scope 代际(generation)键做 O(1) 失效。
+        roleMenus.Db.EnsureAfterCommitSupported();
         var allUserIds = await users.AsQueryable().Select(u => u.Id).ToListAsync();
-        await InvalidateScopesAsync(allUserIds);
+        await roleMenus.Db.RunAfterCommitAsync(() => InvalidateScopesAsync(allUserIds));
     }
 
     /// <inheritdoc />
     public virtual async Task InvalidateByRoleAsync(long roleId)
     {
+        roleMenus.Db.EnsureAfterCommitSupported();
         var affectedUsers = await userRoles.AsQueryable().Where(x => x.RoleId == roleId).Select(x => x.UserId).ToListAsync();
-        await InvalidatePermissionsAsync(affectedUsers);
-        await InvalidateScopesAsync(affectedUsers);
-        await cache.IncrementAsync(CacheKeys.PortalGeneration);
+        await roleMenus.Db.RunAfterCommitAsync(
+            () => InvalidatePermissionsAsync(affectedUsers),
+            () => InvalidateScopesAsync(affectedUsers),
+            () => cache.IncrementAsync(CacheKeys.PortalGeneration));
     }
 
     /// <inheritdoc />
     public virtual async Task OnRoleDeletedAsync(long roleId)
     {
+        roleMenus.Db.EnsureAfterCommitSupported();
         // 删前圈定受影响用户(下面要失效其权限/数据范围缓存);此刻关联行尚在。
         var affectedUsers = await userRoles.AsQueryable().Where(x => x.RoleId == roleId).Select(x => x.UserId).ToListAsync();
 
         // 事务内物理删三组关联(纯连接数据、无保留价值,走 Db.Deleteable 逃生舱口;同 ReplaceAsync 语义)。
-        var result = await roleMenus.Db.Ado.UseTranAsync(async () =>
+        await roleMenus.Db.ExecuteInTransactionAsync(async () =>
         {
             await roleMenus.Db.Deleteable<SysUserRole>().Where(x => x.RoleId == roleId).ExecuteCommandAsync();
             await roleMenus.Db.Deleteable<SysRoleMenu>().Where(x => x.RoleId == roleId).ExecuteCommandAsync();
             await roleMenus.Db.Deleteable<SysRoleDataScope>().Where(x => x.RoleId == roleId).ExecuteCommandAsync();
         });
-        if (!result.IsSuccess) throw result.ErrorException;
 
-        await InvalidatePermissionsAsync(affectedUsers);
-        await InvalidateScopesAsync(affectedUsers);
-        await cache.IncrementAsync(CacheKeys.PortalGeneration);
+        await roleMenus.Db.RunAfterCommitAsync(
+            () => InvalidatePermissionsAsync(affectedUsers),
+            () => InvalidateScopesAsync(affectedUsers),
+            () => cache.IncrementAsync(CacheKeys.PortalGeneration));
     }
 
     /// <summary>事务内"整删再插"。任一步失败整体回滚,关联不会处于半更新状态。</summary>
     private async Task ReplaceAsync<TLink>(Func<Task<int>> deleteExisting, List<TLink> insertNew) where TLink : BaseEntity, new()
     {
-        var result = await roleMenus.Db.Ado.UseTranAsync(async () =>
+        await roleMenus.Db.ExecuteInTransactionAsync(async () =>
         {
             await deleteExisting();
             // 分批写入避免多角色大矩阵授权在 SQL Server 上超过 2100 参数上限(200 行 × ~8 列 = ~1600 参数)。
             if (insertNew.Count > 0) await roleMenus.Db.Insertable(insertNew).PageSize(200).ExecuteCommandAsync();
         });
-        if (!result.IsSuccess) throw result.ErrorException;
     }
 
-    private async Task InvalidatePermissionsAsync(IEnumerable<long> userIds)
-    {
-        foreach (var uid in userIds)
-            await cache.RemoveAsync(CacheKeys.UserPermissions(uid));
-    }
+    private Task InvalidatePermissionsAsync(IEnumerable<long> userIds) =>
+        InvalidateKeysIndependentlyAsync(userIds, CacheKeys.UserPermissions);
 
-    private async Task InvalidateScopesAsync(IEnumerable<long> userIds)
+    private Task InvalidateScopesAsync(IEnumerable<long> userIds) =>
+        InvalidateKeysIndependentlyAsync(userIds, CacheKeys.UserDataScope);
+
+    private async Task InvalidateKeysIndependentlyAsync(IEnumerable<long> userIds, Func<long, string> keyFactory)
     {
-        foreach (var uid in userIds)
-            await cache.RemoveAsync(CacheKeys.UserDataScope(uid));
+        List<Exception>? failures = null;
+        foreach (var uid in userIds.Distinct())
+        {
+            try
+            {
+                await cache.RemoveAsync(keyFactory(uid));
+            }
+            catch (Exception ex)
+            {
+                failures ??= [];
+                failures.Add(ex);
+            }
+        }
+
+        if (failures is { Count: 1 })
+            ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        if (failures is { Count: > 1 })
+            throw new AggregateException("缓存清理期间出现多个异常。", failures);
     }
 }

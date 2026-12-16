@@ -1,4 +1,5 @@
 using SqlSugar;
+using TenonAdmin.SqlSugar;
 
 namespace TenonAdmin.Integration;
 
@@ -23,6 +24,7 @@ public class DeliveryConfirmationService(
         ArgumentException.ThrowIfNullOrWhiteSpace(confirmation.DeliveryKey);
         if (confirmation.Adapters is not { Count: > 0 })
             throw new ArgumentException("回调确认须声明本端点负责的适配器(至少一个)。", nameof(confirmation));
+        db.EnsureAfterCommitSupported();
         var key = confirmation.DeliveryKey.Trim();
         var succeeded = confirmation.Succeeded;
         for (var attempt = 0; attempt <= MaxRetries; attempt++)
@@ -61,7 +63,7 @@ public class DeliveryConfirmationService(
             };
             if (await DeliveryStore.ApplyWithAttemptAsync(db, row, transition, record, "回调确认未生效:记录已变化,将重读。", cancellationToken))
             {
-                await alerts.PublishAsync(row, transition, CancellationToken.None);
+                await db.RunAfterCommitAsync(() => alerts.PublishAsync(row, transition, CancellationToken.None));
                 return DeliveryConfirmOutcome.Applied;
             }
         }

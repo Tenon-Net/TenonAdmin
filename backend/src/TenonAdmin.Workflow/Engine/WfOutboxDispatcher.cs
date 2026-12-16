@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using SqlSugar;
 using TenonAdmin.Core;
+using TenonAdmin.SqlSugar;
 
 namespace TenonAdmin.Workflow;
 
@@ -28,25 +29,22 @@ public class WfOutboxDispatcher(
     {
         cancellationToken.ThrowIfCancellationRequested();
         WorkflowOptionsValidation.Validate(options);
+        if (db.Ado.Transaction is not null)
+            throw new InvalidOperationException("WfOutboxDispatcher.RunAsync 不得在已有活动数据库事务内调用，否则领取状态尚未提交即执行外部传输。");
 
         var nowUtc = time.GetUtcNow().UtcDateTime;
         var visibility = TimeSpan.FromSeconds(Math.Max(1, options.OutboxVisibilityTimeoutSeconds));
 
-        var claimTran = await db.Ado.UseTranAsync(() =>
+        var claimed = await db.ExecuteInTransactionAsync(() =>
             WfOutboxConsumerStore.ClaimAsync(db, outboxId, nowUtc, visibility, cancellationToken));
-        if (!claimTran.IsSuccess)
-            throw claimTran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
-        if (claimTran.Data is null)
+        if (claimed is null)
             return null;
 
-        var claimed = claimTran.Data;
         var result = await InvokeTransportAsync(claimed, cancellationToken);
         nowUtc = time.GetUtcNow().UtcDateTime;
 
-        var writeTran = await db.Ado.UseTranAsync(() =>
+        await db.ExecuteInTransactionAsync(() =>
             WriteBackAsync(claimed, result, nowUtc, cancellationToken));
-        if (!writeTran.IsSuccess)
-            throw writeTran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
 
         return await db.Queryable<WfOutbox>()
             .Where(o => o.Id == claimed.Id)

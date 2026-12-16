@@ -50,7 +50,7 @@ public class DemoTicketService(IRepository<DemoTicket> tickets, IDeliveryOutbox 
     public virtual async Task<long> CreateAndSyncAsync(string title, string partnerCode, decimal amount, bool failAfterEnqueue = false)
     {
         long id = 0;
-        var result = await tickets.Db.Ado.UseTranAsync(async () =>
+        await tickets.Db.ExecuteInTransactionAsync(async () =>
         {
             id = await CreateAsync(title, partnerCode, amount);
             await outbox.EnqueueAsync(new DeliveryRequest
@@ -63,7 +63,6 @@ public class DemoTicketService(IRepository<DemoTicket> tickets, IDeliveryOutbox 
             });
             if (failAfterEnqueue) throw new AdminException((ErrorCode)DemoTicketErrors.ValidationFailed, null, "业务校验失败(测试注入)。");
         });
-        if (!result.IsSuccess) throw result.ErrorException;
         return id;
     }
 

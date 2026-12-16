@@ -109,20 +109,23 @@ public class WorkflowEngine(
             WfEngineResult outcome;
             if (ownsTransaction)
             {
-                var tran = await db.Ado.UseTranAsync(ExecuteInTransactionAsync);
-                if (!tran.IsSuccess)
-                    throw tran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
+                outcome = await db.ExecuteInTransactionAsync(ExecuteInTransactionAsync);
 
-                // 命中回执时 ctx 为空，避免重试重复通知。
+                // 命中回执时 ctx 为空，避免重试重复通知。使用独立取消边界，防止提交后被原请求取消打断。
                 if (ctx is not null)
-                    await DispatchPendingNotificationsAsync(ctx, cancellationToken);
-                outcome = tran.Data;
+                    await DispatchPendingNotificationsAsync(ctx, CancellationToken.None);
             }
             else
             {
-                // SqlSugar 嵌套 UseTran 会提交外层事务。只有调用方知道最终提交结果，
-                // 这里不派发即时通知，也不拦截或回滚调用方的异常。
+                // 外层已开启物理事务：不提前提交或回滚外层事务；
+                // 若外层事务由 ExecuteInTransactionAsync 托管，则把待发通知登记到提交后回调（命中回执时 ctx 为空跳过）；
+                // 若为原生手工事务（无托管作用域），保留既有行为不派发即时通知。
                 outcome = await ExecuteInTransactionAsync();
+                if (ctx is not null && db.HasTrackedTransaction())
+                {
+                    var pendingCtx = ctx;
+                    await db.RunAfterCommitAsync(() => DispatchPendingNotificationsAsync(pendingCtx, CancellationToken.None));
+                }
             }
 
             TenonDiagnostics.RecordWorkflowCommand(

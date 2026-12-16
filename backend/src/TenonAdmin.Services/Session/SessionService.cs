@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -54,7 +55,8 @@ public class SessionService(
         var idleMinutes = ResolveIdleMinutes(isMfa);
 
         // 会话行 + 刷新令牌成对写入包事务(P2-16):半写不留"在线却不可刷新"的僵尸会话
-        var result = await sessions.Db.Ado.UseTranAsync(async () =>
+        sessions.Db.EnsureAfterCommitSupported();
+        await sessions.Db.ExecuteInTransactionAsync(async () =>
         {
             // IP/UA 取自当前登录请求(与 LogService 同款,登录前即可读到);会话行是登录时快照,刷新不重写
             await sessions.InsertAsync(new SysSession
@@ -77,12 +79,32 @@ public class SessionService(
                 Status = RefreshTokenStatus.Active,
             });
         });
-        if (!result.IsSuccess) throw result.ErrorException;
-        await CacheActiveAsync(sessionId, user.Id, expiresAt, absolute, now, idleMinutes, isMfa);
+        await sessions.Db.RunAfterCommitAsync(async () =>
+        {
+            // 会话与刷新令牌已在数据库提交；缓存写入仅为热路径预热（IsActiveAsync 未命中时自动查库校验并按需回填）。
+            // 预热失败不得中止登录或回撤已提交会话，否则并发单端登录下另一请求可能已基于此行驱逐旧会话，导致双方均无活跃会话。
+            try
+            {
+                await CacheActiveAsync(sessionId, user.Id, expiresAt, absolute, now, idleMinutes, isMfa);
+            }
+            catch
+            {
+                // 预热失败降级为冷启动，后续校验回源数据库
+            }
 
-        // 先插入、再收敛(见类注释):插完才腾位,并发的两个登录都能看见对方的新行,于是都算出同一个
-        // "只保留最新 N 个"的答案 → 收敛到上限。不需要锁,因而也跨得了进程。
-        await EnforceConcurrencyAsync(user.Id, user);
+            try
+            {
+                // 先插入、再收敛(见类注释):插完才腾位,并发的两个登录都能看见对方的新行,于是都算出同一个
+                // "只保留最新 N 个"的答案 → 收敛到上限。不需要锁,因而也跨得了进程。
+                await EnforceConcurrencyAsync(user.Id, user);
+            }
+            catch
+            {
+                // 仅当并发收敛未能提交旧会话数据库吊销时才回撤本次未交付的新会话，守住单端/并发上限
+                try { await RevokeAsync(sessionId); } catch { /* 清理失败不得掩盖原始登录异常 */ }
+                throw;
+            }
+        });
     }
 
     /// <inheritdoc />
@@ -94,8 +116,22 @@ public class SessionService(
         var absolute = session.AbsoluteExpiresAt == default ? session.ExpiresAt : session.AbsoluteExpiresAt;
         if (absolute <= Now) return false;
 
+        var inTransaction = sessions.Db.Ado.Transaction is not null;
+        var strictCache = security.IsSessionIdleEnabled || security.IsCookieSessionEnabled;
         var key = CacheKeys.Session(sessionId);
-        var cached = await cache.GetAsync<SessionCacheInfo>(key);
+        SessionCacheInfo? cached = null;
+        if (!inTransaction)
+        {
+            try
+            {
+                cached = await cache.GetAsync<SessionCacheInfo>(key);
+            }
+            catch
+            {
+                if (strictCache) return false;
+            }
+        }
+
         if (cached is not null)
         {
             if (!IsSessionStillValid(session.ExpiresAt, absolute, cached.LastActivityAt, cached.IdleMinutes))
@@ -117,7 +153,17 @@ public class SessionService(
         if (!IsSessionStillValid(session.ExpiresAt, absolute, session.LastActivityAt, idleMinutes))
             return false;
 
-        await CacheActiveAsync(sessionId, session.UserId, session.ExpiresAt, absolute, session.LastActivityAt ?? Now, idleMinutes, isMfa);
+        if (!inTransaction)
+        {
+            try
+            {
+                await CacheActiveAsync(sessionId, session.UserId, session.ExpiresAt, absolute, session.LastActivityAt ?? Now, idleMinutes, isMfa);
+            }
+            catch
+            {
+                if (strictCache) return false;
+            }
+        }
 
         if (activity is not null)
         {
@@ -132,6 +178,7 @@ public class SessionService(
     {
         var issuer = tokens ?? throw new InvalidOperationException("刷新令牌需要宿主注册 ITokenProvider。");
         if (string.IsNullOrEmpty(refreshToken)) throw new AdminException(ErrorCode.RefreshTokenInvalid);
+        sessions.Db.EnsureAfterCommitSupported();
 
         var rt = await refreshTokens.GetFirstAsync(t => t.TokenHash == Sha256Hex(refreshToken));
         if (rt is null) throw new AdminException(ErrorCode.RefreshTokenInvalid);
@@ -175,7 +222,7 @@ public class SessionService(
         var idleMinutes = ResolveIdleMinutes(isMfa);
         var lastAct = Now;
         // 与吊销保持 session → token 的写入顺序；续期、消费旧票据、创建新票据必须一起提交。
-        var result = await sessions.Db.Ado.UseTranAsync(async () =>
+        await sessions.Db.ExecuteInTransactionAsync(async () =>
         {
             var renewed = await sessions.Db.Updateable<SysSession>()
                 .SetColumns(s => s.ExpiresAt == expiresAt)
@@ -200,8 +247,8 @@ public class SessionService(
                 Status = RefreshTokenStatus.Active,
             });
         });
-        if (!result.IsSuccess) throw result.ErrorException;
-        await CacheActiveAsync(rt.SessionId, user.Id, expiresAt, absolute, lastAct, idleMinutes, isMfa);
+        await sessions.Db.RunAfterCommitAsync(() =>
+            CacheActiveAsync(rt.SessionId, user.Id, expiresAt, absolute, lastAct, idleMinutes, isMfa));
 
         // 若签发结果的 RefreshExpiresAt 晚于绝对窗,收紧出参(前端/Cookie 以服务端为准)
         if (pair.RefreshExpiresAt.UtcDateTime > absolute)
@@ -215,7 +262,8 @@ public class SessionService(
     /// <inheritdoc />
     public virtual async Task RevokeAsync(string sessionId)
     {
-        var result = await sessions.Db.Ado.UseTranAsync(async () =>
+        sessions.Db.EnsureAfterCommitSupported();
+        await sessions.Db.ExecuteInTransactionAsync(async () =>
         {
             await sessions.Db.Updateable<SysSession>()
                 .SetColumns(s => s.RevokedAt == Now)
@@ -226,46 +274,61 @@ public class SessionService(
                 .Where(t => t.SessionId == sessionId && t.Status == RefreshTokenStatus.Active)
                 .ExecuteCommandAsync();
         });
-        if (!result.IsSuccess) throw result.ErrorException;
-        await cache.RemoveAsync(CacheKeys.Session(sessionId));   // 缓存移除 → 下次校验查库得吊销 → 401
-        await cache.RemoveAsync(CacheKeys.SessionActivityThrottle(sessionId));
-        // 吊销该会话上的 reauth 窗口(避免跨会话复用后 sid 已死仍残留——按 sid 清)
-        if (reauth is not null)
-        {
-            var row = await sessions.GetFirstAsync(s => s.SessionId == sessionId);
-            if (row is not null)
-                await reauth.RevokeAsync(row.UserId, sessionId);
-        }
-        // 实时推送(开启时):即时把该会话的在线连接踢下线,不必等它下次请求才吃 401。
-        // 所有下线路径(强退/超并发收敛/刷新复用/停用删号)都汇聚到此,一处接线全覆盖。
-        if (realtime is not null)
-            await realtime.NotifySessionAsync(sessionId, "force-logout");
+        await sessions.Db.RunAfterCommitAsync(
+            () => cache.RemoveAsync(CacheKeys.Session(sessionId)),   // 缓存移除 → 下次校验查库得吊销 → 401
+            () => cache.RemoveAsync(CacheKeys.SessionActivityThrottle(sessionId)),
+            async () =>
+            {
+                // 吊销该会话上的 reauth 窗口(避免跨会话复用后 sid 已死仍残留——按 sid 清)
+                if (reauth is not null)
+                {
+                    var row = await sessions.GetFirstAsync(s => s.SessionId == sessionId);
+                    if (row is not null)
+                        await reauth.RevokeAsync(row.UserId, sessionId);
+                }
+            },
+            () => realtime is not null
+                // 实时推送(开启时):即时把该会话的在线连接踢下线,不必等它下次请求才吃 401。
+                // 所有下线路径(强退/超并发收敛/刷新复用/停用删号)都汇聚到此,一处接线全覆盖。
+                ? realtime.NotifySessionAsync(sessionId, "force-logout")
+                : Task.CompletedTask);
     }
 
     /// <inheritdoc />
     public virtual async Task RevokeAllForUserAsync(long userId)
     {
+        sessions.Db.EnsureAfterCommitSupported();
         // 与 EnforceConcurrencyAsync 同款"按 userId 取活跃会话再逐个吊销",少了单端/限并发的名额判断——
-        // 停用/删除用户要下线其全部会话。逐个 RevokeAsync 复用其"标记两表 + 清会话缓存"逻辑。
+        // 停用/删除用户要下线其全部会话。收敛到单事务统一提交，并在提交后按会话各自独立执行清理回调，
+        // 避免前一个会话缓存失效导致后续会话仍保持在线状态。
         var active = await sessions.AsQueryable()
             .Where(s => s.UserId == userId && s.RevokedAt == null && s.ExpiresAt > Now)
             .ToListAsync();
-        foreach (var s in active) await RevokeAsync(s.SessionId);
-        if (reauth is not null)
-            await reauth.RevokeAllForUserAsync(userId);
+        if (active.Count == 0 && reauth is null) return;
+        await sessions.Db.ExecuteInTransactionAsync(async () =>
+        {
+            foreach (var s in active) await RevokeAsync(s.SessionId);
+            if (reauth is not null)
+                await sessions.Db.RunAfterCommitAsync(() => reauth.RevokeAllForUserAsync(userId));
+        });
     }
 
     /// <inheritdoc />
     public virtual async Task RevokeAllForUserExceptAsync(long userId, string? exceptSessionId)
     {
+        sessions.Db.EnsureAfterCommitSupported();
         var active = await sessions.AsQueryable()
             .Where(s => s.UserId == userId && s.RevokedAt == null && s.ExpiresAt > Now)
             .ToListAsync();
-        foreach (var s in active)
+        var targets = active
+            .Where(s => string.IsNullOrEmpty(exceptSessionId) || s.SessionId != exceptSessionId)
+            .ToList();
+        if (targets.Count == 0) return;
+        await sessions.Db.ExecuteInTransactionAsync(async () =>
         {
-            if (!string.IsNullOrEmpty(exceptSessionId) && s.SessionId == exceptSessionId) continue;
-            await RevokeAsync(s.SessionId);
-        }
+            foreach (var s in targets)
+                await RevokeAsync(s.SessionId);
+        });
     }
 
     /// <inheritdoc />
@@ -296,6 +359,7 @@ public class SessionService(
     /// </summary>
     protected virtual async Task EnforceConcurrencyAsync(long userId, SysUser? userHint = null)
     {
+        sessions.Db.EnsureAfterCommitSupported();
         var keep = ResolveKeepCount(userHint is not null ? IsMfaUser(userHint) : await IsMfaUserIdAsync(userId));
         if (keep <= 0) return;   // 多端不限(仅非 Level3)
 
@@ -305,9 +369,46 @@ public class SessionService(
             .OrderByDescending(s => s.Id)                     // 同毫秒:雪花 Id 决胜(各副本口径一致)
             .ToListAsync();
 
-        foreach (var s in active.Skip(keep))                  // 超出名额的(最旧的那些)一律吊销
-            await RevokeAsync(s.SessionId);
+        var toRevoke = active.Skip(keep).ToList();
+        if (toRevoke.Count == 0) return;
+        try
+        {
+            await sessions.Db.ExecuteInTransactionAsync(async () =>
+            {
+                // 旧会话数据库吊销已提交后，缓存清理/实时通知仅作尽力副作用，避免部分缓存失败触发 OpenAsync 误回撤新会话。
+                await sessions.Db.RunWithBestEffortAfterCommitAsync(async () =>
+                {
+                    foreach (var s in toRevoke)                  // 超出名额的(最旧的那些)一律吊销
+                        await RevokeAsync(s.SessionId);
+                });
+            });
+        }
+        catch (Exception ex)
+        {
+            // 并发单端/限并发收敛下，旧会话可能已被另一并发登录先一步吊销（引发锁竞争或瞬时失败）；
+            // 若数据库回查确认所有待吊销旧会话均已失效（名额已收敛），则不得上抛导致 OpenAsync 误杀当前新会话留下 0 活跃会话。
+            var revokeIds = toRevoke.Select(s => s.SessionId).ToList();
+            bool stillActiveExists;
+            try
+            {
+                stillActiveExists = await AnySessionActiveAsync(revokeIds);
+            }
+            catch
+            {
+                ExceptionDispatchInfo.Capture(ex).Throw();
+                throw;
+            }
+
+            if (stillActiveExists)
+                ExceptionDispatchInfo.Capture(ex).Throw();
+        }
     }
+
+    /// <summary>检查给定会话集合中是否仍存在未吊销且未过期的活跃会话。</summary>
+    protected virtual Task<bool> AnySessionActiveAsync(IReadOnlyCollection<string> sessionIds) =>
+        sessions.AsQueryable()
+            .Where(s => sessionIds.Contains(s.SessionId) && s.RevokedAt == null && s.ExpiresAt > Now)
+            .AnyAsync();
 
     /// <summary>解析应保留的并发名额;0 = 不限(Multi 且 MaxConcurrent≤0)。</summary>
     protected virtual int ResolveKeepCount(bool isMfa)
@@ -396,6 +497,118 @@ public class SessionService(
                 IdleMinutes = idleMinutes,
                 IsMfa = isMfa,
             }, ttl);
+    }
+
+    /// <inheritdoc />
+    public virtual async Task<SessionRefreshTokenBindingResult> ValidateRefreshTokenBindingAsync(
+        long expectedUserId,
+        string refreshToken,
+        string? expectedSessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (expectedUserId <= 0 || string.IsNullOrWhiteSpace(refreshToken))
+            return SessionRefreshTokenBindingResult.Invalid;
+
+        var now = Now;
+        var tokenHash = Sha256Hex(refreshToken);
+        var rt = await refreshTokens.GetFirstAsync(t => t.TokenHash == tokenHash);
+        if (rt is null
+            || rt.Status != RefreshTokenStatus.Active
+            || rt.ExpiresAt <= now
+            || rt.UserId != expectedUserId
+            || string.IsNullOrWhiteSpace(rt.SessionId))
+        {
+            return SessionRefreshTokenBindingResult.Invalid;
+        }
+
+        if (!string.IsNullOrWhiteSpace(expectedSessionId)
+            && !string.Equals(rt.SessionId, expectedSessionId, StringComparison.Ordinal))
+        {
+            return SessionRefreshTokenBindingResult.Invalid;
+        }
+
+        var session = await sessions.Db.Queryable<SysSession>()
+            .Where(s => s.SessionId == rt.SessionId)
+            .FirstAsync(cancellationToken);
+        var effectiveAbsolute = session is null
+            ? DateTime.MinValue
+            : (session.AbsoluteExpiresAt == DateTime.MinValue ? session.ExpiresAt : session.AbsoluteExpiresAt);
+        if (session is null
+            || session.UserId != expectedUserId
+            || session.RevokedAt is not null
+            || session.ExpiresAt <= now
+            || effectiveAbsolute <= now)
+        {
+            return SessionRefreshTokenBindingResult.Invalid;
+        }
+
+        if (!await IsActiveAsync(rt.SessionId))
+            return SessionRefreshTokenBindingResult.Invalid;
+
+        return SessionRefreshTokenBindingResult.Valid(rt.SessionId);
+    }
+
+    /// <inheritdoc />
+    public virtual async Task<OwnedSessionLookupResult> ResolveOwnedSessionIdAsync(
+        long expectedUserId,
+        string? refreshToken,
+        string? expectedSessionId = null,
+        bool requireUnrevoked = true,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (expectedUserId <= 0)
+            return OwnedSessionLookupResult.NotFound;
+
+        string? candidateSessionId = null;
+        if (!string.IsNullOrWhiteSpace(refreshToken))
+        {
+            var tokenHash = Sha256Hex(refreshToken);
+            var rt = await refreshTokens.AsQueryable()
+                .Where(t => t.TokenHash == tokenHash)
+                .Select(t => new { t.SessionId, t.UserId })
+                .FirstAsync(cancellationToken);
+            if (rt is not null)
+            {
+                if (rt.UserId != expectedUserId || string.IsNullOrWhiteSpace(rt.SessionId))
+                    return OwnedSessionLookupResult.NotFound;
+                if (!string.IsNullOrWhiteSpace(expectedSessionId)
+                    && !string.Equals(rt.SessionId, expectedSessionId, StringComparison.Ordinal))
+                    return OwnedSessionLookupResult.NotFound;
+                candidateSessionId = rt.SessionId;
+            }
+            else if (!string.IsNullOrWhiteSpace(expectedSessionId))
+            {
+                var sessionHasAnyRefreshToken = await refreshTokens.AsQueryable()
+                    .Where(t => t.SessionId == expectedSessionId)
+                    .AnyAsync(cancellationToken);
+                if (sessionHasAnyRefreshToken)
+                    return OwnedSessionLookupResult.NotFound;
+                candidateSessionId = expectedSessionId;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(expectedSessionId))
+        {
+            var sessionHasAnyRefreshToken = await refreshTokens.AsQueryable()
+                .Where(t => t.SessionId == expectedSessionId)
+                .AnyAsync(cancellationToken);
+            if (sessionHasAnyRefreshToken)
+                return OwnedSessionLookupResult.NotFound;
+            candidateSessionId = expectedSessionId;
+        }
+
+        if (string.IsNullOrWhiteSpace(candidateSessionId))
+            return OwnedSessionLookupResult.NotFound;
+
+        var session = await sessions.Db.Queryable<SysSession>()
+            .Where(s => s.SessionId == candidateSessionId)
+            .Select(s => new { s.SessionId, s.UserId, s.RevokedAt })
+            .FirstAsync(cancellationToken);
+        if (session is null || session.UserId != expectedUserId || (requireUnrevoked && session.RevokedAt is not null))
+            return OwnedSessionLookupResult.NotFound;
+
+        return OwnedSessionLookupResult.Found(session.SessionId);
     }
 
     private static DateTime Min(DateTime a, DateTime b) => a <= b ? a : b;

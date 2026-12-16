@@ -16,7 +16,7 @@ namespace TenonAdmin.AspNetCore;
 public class JwtTokenProvider(AdminJwtOptions options, SymmetricSecurityKey signingKey, TimeProvider time) : ITokenProvider
 {
     // JsonWebTokenHandler 是新一代无状态处理器(替代老 JwtSecurityTokenHandler),线程安全可复用
-    private static readonly JsonWebTokenHandler HANDLER = new();
+    private static readonly JsonWebTokenHandler HANDLER = new() { MapInboundClaims = false };
 
     /// <inheritdoc />
     public virtual TokenPair Create(TokenSubject subject) => Create(subject, null, null);
@@ -60,4 +60,50 @@ public class JwtTokenProvider(AdminJwtOptions options, SymmetricSecurityKey sign
     /// <summary>刷新令牌:64 字节加密随机 → Base64Url(512 位熵,不可猜测)</summary>
     protected virtual string CreateRefreshToken() =>
         Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(64));
+
+    /// <inheritdoc />
+    public virtual async Task<AccessTokenValidationResult> ValidateAccessTokenAsync(
+        string accessToken,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(accessToken))
+            return AccessTokenValidationResult.Invalid;
+
+        var validationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = options.Issuer,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = signingKey,
+            ValidateAudience = false,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30),
+            LifetimeValidator = (notBefore, expires, _, parameters) =>
+            {
+                var now = time.GetUtcNow().UtcDateTime;
+                var skew = parameters.ClockSkew;
+                if (notBefore is { } nbf && now + skew < nbf) return false;
+                if (expires is not { } exp || now - skew >= exp) return false;
+                return true;
+            },
+        };
+
+        var result = await HANDLER.ValidateTokenAsync(accessToken, validationParameters);
+        if (!result.IsValid || result.ClaimsIdentity is null)
+            return AccessTokenValidationResult.Invalid;
+
+        var identity = result.ClaimsIdentity;
+        var sub = identity.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
+        var sid = identity.FindFirst(TokenClaimNames.SESSION_ID)?.Value;
+        if (!long.TryParse(sub, out var userId) || userId <= 0 || string.IsNullOrWhiteSpace(sid))
+            return AccessTokenValidationResult.Invalid;
+
+        var account = identity.FindFirst(JwtRegisteredClaimNames.UniqueName)?.Value ?? "";
+        var isSuperAdmin = string.Equals(identity.FindFirst(TokenClaimNames.SUPER_ADMIN)?.Value, "true", StringComparison.Ordinal);
+        long? orgId = long.TryParse(identity.FindFirst(TokenClaimNames.ORG_ID)?.Value, out var parsedOrgId)
+            ? parsedOrgId
+            : null;
+        return AccessTokenValidationResult.Valid(new TokenSubject(userId, account, sid, isSuperAdmin, orgId));
+    }
 }

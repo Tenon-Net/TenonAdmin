@@ -66,7 +66,7 @@ public class WfDefinitionService(
         var modelJson = SerializeModel(input.Model ?? CreateDefaultModel());
 
         var db = definitions.Db;
-        var tran = await db.Ado.UseTranAsync(async () =>
+        return await db.ExecuteInTransactionAsync(async () =>
         {
             await EnsureUniqueNameAsync(db, name, 0);
             var def = new WfDefinition
@@ -91,10 +91,6 @@ public class WfDefinitionService(
             await db.Insertable(draft).ExecuteCommandAsync();
             return def.Id;
         });
-
-        if (!tran.IsSuccess)
-            throw tran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
-        return tran.Data;
     }
 
     /// <inheritdoc />
@@ -111,7 +107,7 @@ public class WfDefinitionService(
         var modelJson = SerializeModel(input.Model ?? CreateDefaultModel());
 
         var db = definitions.Db;
-        var tran = await db.Ado.UseTranAsync(async () =>
+        await db.ExecuteInTransactionAsync(async () =>
         {
             var def = await db.Queryable<WfDefinition>().InSingleAsync(input.Id)
                       ?? throw WorkflowErrorCode.Exception(WorkflowErrorCode.DefinitionNotFound);
@@ -145,9 +141,6 @@ public class WfDefinitionService(
                     .ExecuteCommandAsync();
             }
         });
-
-        if (!tran.IsSuccess)
-            throw tran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
     }
 
     /// <inheritdoc />
@@ -161,7 +154,7 @@ public class WfDefinitionService(
         var publishUserId = currentUser?.UserId;
         var now = timeProvider.GetLocalNow().DateTime;
 
-        var tran = await db.Ado.UseTranAsync(async () =>
+        return await db.ExecuteInTransactionAsync(async () =>
         {
             var def = await db.Queryable<WfDefinition>().InSingleAsync(id)
                       ?? throw WorkflowErrorCode.Exception(WorkflowErrorCode.DefinitionNotFound);
@@ -219,10 +212,6 @@ public class WfDefinitionService(
 
             return nextVersion;
         });
-
-        if (!tran.IsSuccess)
-            throw tran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
-        return tran.Data;
     }
 
     /// <inheritdoc />

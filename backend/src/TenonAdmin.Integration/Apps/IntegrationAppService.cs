@@ -215,11 +215,8 @@ public partial class IntegrationAppService(
     }
 
     /// <summary>在主库事务内执行(嵌套时加入外层事务)。</summary>
-    protected async Task InTransactionAsync(Func<Task> action)
-    {
-        var result = await apps.Db.Ado.UseTranAsync(action);
-        if (!result.IsSuccess) throw result.ErrorException;
-    }
+    protected Task InTransactionAsync(Func<Task> action) =>
+        apps.Db.ExecuteInTransactionAsync(action);
 
     private async Task<Dictionary<long, string>> LoadOrgNamesAsync(IEnumerable<long?> orgIds, CancellationToken cancellationToken)
     {

@@ -44,6 +44,9 @@ public class MenuService(
     /// <inheritdoc />
     public virtual async Task<IReadOnlyList<ModuleItem>> GetMyModulesAsync(long userId, bool isSuperAdmin)
     {
+        if (menus.Db.Ado.Transaction is not null)
+            return await ComputeMyModulesAsync(userId, isSuperAdmin);
+
         var gen = await cache.GetAsync<long>(CacheKeys.PortalGeneration);   // 键缺失 → 0(首代)
         var key = CacheKeys.PortalModules(userId, gen);
         var cached = await cache.GetAsync<List<ModuleItem>>(key);
@@ -92,6 +95,9 @@ public class MenuService(
     /// <inheritdoc />
     public virtual async Task<IReadOnlyList<MenuNode>> GetMyMenuTreeAsync(long userId, bool isSuperAdmin, long moduleId)
     {
+        if (menus.Db.Ado.Transaction is not null)
+            return await ComputeMyMenuTreeAsync(userId, isSuperAdmin, moduleId);
+
         var gen = await cache.GetAsync<long>(CacheKeys.PortalGeneration);
         var key = CacheKeys.PortalMenuTree(userId, moduleId, gen);
         var cached = await cache.GetAsync<List<MenuNode>>(key);
@@ -177,10 +183,11 @@ public class MenuService(
     /// <inheritdoc />
     public virtual async Task<long> CreateAsync(MenuInput input)
     {
+        menus.Db.EnsureAfterCommitSupported();
         await EnsureParentValidAsync(null, input.ParentId);
         var entity = ApplyInput(new SysMenu(), input);
         await menus.InsertAsync(entity);   // AOP 补雪花 Id/审计字段
-        await BumpPortalAsync();            // 新菜单可能改变门户模块/树 → 门户缓存整体失效
+        await menus.Db.RunAfterCommitAsync(BumpPortalAsync);            // 新菜单可能改变门户模块/树 → 门户缓存整体失效
         return entity.Id;
     }
 
@@ -189,33 +196,35 @@ public class MenuService(
     {
         if (input.Items is null || input.Items.Count == 0)
             return [];
+        menus.Db.EnsureAfterCommitSupported();
 
         // 在事务写入前通过虚方法逐个校验 ParentId（含顶级 0），保留消费方覆写 EnsureParentValidAsync 的契约。
         foreach (var pid in input.Items.Select(x => x.ParentId).Distinct())
             await EnsureParentValidAsync(null, pid);
 
         var entities = input.Items.Select(item => ApplyInput(new SysMenu(), item)).ToList();
-        var result = await menus.Db.Ado.UseTranAsync(async () =>
+        await menus.Db.ExecuteInTransactionAsync(async () =>
         {
             foreach (var entity in entities)
                 await menus.InsertAsync(entity);
         });
-        if (!result.IsSuccess) throw result.ErrorException;
 
-        await BumpPortalAsync();
+        await menus.Db.RunAfterCommitAsync(BumpPortalAsync);
         return entities.Select(e => e.Id).ToList();
     }
 
     /// <inheritdoc />
     public virtual async Task UpdateAsync(long id, MenuInput input)
     {
+        menus.Db.EnsureAfterCommitSupported();
         var entity = await menus.GetByIdAsync(id);
         AdminException.ThrowIf(entity is null, ErrorCode.MenuNotFound);
         await EnsureParentValidAsync(id, input.ParentId);
         await menus.UpdateAsync(ApplyInput(entity!, input));
         // 权限码/启用态可能已变 → 失效被授该菜单用户的权限缓存,授权改动即时生效(不等 TTL)
-        await rbac.InvalidatePermissionsByMenuAsync(id);
-        await BumpPortalAsync();   // 标题/启用/父级/所属模块变更也会改门户模块/树 → 门户缓存整体失效
+        await menus.Db.RunAfterCommitAsync(
+            () => rbac.InvalidatePermissionsByMenuAsync(id),
+            BumpPortalAsync);   // 标题/启用/父级/所属模块变更也会改门户模块/树 → 门户缓存整体失效
     }
 
     /// <summary>
@@ -245,14 +254,16 @@ public class MenuService(
     /// <inheritdoc />
     public virtual async Task DeleteAsync(long id)
     {
+        menus.Db.EnsureAfterCommitSupported();
         AdminException.ThrowIf(await menus.GetByIdAsync(id) is null, ErrorCode.MenuNotFound);
         AdminException.ThrowIf(await menus.AsQueryable().AnyAsync(m => m.ParentId == id), ErrorCode.MenuHasChildren);
         // ponytail: 不级联清 sys_role_menu——软删后该菜单被全局过滤器隐藏,其权限码不再聚合、门户不再可见,
         //           悬空关联行无害;需要物理回收再加清理任务。
         await menus.DeleteAsync(id);
         // 悬空的 sys_role_menu 仍在,故删后扇出仍能定位受影响用户,失效其权限缓存(否则最长 TTL 内仍按旧权限)
-        await rbac.InvalidatePermissionsByMenuAsync(id);
-        await BumpPortalAsync();   // 删菜单会改门户模块/树 → 门户缓存整体失效
+        await menus.Db.RunAfterCommitAsync(
+            () => rbac.InvalidatePermissionsByMenuAsync(id),
+            BumpPortalAsync);   // 删菜单会改门户模块/树 → 门户缓存整体失效
     }
 
     /// <summary>把入参写入实体;<b>ModuleId 仅顶级目录(ParentId==0)保留,子节点强制置空</b>(归属靠上溯解析,不冗余存)。</summary>

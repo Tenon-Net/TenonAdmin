@@ -486,7 +486,7 @@ public class UserService(
                 await users.Db.Deleteable<SysUserOrg>()
                     .Where(uo => uo.UserId == id && uo.OrgId == newPrimaryOrgId)
                     .ExecuteCommandAsync();
-            // ApplyUserRolesAsync 内部调用 SetUserRolesAsync/SetUserRoleAssignmentsAsync，会在事务内一并失效权限与数据范围缓存。
+            // ApplyUserRolesAsync 内部调用 SetUserRolesAsync/SetUserRoleAssignmentsAsync，会在最外层事务提交后统一失效权限与数据范围缓存。
             await ApplyUserRolesAsync(id, input.RoleIds, input.RoleAssignments, isNewUser: false);
             // 经通用更新面停用 → 也要下线其会话(否则原访问令牌到期前仍可用;刷新已被 RefreshAsync 挡)
             if (!input.Enabled) await sessions.RevokeAllForUserAsync(id);
@@ -549,16 +549,24 @@ public class UserService(
         user!.Password = hasher.Hash(password);
         user.MustChangePassword = true;   // 管理员重置:强制用户下次登录后改密(§14)
         user.LastPasswordChangeTime = Now;   // 密码过期窗口从本次重置重新起算
-        await users.UpdateAsync(user);
-        await (passwordHistory?.AppendAsync(id, user.Password) ?? Task.CompletedTask);   // 记录重置口令(策略关/未注入时空操作),使用户不能改回此口令
+        users.Db.EnsureAfterCommitSupported();
+        await users.Db.ExecuteInTransactionAsync(async () =>
+        {
+            await users.UpdateAsync(user);
+            await (passwordHistory?.AppendAsync(id, user.Password) ?? Task.CompletedTask);   // 记录重置口令(策略关/未注入时空操作),使用户不能改回此口令
 
-        // 重置密码的语义是"这个账号我不再信任现有持有者"——旧口令派生出的会话必须一并作废,
-        // 否则盗号者手里的 access/refresh 纹丝不动(refresh 不校验密码版本且滑动续期 → 可无限续命),
-        // 管理员按下的第一个按钮对攻击者实际影响为 0。与停用/删除/改角色三条 kill-switch 对齐。
-        await sessions.RevokeAllForUserAsync(id);
-        // 顺带解除登录失败锁定:锁定判定在账密校验之前(锁定期正确口令也进不来),
-        // 不清计数则"管理员重置了密码但用户仍登不上",管理员只能让用户干等锁定窗口过期。
-        await loginLock.ResetAsync(user.Account);
+            // 重置密码的语义是"这个账号我不再信任现有持有者"——旧口令派生出的会话必须在同一事务内作废,
+            // 否则盗号者手里的 access/refresh 纹丝不动(refresh 不校验密码版本且滑动续期 → 可无限续命);
+            // 吊销数据库写入失败则整体回滚用户变更；一旦物理事务提交（口令已落库且会话已吊销），
+            // 清缓存/实时通知/解除登录锁定均作为尽力提交后副作用独立执行，无论独立调用还是嵌套在外层事务中均交付明文新口令。
+            await users.Db.RunWithBestEffortAfterCommitAsync(async () =>
+            {
+                await sessions.RevokeAllForUserAsync(id);
+                // 顺带解除登录失败锁定(登记在同一事务提交后回调中，即使缓存清理或实时通知失败也会独立执行)：
+                // 锁定判定在账密校验之前(锁定期正确口令也进不来),不清计数则管理员重置后用户仍登不上。
+                await users.Db.RunAfterCommitAsync(() => loginLock.ResetAsync(user.Account));
+            });
+        });
 
         return password;   // 返回明文仅供管理员当场转达;不落日志(调用方注意脱敏)
     }
@@ -574,9 +582,14 @@ public class UserService(
         AdminException.ThrowIf(currentUser?.UserId == id, ErrorCode.CannotOperateSelf);
 
         user!.Enabled = enabled;
-        await users.UpdateAsync(user);
-        // 停用即下线其全部会话 → 原访问令牌下次请求即 401(不等自然过期);启用则不动会话
-        if (!enabled) await sessions.RevokeAllForUserAsync(id);
+        if (!enabled)
+            users.Db.EnsureAfterCommitSupported();
+        await InTransactionAsync(async () =>
+        {
+            await users.UpdateAsync(user);
+            // 停用即同事务下线其全部会话(提交后清理缓存并广播强退)→ 原访问令牌下次请求即 401;启用则不动会话
+            if (!enabled) await sessions.RevokeAllForUserAsync(id);
+        });
     }
 
     /// <summary>
@@ -606,8 +619,8 @@ public class UserService(
 
     /// <summary>
     /// 在数据库事务内执行成对写入(用户行 + 角色关联)。所有仓储共享同一 SqlSugarScope 单例,
-    /// 内层 <see cref="IRbacService.SetUserRolesAsync"/> 的写与缓存失效随本事务;失败整体回滚。
-    /// (缓存失效即便发生在最终回滚前也无害:清缓存后下次读从库回填未变数据。)
+    /// 内层 <see cref="IRbacService.SetUserRolesAsync"/> 的写随本事务提交或整体回滚；
+    /// 权限/数据范围缓存失效通过 <c>RunAfterCommitAsync</c> 延后至最外层事务提交后执行，回滚时不触发，避免并发读回填旧授权。
     /// </summary>
     protected virtual async Task ApplyUserRolesAsync(
         long userId,
@@ -745,9 +758,9 @@ public class UserService(
         await users.Db.Insertable(rows).ExecuteCommandAsync();
     }
 
-    protected virtual async Task InTransactionAsync(Func<Task> work)
+    protected virtual Task InTransactionAsync(Func<Task> work)
     {
-        var result = await users.Db.Ado.UseTranAsync(work);
-        if (!result.IsSuccess) throw result.ErrorException;
+        users.Db.EnsureAfterCommitSupported();
+        return users.Db.ExecuteInTransactionAsync(work);
     }
 }

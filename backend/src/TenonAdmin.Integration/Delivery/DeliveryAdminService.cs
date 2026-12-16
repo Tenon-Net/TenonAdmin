@@ -148,6 +148,10 @@ public class DeliveryAdminService(
     protected virtual async Task ManualQueryAsync(
         IntegrationDelivery row, IDeliveryAdapter adapter, DeliveryAdapterCapabilities capabilities, string? note, CancellationToken cancellationToken)
     {
+        if (db.Ado.Transaction is not null)
+            throw new InvalidOperationException(
+                "DeliveryAdminService.ManualQueryAsync 必须在数据库事务之外调用外部查询适配器，不能在已有外部活动事务中执行。");
+
         var started = time.GetUtcNow().UtcDateTime;
         DeliveryQueryResult result;
         try
@@ -165,7 +169,7 @@ public class DeliveryAdminService(
         var applied = await DeliveryStore.ApplyWithAttemptAsync(db, row, transition, attempt, ConflictNote, cancellationToken);
         IntegrationErrorCode.ThrowIf(transition is not null && !applied, IntegrationErrorCode.DeliveryConcurrentlyModified,
             fallbackMessage: "查询期间投递记录已变化,请刷新后查看。");
-        if (applied) await alerts.PublishAsync(row, transition!, CancellationToken.None);
+        if (applied) await db.RunAfterCommitAsync(() => alerts.PublishAsync(row, transition!, CancellationToken.None));
     }
 
     /// <summary>

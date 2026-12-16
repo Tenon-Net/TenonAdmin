@@ -96,13 +96,12 @@ public class OpenAppCredentialService(
             RotatedFromId = source.Id,
         };
 
-        var result = await credentials.Db.Ado.UseTranAsync(async () =>
+        await credentials.Db.ExecuteInTransactionAsync(async () =>
         {
             await credentials.InsertAsync(row);
             // 旧凭据在并存窗口结束时过期(已更早到期则不变);读取之后被撤销的不能再轮换,整笔回滚
             await UpdateExpiryAsync(source.Id, sourceExpiry, cancellationToken);
         });
-        if (!result.IsSuccess) throw result.ErrorException;
         return new OpenAppCredentialIssued { Credential = MapView(row, nowUtc), ApiKey = key.ApiKey };
     }
 

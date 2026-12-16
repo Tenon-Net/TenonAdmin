@@ -76,7 +76,7 @@ public class WfOutboxService(
             requestKey);
 
         var nowUtc = time.GetUtcNow().UtcDateTime;
-        var tran = await db.Ado.UseTranAsync(async () =>
+        return await db.ExecuteInTransactionAsync(async () =>
         {
             var hit = await receipts.TryBeginAsync(identity, cancellationToken);
             if (hit is not null)
@@ -111,10 +111,6 @@ public class WfOutboxService(
                 cancellationToken);
             return output;
         });
-
-        if (!tran.IsSuccess)
-            throw tran.ErrorException ?? WorkflowErrorCode.Exception(WorkflowErrorCode.OperationFailed);
-        return tran.Data!;
     }
 
     protected virtual async Task<(WfOutbox Outbox, WfNodeExecution Execution)> RequireVisibleAsync(

@@ -116,6 +116,17 @@ public class OpenAppAuthorizationService(
     public virtual async Task<OpenAppAuthorizationSnapshot> GetSnapshotAsync(OpenAppIdentity identity, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(identity);
+        if (apps.Db.Ado.Transaction is not null)
+        {
+            var txRateLimit = await apps.AsQueryable().Where(a => a.Id == identity.AppId).Select(a => a.RateLimitPerMinute).FirstAsync(cancellationToken);
+            return new OpenAppAuthorizationSnapshot(
+                identity.AppId,
+                identity.StateVersion,
+                await LoadPermissionsAsync(identity.AppId, cancellationToken),
+                await LoadScopesAsync(identity.AppId, cancellationToken),
+                txRateLimit);
+        }
+
         var key = SnapshotKey(identity.AppId, identity.StateVersion);
         var cached = await cache.GetAsync<OpenAppAuthorizationSnapshot>(key, cancellationToken);
         if (cached is not null) return cached;
@@ -167,9 +178,6 @@ public class OpenAppAuthorizationService(
     }
 
     /// <summary>在主库事务内执行(嵌套时加入外层事务)。</summary>
-    protected async Task InTransactionAsync(Func<Task> action)
-    {
-        var result = await apps.Db.Ado.UseTranAsync(action);
-        if (!result.IsSuccess) throw result.ErrorException;
-    }
+    protected Task InTransactionAsync(Func<Task> action) =>
+        apps.Db.ExecuteInTransactionAsync(action);
 }

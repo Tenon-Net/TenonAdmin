@@ -70,6 +70,8 @@ public class RoleService(IRepository<SysRole> roles, IRbacService rbac, ICurrent
             ErrorCode.RoleCodeExists);
 
         var enabledChanged = input.Enabled != role.Enabled;
+        if (enabledChanged)
+            roles.Db.EnsureAfterCommitSupported();
         role.Name = input.Name;
         role.Code = input.Code;
         role.Sort = input.Sort;
@@ -79,30 +81,30 @@ public class RoleService(IRepository<SysRole> roles, IRbacService rbac, ICurrent
         await roles.UpdateAsync(role);
 
         if (enabledChanged)
-            await rbac.InvalidateByRoleAsync(id);
+            await roles.Db.RunAfterCommitAsync(() => rbac.InvalidateByRoleAsync(id));
     }
 
     /// <inheritdoc />
     public virtual async Task DeleteAsync(long id)
     {
         EnsureSuperAdmin();   // QA36:角色定义超管专属
+        roles.Db.EnsureAfterCommitSupported();
         await GetAsync(id);
         await roles.DeleteAsync(id);
         // 软删不清关联(QA23):角色恢复后关联自动生效;真正清理在回收站 Purge。
-        // 但仍需失效受影响用户的权限/数据范围缓存,使软删后权限立即收窄。
-        await rbac.InvalidateByRoleAsync(id);
+        // 必须在最外层事务提交后再失效受影响用户的权限/数据范围缓存，避免批量删提交前并发读回填旧缓存。
+        await roles.Db.RunAfterCommitAsync(() => rbac.InvalidateByRoleAsync(id));
     }
 
     /// <inheritdoc />
     public virtual async Task DeleteBatchAsync(IReadOnlyCollection<long> ids)
     {
         if (ids.Count == 0) return;
-        var result = await roles.Db.Ado.UseTranAsync(async () =>
+        await roles.Db.ExecuteInTransactionAsync(async () =>
         {
             foreach (var id in ids)
                 await DeleteAsync(id);
         });
-        if (!result.IsSuccess) throw result.ErrorException;
     }
 
     /// <inheritdoc />
@@ -152,7 +154,8 @@ public class RoleService(IRepository<SysRole> roles, IRbacService rbac, ICurrent
         };
 
         // 角色本体、菜单授权、数据范围经由 rbac 在单事务内克隆，兼顾 IRbacService 可替换性与全回滚；不复制用户绑定
-        var result = await roles.Db.Ado.UseTranAsync(async () =>
+        roles.Db.EnsureAfterCommitSupported();
+        await roles.Db.ExecuteInTransactionAsync(async () =>
         {
             await roles.InsertAsync(clone);
             if (menuIds.Count > 0)
@@ -160,7 +163,6 @@ public class RoleService(IRepository<SysRole> roles, IRbacService rbac, ICurrent
             if (sourceScope is not null)
                 await rbac.SetRoleDataScopeAsync(clone.Id, sourceScope.ScopeType, sourceCustomOrgIds);
         });
-        if (!result.IsSuccess) throw result.ErrorException;
         return clone.Id;
     }
 

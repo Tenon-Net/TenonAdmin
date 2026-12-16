@@ -1,4 +1,5 @@
 using SqlSugar;
+using TenonAdmin.SqlSugar;
 
 namespace TenonAdmin.Integration;
 
@@ -103,7 +104,7 @@ public static class DeliveryStore
         ArgumentNullException.ThrowIfNull(seen);
         ArgumentNullException.ThrowIfNull(attempt);
         var applied = false;
-        var result = await db.Ado.UseTranAsync(async () =>
+        await db.ExecuteInTransactionAsync(async () =>
         {
             applied = transition is not null && await ApplyAsync(db, seen.Id, seen.Fence, seen.Status, transition, cancellationToken);
             if (transition is not null && !applied)
@@ -111,7 +112,6 @@ public static class DeliveryStore
             attempt.ErrorSummary = IntegrationText.Truncate(attempt.ErrorSummary, 512);
             await db.Insertable(attempt).ExecuteCommandAsync(cancellationToken);
         });
-        if (!result.IsSuccess) throw result.ErrorException;
         return applied;
     }
 }

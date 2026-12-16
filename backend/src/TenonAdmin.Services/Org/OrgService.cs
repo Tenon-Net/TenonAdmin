@@ -44,6 +44,7 @@ public class OrgService(
     /// <inheritdoc />
     public virtual async Task<long> AddAsync(OrgInput input)
     {
+        orgs.Db.EnsureAfterCommitSupported();
         // 指定父机构时，非超级管理员只能选择数据范围内的机构。
         ValidateOrgInScope(input.ParentId == 0 ? null : input.ParentId);
 
@@ -77,14 +78,15 @@ public class OrgService(
             LeaderUserId = input.LeaderUserId,
         };
         await orgs.InsertAsync(entity);
-        // 新增机构改变了祖先"本机构及以下"的子孙集 → 失效全体 scope,新机构的数据方能被相应范围用户看见
-        await rbac.InvalidateAllScopesAsync();
+        // 新增机构改变了祖先"本机构及以下"的子孙集 → 提交后失效全体 scope,新机构的数据方能被相应范围用户看见
+        await orgs.Db.RunAfterCommitAsync(() => rbac.InvalidateAllScopesAsync());
         return entity.Id;
     }
 
     /// <inheritdoc />
     public virtual async Task UpdateAsync(long id, OrgInput input)
     {
+        orgs.Db.EnsureAfterCommitSupported();
         // 指定父机构时，非超级管理员只能选择数据范围内的机构。
         ValidateOrgInScope(input.ParentId == 0 ? null : input.ParentId);
 
@@ -113,13 +115,14 @@ public class OrgService(
         entity.Enabled = input.Enabled;
         entity.LeaderUserId = input.LeaderUserId;
         await orgs.UpdateAsync(entity);
-        // 改父/改编码等结构变更可能改变"本机构及以下"解析 → 失效全体 scope
-        await rbac.InvalidateAllScopesAsync();
+        // 改父/改编码等结构变更可能改变"本机构及以下"解析 → 提交后失效全体 scope
+        await orgs.Db.RunAfterCommitAsync(() => rbac.InvalidateAllScopesAsync());
     }
 
     /// <inheritdoc />
     public virtual async Task DeleteAsync(long id)
     {
+        orgs.Db.EnsureAfterCommitSupported();
         // 非超级管理员只能删除数据范围内的机构。
         ValidateOrgInScope(id);
 
@@ -139,13 +142,14 @@ public class OrgService(
             AdminException.ThrowIf(hasPrimary, ErrorCode.OrgHasUsers);
         }
         await orgs.DeleteAsync(id);
-        // 删除机构改变了相关"本机构及以下"子孙集 → 失效全体 scope
-        await rbac.InvalidateAllScopesAsync();
+        // 删除机构改变了相关"本机构及以下"子孙集 → 提交后失效全体 scope
+        await orgs.Db.RunAfterCommitAsync(() => rbac.InvalidateAllScopesAsync());
     }
 
     /// <inheritdoc />
     public virtual async Task<long> CopyAsync(long id, string? newName = null)
     {
+        orgs.Db.EnsureAfterCommitSupported();
         var all = await orgs.AsQueryable().ToListAsync();   // 平铺(软删已被全局过滤器排除)
         var source = all.FirstOrDefault(o => o.Id == id);
         AdminException.ThrowIf(source is null, ErrorCode.OrgNotFound);
@@ -162,7 +166,7 @@ public class OrgService(
         queue.Enqueue(source!);
 
         // 整支克隆包一个事务:任一步失败整体回滚,不留半棵克隆树
-        var result = await orgs.Db.Ado.UseTranAsync(async () =>
+        await orgs.Db.ExecuteInTransactionAsync(async () =>
         {
             while (queue.Count > 0)
             {
@@ -184,8 +188,7 @@ public class OrgService(
                     foreach (var kid in kids) queue.Enqueue(kid);
             }
         });
-        if (!result.IsSuccess) throw result.ErrorException;
-        await rbac.InvalidateAllScopesAsync();   // 新增子树改变"本机构及以下"子孙集 → 失效全体 scope
+        await orgs.Db.RunAfterCommitAsync(rbac.InvalidateAllScopesAsync);   // 新增子树改变"本机构及以下"子孙集 → 提交后失效全体 scope
         return idMap[id];
     }
 

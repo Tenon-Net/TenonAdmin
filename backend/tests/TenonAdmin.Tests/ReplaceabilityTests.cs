@@ -104,6 +104,7 @@ public class ReplaceabilityTests
         services.AddSingleton(new AdminJobsOptions());
         services.AddSingleton<IPasswordHasher, FakeHasher>();
         services.AddScoped<IAuthService, FakeAuthService>();
+        services.AddScoped<IExternalAuthTicketService, FakeExternalAuthTicketService>();
         services.AddScoped<IFileService, FakeFileService>();
         services.AddScoped<IPermissionInsightService, FakePermissionInsightService>();
 
@@ -116,6 +117,7 @@ public class ReplaceabilityTests
         Assert.IsType<FakeHasher>(sp.GetRequiredService<IPasswordHasher>());
         await using var scope = sp.CreateAsyncScope();
         Assert.IsType<FakeAuthService>(scope.ServiceProvider.GetRequiredService<IAuthService>());
+        Assert.IsType<FakeExternalAuthTicketService>(scope.ServiceProvider.GetRequiredService<IExternalAuthTicketService>());
         Assert.IsType<FakeFileService>(scope.ServiceProvider.GetRequiredService<IFileService>());
         Assert.IsType<FakePermissionInsightService>(scope.ServiceProvider.GetRequiredService<IPermissionInsightService>());
     }
@@ -424,6 +426,15 @@ public class ReplaceabilityTests
         public Task<LoginOutput> LoginByExternalIdentityAsync(Core.ExternalIdentity identity, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<LoginOutput> RefreshAsync(RefreshInput input) => throw new NotSupportedException();
         public Task LogoutAsync(string sessionId) => Task.CompletedTask;
+    }
+
+    private sealed class FakeExternalAuthTicketService : IExternalAuthTicketService
+    {
+        public Task<string> IssueAsync(string provider, LoginOutput output, TimeSpan ttl, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<LoginOutput> ExchangeAsync(string ticket, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 
     /// <summary>QA29: 用户自定义文件服务(证明 IFileService TryAdd 可替换)</summary>

@@ -98,7 +98,7 @@ public class RecycleBinController(
     private async Task<int> RestoreJobAsync(long id)
     {
         var rows = 0;
-        var tran = await db.Ado.UseTranAsync(async () =>
+        await db.ExecuteInTransactionAsync(async () =>
         {
             rows = await Repo<SysJob>().RestoreAsync(id);
             if (rows > 0)
@@ -107,7 +107,6 @@ public class RecycleBinController(
                     .Where(j => j.Id == id)
                     .ExecuteCommandAsync();
         });
-        if (!tran.IsSuccess) throw tran.ErrorException;
         return rows;
     }
 

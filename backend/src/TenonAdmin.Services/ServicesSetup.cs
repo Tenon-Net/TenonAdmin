@@ -140,6 +140,8 @@ public static class ServicesSetup
 
         // 外部登录 / SSO 绑定(批次 D):sys_user_external 增删查 + 运营配置读取(启用/未绑定策略/开户默认角色·机构)
         services.TryAddScoped<ISysUserExternalService, SysUserExternalService>();
+        // 外部登录一次性票据服务:封装签发、消费与兑换前状态/策略复核(消费方单点拦截入口)
+        services.TryAddScoped<IExternalAuthTicketService, ExternalAuthTicketService>();
 
         // 组织模块(§4,T2):用户 / 机构(树)/ 职位 —— Scoped,与仓储一致
         services.TryAddScoped<IUserService, UserService>();

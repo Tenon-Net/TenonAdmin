@@ -39,12 +39,10 @@ internal static class WfHistorySequence
     public static async Task WriteSystemRowAsync(ISqlSugarClient db, WfHistory row, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var tran = await db.Ado.UseTranAsync(async () =>
+        await db.ExecuteInTransactionAsync(async () =>
         {
             row.Sequence = await NextAsync(db, row.InstanceId);
             await db.Insertable(row).ExecuteCommandAsync();
         });
-        if (!tran.IsSuccess)
-            throw tran.ErrorException!;
     }
 }

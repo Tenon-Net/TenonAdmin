@@ -26,6 +26,13 @@ public class DataScopeProvider(
     /// <inheritdoc />
     public virtual async Task<DataScopeResult> ResolveAsync(long userId, CancellationToken cancellationToken = default)
     {
+        if (users.Db.Ado.Transaction is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // 事务内直查当前事务视图，不读写共享缓存，避免读到旧缓存或将未提交变更回填共享缓存（回滚后污染后续请求）。
+            return await ComputeAsync(userId);
+        }
+
         var key = CacheKeys.UserDataScope(userId);
         var cached = await cache.GetAsync<DataScopeResult>(key, cancellationToken);
         if (cached is not null) return cached;
