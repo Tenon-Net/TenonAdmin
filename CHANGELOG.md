@@ -16,6 +16,21 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 <!-- #region releases -->
 ## Unreleased
 
+## 0.8.6 - 2026-12-16
+
+### Added
+
+- `SysFile`、`FileUploadInput`、`ChunkInitInput`、`ChunkCompleteInput` 与 `/api/v1/sys/file/upload` 新增可空 `CorrelationId`（长度上限 64）；`PersistAsync` 与秒传引用行创建时随 `sys_file` 插入同一语句原子落库，CodeFirst 经 `ISchemaInitializer` / `SysFileSchemaInitializer` 自动补充过滤唯一索引 `uk_sys_file_correlation_id`（`WHERE CorrelationId IS NOT NULL AND IsDelete = 0`，兼容 SQLite / SQL Server / PostgreSQL / MySQL 8.0.13+）。传入非空 `CorrelationId` 时始终新建独立引用行，不返回旧文件记录；`IFileAccessGuard` 可直接读取 `SysFile.CorrelationId`。
+- 新增可选存储枚举扩展点 `IEnumerableFileStorage`（`LocalFileStorage` 默认实现）及 `AdminUploadOptions.EnableOrphanGc`（默认 `false` 显式开启）/`GcOrphanGraceHours`（默认 `24`）；开启后 `FileGcService` 仅清扫 `yyyyMMdd/` 上传分桶内超宽限期且无任何 `sys_file` 记录（含软删）的孤儿物理文件，并通过在途路径追踪保护“先过期、后落库”的慢上传不被误删。
+- 新增错误码 `ErrorCode.FileCorrelationIdInvalid`（44008）与 `ErrorCode.FileCorrelationIdDuplicate`（44009），同步补齐 Vue / React 双前端中英文文案与 OpenAPI `schema.d.ts`。
+
+### Fixed
+
+- `FileService.UploadAsync` 落盘时计算小写十六进制 SHA-256 并写入 `SysFile.Hash`（与分片上传格式一致），不可回退流单遍流式计算，可回退流保留 `CanSeek` 以兼容 S3 等替换存储。
+- `FileService.PersistAsync` 在 `IFileStorage.SaveAsync` 成功后若 `InsertAsync` 抛异常，尽力按存储返回的实际路径调用 `IFileStorage.DeleteAsync` 清理刚落盘的文件，再重抛原异常（确认属 `CorrelationId` 唯一冲突时转为 `FileCorrelationIdDuplicate`）。
+
+[公开接口清单与升级示例](https://github.com/Tenon-Net/TenonAdmin/blob/main/docs/upgrades/0.8.6.md)
+
 ## 0.8.5 - 2026-12-14
 
 ### Added
