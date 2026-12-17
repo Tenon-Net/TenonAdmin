@@ -203,6 +203,9 @@ public static class ServicesSetup
         // 工作台首页统计(§4):四个计数 + 近 7 日登录趋势,每步一个 virtual 方法可单独覆写
         services.TryAddScoped<IDashboardService, DashboardService>();
 
+        // 全局回收站:分页/恢复(引用一致性+策略钩子+提交后缓存失效)/彻底删除(软删态校验+内置保护+策略钩子+关联清理)
+        services.TryAddScoped<IRecycleBinService, RecycleBinService>();
+
         // 种子:多实现集合,TryAddEnumerable 按实现类型防重
         services.TryAddEnumerable(ServiceDescriptor.Transient<ISeedData, SuperAdminSeed>());
         services.TryAddEnumerable(ServiceDescriptor.Transient<ISeedData, DefaultRoleSeed>());

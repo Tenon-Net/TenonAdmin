@@ -107,6 +107,7 @@ public class ReplaceabilityTests
         services.AddScoped<IExternalAuthTicketService, FakeExternalAuthTicketService>();
         services.AddScoped<IFileService, FakeFileService>();
         services.AddScoped<IPermissionInsightService, FakePermissionInsightService>();
+        services.AddScoped<IRecycleBinService, FakeRecycleBinService>();
 
         var dbOptions = new AdminDatabaseOptions { DbType = "Sqlite", ConnectionString = "DataSource=:memory:" };
         services.AddSingleton(dbOptions);
@@ -120,6 +121,7 @@ public class ReplaceabilityTests
         Assert.IsType<FakeExternalAuthTicketService>(scope.ServiceProvider.GetRequiredService<IExternalAuthTicketService>());
         Assert.IsType<FakeFileService>(scope.ServiceProvider.GetRequiredService<IFileService>());
         Assert.IsType<FakePermissionInsightService>(scope.ServiceProvider.GetRequiredService<IPermissionInsightService>());
+        Assert.IsType<FakeRecycleBinService>(scope.ServiceProvider.GetRequiredService<IRecycleBinService>());
     }
 
     /// <summary>消费者自己的 IAdminJob(TestHost 的 SampleJob)必须被默认解析器认得,并出现在处理器清单里。</summary>
@@ -458,5 +460,16 @@ public class ReplaceabilityTests
         public Task<UserPermissionTrace> InspectUserAsync(long userId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<RolePermissionTrace> InspectRoleAsync(long roleId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<MenuPermissionTrace> InspectMenuAsync(long menuId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    /// <summary>用户自定义回收站服务(证明 IRecycleBinService TryAdd 可前置替换)</summary>
+    private sealed class FakeRecycleBinService : IRecycleBinService
+    {
+        public Task<PagedList<RecycleBinItem>> PageAsync(string type, RecycleBinPageInput input, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task RestoreAsync(string type, long id, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task PurgeAsync(string type, long id, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }
