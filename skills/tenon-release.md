@@ -2,11 +2,11 @@
 
 **仅用于 TenonAdmin（榫卯）本仓。** 前后端同仓、**同版本号一起发**。本 skill 是 agent 可执行的发布流程；操作细节与「为什么」见 [`docs/releasing.md`](../docs/releasing.md)（人类 runbook，环境侧真源）。
 
-**节奏**：开发在 `dev`，发布在 `main`。先合 `dev` → `main`，再在 **`main` 上**打 `v*` tag。推 tag 触发 `backend-release`，全绿才推 nuget.org。**推 tag = 不可逆发包闸门已扣下**（nuget 只能 unlist）。
+**节奏**：开发在 `dev`，发布在 `main`。先合 `dev` → `main`，再在 **`main` 上**打 `v*` tag。推 tag 触发 `backend-release`，全绿才推 nuget.org。推送标签会触发不可逆的发包流程，已发布的 NuGet 包只能取消列出。
 
 **发行版同步**：每次发布都要完成 GitHub 与 Gitee 的发行版核验。Gitee 的代码、标签同步与发行版记录分别检查；目前 `backend-release` 只创建 GitHub Release，Gitee 发行版需要按[操作文档](../docs/releasing.md#四github-与-gitee-发行版同步)另行创建或更新。
 
-**本 skill 不代用户拍板版本号、不代推 tag。** 每到不可逆步，先陈述现状并请用户确认后再执行。
+**版本号由用户决定。** 准备发布不授权提交、推送、合并或对外发布。合并与推送标签分别核对权限。只有用户在当次发布中明确授权向指定仓库和远端推送指定版本的标签，助手才可按 §2.3 执行。发布前验收未通过时先处理缺口。
 
 ---
 
@@ -118,7 +118,7 @@ if ($LASTEXITCODE -ne 0) { throw '.NET tests failed' }
 
 **完成标准**：lint + 测试 + build（含 dotnet test）全部 exit 0。任一步红则停，修在 `$source`，不进入第二节。
 
-### 1.4 提交准备提交
+### 1.4 提交发布准备改动（需明确授权）
 
 ```text
 chore(release): prepare X.Y.Z — changelog + frontend/site version bumps
@@ -130,7 +130,7 @@ chore(release): prepare X.Y.Z — changelog + frontend/site version bumps
 
 ## 2. 发布（不可逆：合 main + 打 tag）
 
-### 2.1 推 dev 与快进检查
+### 2.1 推送已授权的源分支与快进检查
 
 ```powershell
 git fetch origin
@@ -148,7 +148,7 @@ if ($LASTEXITCODE -eq 0) { Write-Host '可 ff' } else { Write-Host '有分叉，
 1. `main` 快进（或合并）到含准备提交的 `$source`
 2. `git push origin main`
 
-用户同意后再跑。此处绝不重置或强推本地 `main`；本地 `main` 与远端不一致时停下，查明未推送提交的归属后再继续。PowerShell：
+用户同意后再跑。为保护本地提交，不重置或强推 `main`；本地 `main` 与远端不一致时停下，查明未推送提交的归属后再继续。PowerShell：
 
 ```powershell
 git fetch origin
@@ -166,31 +166,38 @@ git push origin main
 
 **完成标准**：`origin/main` 的 tip 含 `chore(release): prepare X.Y.Z`。
 
-### 2.3 打 tag 并推（需用户二次确认）
+### 2.3 创建并推送发布标签
 
-再次 `git fetch origin`，并确认 `HEAD`、`main`、`origin/main` 是**同一 SHA**；只作为 `origin/main` 的祖先并不足够，可能会把 tag 打在过期提交上。
+合并后、推送前再次核对本次授权中的**仓库、版本、远端**和实际目标。确认用户已明确允许推送该标签并知悉会触发 NuGet 发布。授权已覆盖这些内容时无需重复询问。仅同意合并、以往授权或命令示例都不构成推送授权。缺失或目标变化时，完成本地核验后只确认未决部分。
+
+以下示例使用 `origin` 和 `vX.Y.Z`。执行时使用本次指定的远端和版本，并检查所有实际推送地址均属于获准仓库。不要输出含凭证的地址。
+
+核对 `HEAD`、`main` 和授权远端最新的 `main` 指向同一提交。已有同名标签时先检查本地和远端目标，避免覆盖、误推旧标签或重复触发。
 
 ```powershell
 git fetch origin
+if ($LASTEXITCODE -ne 0) { throw 'Failed to refresh origin.' }
 $head = git rev-parse HEAD
 $main = git rev-parse main
 $originMain = git rev-parse origin/main
-if (($head -ne $main) -or ($head -ne $originMain)) {
+if (-not $head -or -not $main -or -not $originMain -or ($head -ne $main) -or ($head -ne $originMain)) {
   throw 'Tag target is not the current origin/main tip.'
 }
-git tag vX.Y.Z
-git push origin vX.Y.Z
+git tag vX.Y.Z $head
+if ($LASTEXITCODE -ne 0) { throw 'Tag creation failed. Inspect existing refs before retrying.' }
+git push origin refs/tags/vX.Y.Z:refs/tags/vX.Y.Z
+if ($LASTEXITCODE -ne 0) { throw 'Check the remote tag and release status before retrying.' }
 ```
 
-**完成标准**：`origin` 上存在 `vX.Y.Z`；获取对应 `backend-release` run ID 后可执行 `gh run watch <run-id> --exit-status`。
+在获准远端核实 `vX.Y.Z` 指向已核验的提交，并记录对应的 `backend-release` run ID。可用 `gh run watch <run-id> --exit-status` 跟踪。
 
-> 闸门：tag 必须在 `main` 上，否则 workflow 直接拒。推错 tag 且尚未发包成功时，可 `git tag -d vX.Y.Z` 与 `git push origin :refs/tags/vX.Y.Z` 撤回后重来。
+> 若标签错误或推送结果不明，先查远端、工作流与包状态。删除、覆盖或重打标签必须另获明确授权。删除标签无法撤销已发布的包。
 
 ---
 
 ## 3. 发布后
 
-1. **盯 CI**：获取这次 `backend-release` 的 run ID 后执行 `gh run watch <run-id> --exit-status`，或在 Actions 页面等它完成。`verify`（build + test + template smoke + openapi）全绿才 `pack-push`。红了**不发包**——在 `$source` 修，删 tag 重打。
+1. **盯 CI**：获取这次 `backend-release` 的 run ID 后执行 `gh run watch <run-id> --exit-status`，或在 Actions 页面等它完成。`verify`（build + test + template smoke + openapi）全绿才 `pack-push`。验证失败时不发包，在 `$source` 修复。标签处理按 §2.3 的授权边界执行。
 2. **GitHub Release 说明**：`gh release create --generate-notes` 只看已合并 PR，本仓常见「直推 dev」会漏功能。按[发布后操作](../docs/releasing.md#三发布后)提取已发布 tag 中 CHANGELOG 的对应段，确认读取成功且正文非空后更新 GitHub Release，核验后再同步 Gitee。
 3. **Gitee 发行版**：按[操作文档](../docs/releasing.md#四github-与-gitee-发行版同步)核对 `tenon-net/TenonAdmin`。先等仓库同步并确认两边 tag 指向同一提交，再创建缺失发行版或更新已有记录；标题、正文和正式版/预发布状态与核验后的 GitHub Release 一致。更新后从 API 回读，并检查公开发行版页面。标签缺失或提交不一致时，先修复 Gitee 仓库同步；发行版同步失败时，只补齐该记录并报告缺口。
 4. **文档站**：准备提交若改了 `site/**`（**必须含导航徽章**），合 `main` 会触发 `docs.yml`。获取这次 `docs.yml` 的 run ID 后执行 `gh run watch <run-id> --exit-status`，确认 lint/build/deploy 绿。若徽章是事后补提，也要单独确认这一 run 绿。
@@ -200,11 +207,9 @@ git push origin vX.Y.Z
 
 ---
 
-## 禁区与提醒
+## 发布核对
 
-- **不要在 `$source` 上打发布 tag 并推**（workflow 会拒，但浪费时间）。
-- **不要只 bump 一个前端**；Vue / React / lockfile / **文档站中英徽章** 必须一起改（四处齐）。
-- **不要漏 `site/.vitepress/config.ts`**——站顶版本号靠它，不是 `web/package.json`。
-- **不要**在本地 `dotnet nuget push` 旁路 CI。
-- 版本与「发了什么」的真源：tag + `CHANGELOG.md`，不是 GitHub Release 自动草稿。
-- 更多闸门说明见 `docs/releasing.md` 与 `CHANGELOG.md` 文首。
+- 发布标签指向已核验的 `main` 最新提交。
+- Vue、React、锁文件及 `site/.vitepress/config.ts` 的中英导航徽章与目标版本一致。
+- NuGet 通过 CI 发布，不在本地运行 `dotnet nuget push` 绕过检查。
+- 发布内容以标签和 `CHANGELOG.md` 为准，详见 `docs/releasing.md` 与 `CHANGELOG.md` 文首。

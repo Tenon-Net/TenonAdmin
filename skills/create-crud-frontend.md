@@ -6,13 +6,11 @@
 
 产出为 Types、API、页面与中英 i18n；系统模块修改共享文件，业务模块按下表新建独立文件。
 
-开始实现前，按 [AGENTS.md：Vue 开发规范](../AGENTS.md#vue-开发规范) 加载基础与相关专项技能。下方示例用于说明项目接入方式，Vue 写法与组件边界遵循该规范。
+示例展示项目接入方式。Vue 写法与组件边界遵循 [Vue 开发规范](../AGENTS.md#vue-开发规范)，按本次改动选择参考文档和专项技能。
 
 ## 第一步：确定模式
 
-**这一步决定后面每个产出写进哪个文件，选错会给消费者制造永久合并冲突。**
-
-消费者是 fork 本仓库、在 `web/` 上长自己的业务的（见文档站 `guide/sync-fork`）。冲突只在**双方都改同一个文件**时发生，而 `types/api.ts`(28 次改动)、`api/index.ts`(34)、`locales/zh-CN.ts`(52) 恰是 `web/src` 里 churn 最高的几个文件。所以：
+消费者在 `web/` 中扩展业务时单独建文件，避免与上游内核升级发生合并冲突（见文档站 `guide/sync-fork`）。
 
 | 产出 | 系统模块（内核维护者） | 业务模块（消费者二开） |
 |---|---|---|
@@ -23,19 +21,13 @@
 
 两种模式下页面代码本身完全一样，只是 import 来源不同（`@/api` → `@/api/<域>`，`@/types/api` → `@/types/<模块>`）。
 
-**业务模块模式的自检**：做完跑 `git status`，`api/index.ts`、`types/api.ts`、`locales/zh-CN.ts`、`locales/en-US.ts` **必须一个都没被修改**。有的话就是放错了文件。
+对照改动前的工作区，确认本次业务模块未改动 `api/index.ts`、`types/api.ts`、`locales/zh-CN.ts` 和 `locales/en-US.ts`。保留用户已有改动。
 
 下面的模板按**系统模块**写。业务模块照上表换文件即可，代码形态不变。
 
-## 前置步骤
+## API 类型
 
-确保后端已启动，然后重新生成 API 类型：
-
-```bash
-cd web && npm run gen:api
-```
-
-这会更新 `web/src/api/schema.d.ts`，让 `openapi-fetch` 的 `client` 获得新端点的类型。
+`openapi-fetch` 使用 `web/src/api/schema.d.ts`。现有类型匹配目标接口时直接复用。端点缺失或契约变化时，按[接口契约](new-module.md#接口契约)核对 OpenAPI 并生成类型。
 
 ---
 

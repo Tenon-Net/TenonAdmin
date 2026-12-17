@@ -394,13 +394,13 @@ public virtual async Task DeleteAsync(long id)
 
 ## 检查清单
 
-在拥有这些改动的 solution 中运行 build 与测试。内核系统模块使用：
+在改动所属的解决方案中构建并验证受影响行为。内核系统模块可用以下命令，将过滤条件换成实际测试类并确认命中用例。跨包或共享契约变更再扩大验证范围。
 
 ```bash
 dotnet build backend/TenonAdmin.slnx -c Release
-dotnet test backend/TenonAdmin.slnx
+dotnet test backend/TenonAdmin.slnx -c Release --filter "FullyQualifiedName~<ChangedTestClass>"
 ```
 
 消费者业务模块改用自己的 solution/project；内核仓的测试不会加载消费者程序集。
 
-后端启动后，用 `/openapi/v1.json` 确认新端点已暴露，然后在所用的前端模板里执行 `npm run gen:api` 重新生成 `schema.d.ts`（`web/` 与 `web-react/` 各有同名脚本，刷你在用的那套即可）。
+后端启动后，用 `/openapi/v1.json` 确认新端点已暴露，消费者在所用模板中执行 `npm run gen:api` 生成 `schema.d.ts`。内核 OpenAPI 契约变化时保护本地改动，运行 `node scripts/check-contract-drift.mjs` 检查两套模板。

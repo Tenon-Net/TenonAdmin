@@ -8,9 +8,7 @@
 
 ## 第一步:确定模式
 
-**这一步决定后面每个产出写进哪个文件,选错会给消费者制造永久合并冲突。**
-
-消费者是 fork/degit `web-react/`、在上面长自己业务的。冲突只在**双方都改同一个文件**时发生,而 `types/api.ts`、`api/index.ts`、`locales/zh-CN.ts`/`en-US.ts` 是上游自留地、改动频繁。所以:
+消费者在独立获取的 `web-react/` 中扩展业务时单独建文件，避免与上游内核升级发生合并冲突。
 
 | 产出 | 系统模块(内核维护者) | 业务模块(消费者二开) |
 |---|---|---|
@@ -23,19 +21,13 @@
 
 `api/index.ts` 里 `unwrap`/`pageParams`/`toPage`/`ApiError` 这几个 export 站内并非到处都直接调用,但**是消费者写自己 API 模块的接缝**,别当"未使用导出"清掉。
 
-**业务模块模式的自检**:做完跑 `git status`,`api/index.ts`、`types/api.ts`、`locales/zh-CN.ts`、`locales/en-US.ts` **必须一个都没被修改**。有的话就是放错了文件。
+对照改动前的工作区，确认本次业务模块未改动 `api/index.ts`、`types/api.ts`、`locales/zh-CN.ts` 和 `locales/en-US.ts`。保留用户已有改动。
 
 下面的模板按**系统模块**写,以真实存在的岗位管理(`SysPosition`/`positionApi`/`system/position`)为例。业务模块照上表换文件即可,代码形态不变。
 
-## 前置步骤
+## API 类型
 
-确保后端已启动,然后重新生成 API 类型:
-
-```bash
-cd web-react && npm run gen:api
-```
-
-这会更新 `web-react/src/api/schema.d.ts`,让 `openapi-fetch` 的 `client` 获得新端点的类型。
+`openapi-fetch` 使用 `web-react/src/api/schema.d.ts`。现有类型匹配目标接口时直接复用。端点缺失或契约变化时，按[接口契约](new-module.md#接口契约)核对 OpenAPI 并生成类型。
 
 ---
 
@@ -180,7 +172,7 @@ MsgKey 与后端 `ErrorCode` 的 `[MsgKey("error.position.notFound")]` 严格对
 
 ## 容易忽略的点
 
-### 1. antd v6 改名 props——写前必查
+### 1. antd v6 属性变更
 
 antd 6 相对 5 有一批静默改名的 props,`tsc` 不会报错(旧名多半仍能编译,只是不生效或行为变了),常见的:
 
@@ -188,11 +180,11 @@ antd 6 相对 5 有一批静默改名的 props,`tsc` 不会报错(旧名多半�
 - `Tag` 默认 `variant="filled"` 即无边框,不要再写废弃的 `bordered`
 - `Modal.styles.body` 取代 `bodyStyle`
 
-写含 antd 组件的代码前先跑离线 CLI 核对:`antd info <Component> --version 6.x`(必要时 `antd demo <Component>`),别凭记忆写。
+新增或修改组件属性时，用当前安装版本的类型和实现或对应版本文档核对 API。已有离线 CLI 时可用 `antd info <Component> --version 6.x`。涉及属性迁移时验证实际交互或样式。
 
 ### 2. zustand selector 必须返回原始值或稳定引用
 
-`useHasPerm`、`useDictOptions`、`useAppStore(s => ...)` 这类 selector 一旦返回**新对象或新闭包**,每次渲染都判定"变了"从而重渲染,组件树会**无限重渲染**。永远只选原始值(`s.enabled`)或已经稳定的引用,不要在 selector 里 `{ ...s }` 或 `s.list.map(...)`。
+`useHasPerm`、`useDictOptions`、`useAppStore(s => ...)` 等 selector 应返回原始值（如 `s.enabled`）或稳定引用。在 selector 内创建新对象、闭包或数组（如 `{ ...s }`、`s.list.map(...)`）会使引用持续变化，可能触发循环渲染。
 
 ### 3. `<Can code="VERB:/api/v1/...">` 权限码即规范化路由
 

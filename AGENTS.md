@@ -20,7 +20,7 @@ TenonAdmin（榫卯）是以 NuGet 包分发的 .NET 10 后台内核，核心卖
 | 任务范围 | 按需参考 |
 | --- | --- |
 | 后端服务、DI、鉴权、数据库、缓存与启动装配 | [后端架构参考](docs/agents/repository-reference.md#backend-architecture)、[代码规范](docs/coding-standards.md) 及相关测试/调用方 |
-| Vue（`web/`）开发、调试、测试与审查 | 先按下方「Vue 开发规范」加载技能，再查 [web/COMPONENTS.md](web/COMPONENTS.md)、[web/DESIGN.md](web/DESIGN.md)、[Vue 架构](docs/agents/repository-reference.md#frontend-architecture-web) |
+| Vue（`web/`）开发、调试、测试与审查 | 按下方「Vue 开发规范」选取相关技能，按需参考 [web/COMPONENTS.md](web/COMPONENTS.md)、[web/DESIGN.md](web/DESIGN.md)、[Vue 架构](docs/agents/repository-reference.md#frontend-architecture-web) |
 | React（`web-react/`）页面、组件与测试 | [web-react/COMPONENTS.md](web-react/COMPONENTS.md)、[React 架构](docs/agents/repository-reference.md#frontend-architecture-web-react)（稳定 zustand selector、Ant Design 6 API） |
 | 新增模块、实体、CRUD、定时任务、导入导出、第三方集成、替换服务 | [skills/README.md](skills/README.md) 索引；完整模块从 [new-module](skills/new-module.md) 进入，第三方集成见 [wire-integration](skills/wire-integration.md) |
 | 工作流卫星包（`TenonAdmin.Workflow`） | [docs/workflow/README.md](docs/workflow/README.md) 及 [CONTEXT.md](CONTEXT.md)「工作流」 |
@@ -33,10 +33,14 @@ TenonAdmin（榫卯）是以 NuGet 包分发的 .NET 10 后台内核，核心卖
 
 ## Vue 开发规范
 
-`web/` 采用 `.agents/skills/` 中安装的 [vuejs-ai/skills](https://github.com/vuejs-ai/skills)（Claude Code 经 `.claude/skills/` 软链共享同一真源）。所有新增或修改的 Vue 开发、调试、测试与审查任务，先读取 [vue-best-practices](.agents/skills/vue-best-practices/SKILL.md) 及其要求的核心参考文档，再按涉及面加载专项技能：
+`web/` 采用 [vuejs-ai/skills](https://github.com/vuejs-ai/skills)，Claude Code 通过 `.claude/skills/` 软链共享。新增、修改或审查 Vue 行为与结构时，用 [vue-best-practices](.agents/skills/vue-best-practices/SKILL.md) 定位涉及的主题。下表列出常用入口，读过的内容无需重复加载。只改文案或样式时按需核对 i18n、设计令牌与组件规范。
 
-| 涉及内容 | 专项技能 |
+| 涉及内容 | 参考文档或专项技能 |
 | --- | --- |
+| 状态、计算属性或侦听器 | [响应式](.agents/skills/vue-best-practices/references/reactivity.md) |
+| 单文件组件结构或模板绑定 | [单文件组件](.agents/skills/vue-best-practices/references/sfc.md) |
+| 组件间传值、事件或双向绑定 | [组件数据流](.agents/skills/vue-best-practices/references/component-data-flow.md) |
+| 提取或修改组合函数 | [组合函数](.agents/skills/vue-best-practices/references/composables.md) |
 | Vue Router、导航守卫、路由生命周期 | [vue-router-best-practices](.agents/skills/vue-router-best-practices/SKILL.md) |
 | Pinia、Store、共享状态 | [vue-pinia-best-practices](.agents/skills/vue-pinia-best-practices/SKILL.md) |
 | Vue 组件测试、E2E 测试 | [vue-testing-best-practices](.agents/skills/vue-testing-best-practices/SKILL.md) |
@@ -79,7 +83,7 @@ Complete authorized work autonomously through implementation and verification. R
 
 <!-- OMX:GUIDANCE:OPERATING:START -->
 - Default workflow: understand → execute → verify → report. A request to build or fix includes doing the work; an analysis or review request stays read-only unless changes are also requested.
-- User instructions take precedence over skill guidelines, within system/developer and runtime permission boundaries. Preserve existing authorization and unrelated worktree changes.
+- 在系统、开发者和运行时权限边界内，用户当前的明确指令优先于技能里的指令。保留已有授权和无关工作区改动。保护密钥与凭证。涉及敏感凭证的操作、删除、付款、对外发布或不可逆操作前，确认用户已明确授权相应对象和范围。
 - Give a short initial update and meaningful progress updates. Lead the final answer with the result, relevant validation, and remaining gaps; use concise prose and formatting only where useful.
 - Prepare all authorized, reversible work before a required approval. If a skill blocks progress, link the exact instruction, explain why it applies, and finish independent work first.
 - Incorporate newer user messages into the active task, preserving completed work and earlier non-conflicting requirements.
@@ -90,7 +94,7 @@ Complete authorized work autonomously through implementation and verification. R
 
 Load the selected `SKILL.md` before applying it, then only the references needed for the current branch. Project recipes are indexed in [skills/README.md](skills/README.md); OMX skills live in `.codex/skills/`. Role TOMLs are not skills.
 
-Explicit `$name` invocations run left-to-right and override implicit routing. Hook-injected routing is authoritative for the turn; otherwise match the user's intent to skill descriptions. Mentioning a workflow while discussing or editing it is not an instruction to execute that workflow.
+Explicit `$name` invocations run left-to-right and override implicit routing. Use hook routing within the authorized task and runtime gates. Resolve keyword ambiguity from the user’s intent. Mentioning a workflow while discussing or editing it is not an instruction to execute that workflow.
 
 | Request | Workflow |
 | --- | --- |
@@ -120,7 +124,7 @@ Delegate bounded, independent work when it improves throughput or confidence; co
 <!-- OMX:GUIDANCE:SPECIALIST-ROUTING:END -->
 
 <!-- OMX:MODELS:START -->
-Model and reasoning settings belong in `.codex/config.toml` and `.codex/agents/*.toml`, not a duplicated capability table. Preserve the selected model and specialist cost/quality roles; increase reasoning only when task complexity or failed validation justifies it.
+主模型默认继承用户配置。角色模型和推理档位以 `.codex/agents/*.toml` 为准，轻量定位与复杂实现、评审按任务强度分工。修改同名角色提示时同步 `.codex/prompts/*.md` 正文与 TOML 内嵌正文，保留角色权限和交付格式。
 <!-- OMX:MODELS:END -->
 
 ## Verification

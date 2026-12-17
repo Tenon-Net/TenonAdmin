@@ -72,6 +72,6 @@
 
 ### 全栈 CRUD 完整流程
 
-新增一个完整模块，从 [new-module.md](new-module.md) 进入——它按顺序编排 实体 → 后端 → 测试 → `gen:api` → 前端 → i18n → 菜单/权限 → 验证，并列出步骤间最容易断的交接点（权限码四处一致、MsgKey 对 i18n 键、种子 Id 保留区间）。前端有两套官方模板（`web/` Vue 与 `web-react/` React，零共享、各自维护），前端那一步按消费者选的模板走对应 skill，不用两边都做。
+新增完整模块时，按 [new-module.md](new-module.md) 确认模块归属、交付范围和跨层契约。权限码、错误键和种子 Id 按该文档核对。消费者选择 `web/`（Vue）或 `web-react/`（React）对应的技能。两套模板零共享、各自维护，内核 OpenAPI 变化时检查双端契约。
 
 建实体、建后端、建前端这三个 skill 连同 `new-module` 都会区分**系统模块**（内核维护者）和**业务模块**（消费者二开）两种模式；`replace-service` 只面向消费者，`create-page-variant` 只按页面形态分变体，都没有这条分叉。

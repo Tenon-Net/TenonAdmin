@@ -1,13 +1,10 @@
-# 新增业务模块全流程 (New Module)
+# 新增 TenonAdmin 模块
 
-端到端串起一个完整模块:实体 → 后端 CRUD → 测试 → API 契约 → 前端页面 → i18n → 菜单/权限 → 验证。
-每一步的细节在对应的专项 skill 里,本文只管**顺序、模式分叉和步骤之间的交接点**。
+从需求和现有实现确定模块归属、目标模板和验收范围。复用已有实体、接口和测试。仅在缺失信息会改变交付内容时询问，并继续不依赖答案的工作。
 
-从任务和现有代码确定模式、前端和验收范围；只在缺失选择会实质改变结果时询问。已有实体/API/测试可直接复用；仅后端任务跳过前端步骤。先读当前步骤的专项文档，再进入依赖它的下一步。
+消费者按所选的 Vue 或 React 模板实现，两个模板独立维护、零共享。仅交付后端时省略页面开发。内核接口变更仍须检查双端契约。
 
-> 前端有两套官方模板(`web/` Vue 与 `web-react/` React),零共享、各自维护,**按消费者选的那套走,不用两边都做**。下文前端路径以 `web/` 为例;选 React 模板时,前端步骤看 `create-crud-frontend-react.md`,路径与命令换到 `web-react/`。
-
-## 第零步:确定模式(决定后面每一步怎么走)
+## 模块归属
 
 | | 系统模块(内核维护者) | 业务模块(消费者二开) |
 |---|---|---|
@@ -22,27 +19,33 @@
 
 > 消费者功能放在自己的文件中，减少跟随上游升级时的文本冲突；仍需检查 API 和组件契约变化。
 
-## 步骤
+## 按改动查阅
 
-1. **建实体** → `create-entity.md`(BaseEntity 还是 DataEntity 的选型判据在那里;机构数据隔离选 DataEntity)。
-2. **后端 CRUD 六件产出** → `create-crud-backend.md`(Models / Interface / Service / ErrorCode / DI / Controller,菜单种子取号规则也在那)。
-3. **后端测试**:内核沿用 xUnit + `AdminAppFactory`(见 `backend/tests/TenonAdmin.Tests/`)，先跑新模块的定向测试；消费者使用自己的 host/test project。
-4. **刷新 API 契约**:先把后端跑起来(`dotnet run --project backend/samples/MinimalHost` 或你的 host),再 `cd web && npm run gen:api`(React 模板:`cd web-react`,脚本同名)。**绝不手改 `schema.d.ts`**。
-5. **前端页面** → `create-crud-frontend.md`(Vue)或 `create-crud-frontend-react.md`(React),都是平铺 CRUD;树表/主从分栏/侧栏筛选(Vue)→ `create-page-variant.md`;组件契约总索引 → `web/COMPONENTS.md` / `web-react/COMPONENTS.md`,设计规范 → `web/DESIGN.md`。
-6. **i18n**:双语都添加模块 key 和错误 key，文件按第零步模式选择。系统错误 key 对齐后端 `[MsgKey]`；消费者自选码使用服务端生成的 `error.code.<数字>`，例如 `error: { code: { '60001': '产品不存在' } }`。`translateError` 优先使用服务端 `msgKey`，本地已知数字码映射仅作兜底；不要写顶层 `{ 60001: '...' }`。
-7. **菜单/权限接线**:
-   - 系统模块:`DefaultMenuSeed` 加页面节点 + 权限按钮。
-   - 消费者:菜单管理 UI 建节点,`component` 填 `views/` 相对路径(如 `biz/product/index`),动态路由自动注册,**不写任何路由代码**。
-8. **可选加挂**:这个模块要定时跑点什么(对账、清理、推送)→ `create-job.md`;要 xlsx 导入导出 → `wire-import-export.md`;要让第三方系统调它、或它要调第三方 → `wire-integration.md`。三者都不改动上面任何一步的产出,是纯加法。
-9. **验证**(依赖步骤顺序运行；根据资源情况并行独立检查):
-   - 内核跑 `dotnet build backend/TenonAdmin.slnx -c Release` 和相关测试；消费者构建/测试自己的项目。步骤 3 已通过且相关代码未变时复用证据，跨模块改动或 CI 要求再扩大范围。
-   - `cd web && npm run typecheck && npm run lint`(React 模板:`cd web-react`,命令同名)
-   - 启动所选前端，使用可用浏览器工具走查:列表/搜索/新增/编辑/删除/StatusSwitch 不回弹/无权限按钮被隐藏或禁用/错误提示走 i18n。缺少浏览器能力时报告验证缺口。
+| 变更 | 交付要求 |
+|---|---|
+| [实体](create-entity.md) | 依据持久化方式选择 `BaseEntity` 或 `DataEntity`。需要机构数据隔离时选 `DataEntity`。 |
+| [后端 CRUD](create-crud-backend.md) | 补齐模型、接口、服务、错误码、DI 和控制器。消费者检查程序集挂载及路由。 |
+| Vue 页面 | [平铺 CRUD](create-crud-frontend.md) 或 [树表、分栏、侧栏筛选等变体](create-page-variant.md)，沿用 [组件契约](../web/COMPONENTS.md) 和 [设计规范](../web/DESIGN.md)。 |
+| React 页面 | [React CRUD](create-crud-frontend-react.md) 和 [组件契约](../web-react/COMPONENTS.md)。 |
+| 按需扩展 | [定时任务](create-job.md)、[Excel 导入导出](wire-import-export.md)、[第三方集成](wire-integration.md)。 |
 
-## 交接点清单(步骤之间最容易断的地方)
+## 接口契约
 
-- **一个权限码,四处一致**:Controller 路由模板 = 菜单按钮 `Permission` = 前端 `v-auth`(Vue)/`<Can code>`(React) 值,格式统一 `METHOD:/api/v1/...`(路径参数保留 `{id}` 占位)。错一个字符 = 静默 403。
-- **服务端 `msgKey` = 前端错误 key**：系统码来自 `[MsgKey]`，消费者自选码为 `error.code.<数字>`；zh/en 两个语言包都要有。
-- **`gen:api` 依赖后端在跑**;新端点没出现在 `/openapi/v1.json` 里就去查 Controller 是否注册(消费者:`ApplicationAssemblies` 挂了没)。
-- **种子 Id 有保留区间**:内核 [1, 999]；消费者 ≥ `TenonSeedIds.ConsumerMin`(1000) 且小于启动时 `SnowflakeIdGenerator.CurrentFloor()`。`ConsumerMax` 仅为历史常量，越界/撞号由 `DatabaseInitializer` 拒绝。
-- 编码规范总纲(命名/注释/事务/缓存失效等)→ `docs/coding-standards.md`。
+`schema.d.ts` 由工具生成，不手改。类型缺失或契约变化时保护工作区已有改动，根据接口来源选择验证方式。
+
+- 内核 OpenAPI 变化时运行 `node scripts/check-contract-drift.mjs`。脚本会启动宿主、重新生成双端类型并与 `HEAD` 比较。出现差异时核对生成内容并报告结果。
+- 消费者接口变化或需要补齐单端类型时，在目标模板目录（`web/` 或 `web-react/`）执行 `npm run gen:api`。该命令依赖运行中宿主的 `/openapi/v1.json`。端点缺失时检查控制器注册和程序集挂载。
+
+## 跨层契约
+
+- 权限码采用 `METHOD:/api/v1/...`，路径参数保留 `{id}`。控制器路由、菜单按钮的 `Permission`、前端权限指令（Vue 的 `v-auth` 或 React 的 `<Can code>`）和权限判断函数使用同一权限码。
+- 系统模块在 `DefaultMenuSeed` 增加页面和权限按钮。消费者在菜单管理界面配置节点，`component` 填写 `views/` 相对路径（如 `biz/product/index`），使用动态路由，无需另写路由代码。
+- 种子 Id 保留区间为内核 `[1, 999]`，消费者从 `TenonSeedIds.ConsumerMin`（1000）起且小于启动时的 `SnowflakeIdGenerator.CurrentFloor()`。`ConsumerMax` 仅为历史常量，越界和冲突由 `DatabaseInitializer` 拒绝。
+- 中英文语言包都要有模块和错误键。系统错误对应后端 `[MsgKey]`，消费者自选码对应服务端生成的 `error.code.<数字>`，例如 `error: { code: { '60001': '产品不存在' } }`。`translateError` 优先使用服务端 `msgKey`，本地已知数字码映射只作兜底，不写顶层 `{ 60001: '...' }`。
+- 命名、注释、事务和缓存失效见[编码规范](../docs/coding-standards.md)。
+
+## 验收
+
+- 内核后端运行 `dotnet build backend/TenonAdmin.slnx -c Release` 和相关测试（xUnit、`AdminAppFactory`，见 `backend/tests/TenonAdmin.Tests/`）。需要示例宿主时可用 `dotnet run --project backend/samples/MinimalHost`。消费者使用自己的宿主和测试项目。
+- 页面改动在所选模板运行 `npm run typecheck`、`npm run lint`。浏览器验证列表、搜索、新增、编辑、删除、状态切换不回弹、无权限按钮隐藏或禁用、错误提示本地化。仅对获授权的测试数据执行写入和删除。
+- 复用同一改动已通过的验证。跨模块影响或 CI 要求时扩大范围。缺少浏览器等条件时说明未验证项。
