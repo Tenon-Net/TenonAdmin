@@ -1,80 +1,25 @@
 ---
 name: design
-description: "[OMX] Canonical repo-local DESIGN.md workflow for product, UI/UX, and frontend decision source of truth"
+description: "[OMX] 为产品、UI/UX 或前端决策创建或刷新仓库根 DESIGN.md 真源；像素匹配使用 visual-ralph。"
 ---
 
-# Design Skill
-
-Use `$design` to discover product and UI evidence, close only design-critical context gaps, and create or refresh the repository’s durable `DESIGN.md` contract. It is a maintained design brief, not a pixel-matching loop or one-off critique.
-
-Shared operating, delegation, state, hook, team, cancellation, and verification invariants live in [AGENTS.md](../../../AGENTS.md). Follow that source instead of duplicating its rules here.
-
-## Use when
-
-- Product, UX, frontend, or design-system decisions need a repo-local source of truth.
-- A feature needs a design brief before a designer lane or implementation.
-- Existing UI, assets, screenshots, or constraints need an actionable design summary.
-
-Do not use it for visual-reference implementation matching (use `$visual-ralph`), screenshot comparison alone, or backend/infrastructure work without user-facing design impact.
-
-## Relationship to `$visual-ralph`
-
-`$design` owns product goals, users, information architecture, visual language, components, accessibility, constraints, and open questions in `DESIGN.md`. `$visual-ralph` owns implementation against an approved visual reference or live-URL baseline, measured verdicts, and pixel-diff evidence. Run `$design` first when both are needed; `DESIGN.md` supports but does not replace the visual verdict target.
-
-## Workflow
-
-### 1. Discover local evidence
-
-Inspect and cite existing `DESIGN.md`, design/UX/frontend docs, README/specs/issues, routes/pages/layouts/components/stories, theme and token files, assets, screenshots/mockups, Storybook or Playwright baselines, and accessibility/responsive/i18n/platform constraints. Separate observations from inferences; note absent evidence.
-
-### 2. Interview only missing context
-
-Ask concise questions only for gaps the repository cannot resolve: users/jobs, goals/non-goals, brand personality and forbidden aesthetics, primary flows, accessibility/device/browser targets, or unavailable assets/references. If answers are unavailable, record explicit assumptions and open questions rather than blocking.
-
-### 3. Create or refresh `DESIGN.md`
-
-Preserve useful content, remove contradictions, mark unknowns, and keep decisions actionable. The root file must contain these sections:
-
 # Design
-## Source of truth
-Status (Draft | Active | Needs refresh), date, product surfaces, evidence reviewed.
-## Brand
-Personality, trust signals, avoid.
-## Product goals
-Goals, non-goals, success signals.
-## Personas and jobs
-Primary personas, user jobs, contexts of use.
-## Information architecture
-Navigation, routes/screens, content hierarchy.
-## Design principles
-Principles and tradeoffs.
-## Visual language
-Color, typography, spacing, shape/elevation, motion, imagery/iconography.
-## Components
-Existing/new components, variants/states, token ownership.
-## Accessibility
-Target standard, keyboard/focus, contrast, semantics, reduced motion/sensory concerns.
-## Responsive behavior
-Breakpoints/devices, layout adaptations, touch/hover differences.
-## Interaction states
-Loading, empty, error, success, disabled, offline/slow network where applicable.
-## Content voice
-Tone, terminology, microcopy rules.
-## Implementation constraints
-Framework/styling, tokens, performance, compatibility, test/screenshot expectations.
-## Open questions
-`[ ]` question, owner, and impact.
 
-### 4. Apply the contract
+用于需要持久设计 brief、设计系统决策或前端实现约束的任务。不要用于纯截图比较、已有视觉基线的像素匹配（用 `$visual-ralph`），或没有用户界面影响的后端任务。
 
-Before UI decisions, cite relevant `DESIGN.md` sections, reuse documented components/tokens, and update the file or add an open question when implementation exposes a contradiction. Do not invent a parallel design-system layer.
+## 工作流
 
-### 5. Handoff
+1. 检查并引用现有 `DESIGN.md`、产品/UX 文档、routes/pages/components、theme/tokens、assets、截图/原型、Storybook/Playwright 基线及 accessibility/responsive/i18n/platform 约束。区分观察、推断与缺失证据。
+2. 只询问仓库无法回答且会改变设计的缺口，例如 users/jobs、目标/non-goals、品牌禁区、主流程、无障碍/设备/浏览器目标或不可访问资产。无法取得答案时记录假设和 open question，不机械阻塞。
+3. 创建或刷新根 `DESIGN.md`；保留有效内容、消除矛盾、标记未知，并按 [DESIGN.md 合同](references/design-contract.md) 保持可执行。
+4. 实施决策前引用相关章节并复用已有组件/tokens。实现暴露矛盾时更新合同或添加 open question，不另建平行设计系统。
+5. 普通前端工作交接相关章节、仓库证据和验收标准；视觉参考、图片或 live URL 匹配交给 `$visual-ralph`，`DESIGN.md` 只作背景，批准的视觉 baseline 才是 verdict target。
 
-For normal frontend work, provide the relevant sections, repo evidence, and acceptance criteria. For visual-reference, image, or live-URL matching, hand off to `$visual-ralph` with the approved baseline and identify `DESIGN.md` as supporting context only.
+## 完成标准
 
-## Evidence and completion
-
-Complete only when design docs/assets/components/screenshots were inspected or noted absent; missing context is answered, assumed, or listed; root `DESIGN.md` contains every required section; recommendations cite it; and any Visual Ralph handoff is clearly separated from design governance.
+- 设计文档、资产、组件和截图已检查或明确记为不存在。
+- 缺口已回答、转为显式假设或列入带 owner/impact 的 open questions。
+- 根 `DESIGN.md` 满足合同且建议可追溯到其章节。
+- Visual Ralph 交接与设计治理边界清楚。
 
 Task: {{ARGUMENTS}}

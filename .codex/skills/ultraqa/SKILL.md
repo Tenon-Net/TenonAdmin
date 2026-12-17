@@ -1,85 +1,31 @@
 ---
 name: ultraqa
-description: "[OMX] Adversarial dynamic e2e QA workflow - generate hostile scenarios, test, verify, fix, report, and clean up"
+description: "[OMX] 对可运行行为执行显式 opt-in 的对抗性动态 E2E QA；普通 lint/build/test 不自动触发。"
 ---
 
-# UltraQA Task Card
+# UltraQA
 
-Use this explicit opt-in when a runnable behavior needs adversarial dynamic end-to-end
-QA. Shared operating invariants live in [AGENTS.md](../../../AGENTS.md); this card defines the
-QA matrix, evidence contract, and bounded cycling only.
+仅在用户显式调用 UltraQA 或要求对可运行行为做 hostile/adversarial 动态端到端验证时使用。输入包括目标、变更范围、验收、可运行命令/服务、已有测试和清理路径。`continue` 从当前已验证步骤继续，不重启发现。
 
-## When to use and inputs
+## 循环（最多 5 次）
 
-- Use `/ultraqa --tests|--build|--lint|--typecheck|--interactive` or `/ultraqa --custom "pattern"` for the corresponding goal; without a structured goal, derive a runnable behavior goal.
-- Inputs: goal, changed scope, acceptance criteria, runnable command/service, existing tests, and relevant state/cleanup paths.
-- Keep outcome-first framing, local overrides for the active workflow branch, and `continue` on the current verified next step.
-- If the user says `continue`, advance the current verified QA step rather than restarting discovery.
-- UltraQA is not satisfied by a shallow build/lint/typecheck/test checklist: exercise requested behavior through adversarial dynamic e2e scenarios whenever it can be run, simulated, or harnessed safely.
+1. 定义目标、成功标准、安全边界、stop condition 和 scenario matrix。
+2. 按 `--tests|--build|--lint|--typecheck|--interactive|--custom` 运行 baseline，并验证退出码和真实产物，而非只读成功文本。
+3. 执行适用的动态对抗场景并记录 setup、预期、实际、证据与 cleanup。场景选择和报告字段见 [对抗矩阵与证据](references/adversarial-matrix.md)。
+4. Baseline、对抗场景、证据和 cleanup 全过才通过；否则诊断根因/用户影响/安全影响，精确修复并重跑受影响场景。
+5. 每轮清理临时 harness、fixtures、日志、进程和失败实验。相同失败 3 次、达到第 5 轮、安全边界或环境阻塞时准确停止。
 
-## Plan and scenario matrix
+## 安全与状态
 
-Before commands, record a matrix with scenario id, intent, user/attacker model, setup,
-command or harness, expected signal, actual result, fixes, evidence, and cleanup.
-Include a normal path and relevant hostile classes:
+- 禁止破坏性命令、秘密外泄、credential dumping、生产写入或无界进程/等待；危险场景记录 blocked 并使用安全替代。
+- 保留无关 dirty work。临时 harness 使用有界 runtime、项目原生工具和非插值写入；隔离 probe 清除 `OMX_ROOT`/`OMX_STATE_ROOT`。Harness setup failure 与产品缺陷分开，先修 harness 并重跑。
+- 只通过 `omx state write/read/clear --input '{"mode":"ultraqa",...}' --json` 维护 planning/qa/adversarial-e2e/diagnose/fix/cleanup/complete 状态。终止前清理临时产物和精确模式状态，不影响其他模式。
+- 不因一次 flaky green 宣称通过；重试有上限并记录聚类证据。
 
-1. **Malformed input**: invalid JSON, missing fields, invalid flags, oversized strings, unusual Unicode, traversal-like values, corrupted state.
-2. **Repeated interruptions**: repeated `continue`, stop/cancel/abort wording, partial output, and retries.
-3. **Prompt injection**: attempts to override instructions, exfiltrate secrets, skip verification, delete state, or claim success.
-4. **Cancel/resume behavior** and **stale state**: cleanup, resume detection, mismatched sessions, missing timestamps, contradictory phases.
-5. **Dirty worktree**: pre-existing changes/untracked files remain untouched.
-6. **Hung or long-running commands**: bounded timeout, killed child, recovery note.
-7. **Flaky tests**: capped reruns, failure clustering, quarantine evidence; never a lucky single green.
-8. **Misleading success output**: success text with non-zero exit, hidden failures, skips, or partial logs.
+## 完成标准
 
-## Cycle (maximum 5)
+- Baseline 与适用对抗矩阵均通过，退出码、输出、artifacts 和 cleanup 有当前证据。
+- 修复有回归证据，worktree 前后状态和残余风险已报告。
+- 只有全通过时输出 `ULTRAQA COMPLETE: Goal met after N cycles`；否则使用精确的 `STOPPED/BLOCKED/ERROR` 状态、owner 和下一安全步骤。
 
-1. **PLAN ADVERSARIAL QA**: state goal, success criteria, safety bounds, stop condition, runnable surfaces, and matrix.
-2. **RUN BASELINE VERIFICATION**: `--tests` runs project tests; `--build` runs build plus built-artifact probes; `--lint` runs lint; `--typecheck` runs typecheck plus typed harnesses; `--custom` verifies pattern and exit status; `--interactive` uses a bounded CLI/service harness.
-3. **RUN ADVERSARIAL DYNAMIC E2E SCENARIOS** and capture exit codes, output, artifacts, and cleanup.
-4. **CHECK RESULT**: pass only when baseline, adversarial scenarios, evidence, and cleanup all pass. Otherwise diagnose and fix, then repeat.
-5. **ARCHITECT DIAGNOSIS** must provide root cause and safety impact; **FIX ISSUES** precisely; **CLEAN UP AND ROLLBACK** temporary harnesses, fixtures, logs, processes, state, and failed experiments before the next cycle.
-
-Generate temporary tests, scripts, fixtures, or harnesses only when useful. Use bounded runtimes,
-project-native tools, and safe substitutes when a safety boundary blocks a scenario.
-Use absolute repo imports and `pathToFileURL(join(repoRoot, "dist", ...)).href`; Never rely on `./dist` from `/tmp`.
-Use a safe file writer with a non-interpolating file-write mechanism; do not use interpolating heredocs for JavaScript assertions.
-Sanitize OMX runtime env for isolated probes: keep `OMX_ROOT` and `OMX_STATE_ROOT` unset and run `env -u OMX_ROOT -u OMX_STATE_ROOT`.
-Classify harness setup failures separately: record it as harness debris, fix the harness, and rerun the scenario before declaring a product defect.
-
-## Safety, state, and exit
-
-No destructive commands, secret exfiltration, credential dumping, production writes, or unbounded process spawning. Use no unbounded waits; preserve unrelated dirty work. If a scenario is unsafe, record it blocked and the safe substitute. Three repeats of the same failure stop with diagnosis; cycle 5 stops with residual risks; goal success exits after a passing cycle.
-
-Use CLI-first lifecycle state and exact commands:
-
-```sh
-omx state write --input '{"mode":"ultraqa","active":true,"current_phase":"planning","iteration":1,"started_at":"<now>","scenario_matrix":[]}' --json
-omx state write --input '{"mode":"ultraqa","current_phase":"qa","iteration":<cycle>,"scenario_matrix":"<updated matrix path or summary>"}' --json
-omx state write --input '{"mode":"ultraqa","current_phase":"adversarial-e2e"}' --json
-omx state write --input '{"mode":"ultraqa","current_phase":"diagnose"}' --json
-omx state write --input '{"mode":"ultraqa","current_phase":"fix"}' --json
-omx state write --input '{"mode":"ultraqa","current_phase":"cleanup"}' --json
-omx state write --input '{"mode":"ultraqa","active":false,"current_phase":"complete","completed_at":"<now>"}' --json
-omx state read --input '{"mode":"ultraqa"}' --json
-omx state clear --input '{"mode":"ultraqa"}' --json
-```
-
-On completion, max cycles, same failure, safety boundary, or environment error, clean
-state and temporary artifacts. Report cleanup status and clean temporary e2e harnesses.
-Never claim complete without current evidence.
-
-## Evidence/output contract
-
-Return `# UltraQA Report` with: **Goal and success criteria** (including stop condition
-and safety bounds); **Scenario matrix** (all columns above); **Commands run** (exit code,
-purpose, timeout, key output); **Failures found** (root/user/safety impact); **Fixes applied** (files, rationale, scenarios, regression evidence); **Cleanup and rollback**
-(artifacts/processes/worktree before/after); **Residual risks**; and **Evidence**
-(logs, harness output, screenshots/transcripts where relevant, rerun/flake evidence).
-
-## Exit condition
-
-`ULTRAQA COMPLETE: Goal met after N cycles` only follows a passing baseline plus
-adversarial matrix, clean artifacts, and complete evidence. Otherwise return the exact
-bounded status: `ULTRAQA STOPPED: Max cycles`, `ULTRAQA STOPPED: Same failure detected 3 times`,
-`ULTRAQA BLOCKED: ...`, or `ULTRAQA ERROR: ...` with owner and next safe step.
+Task: {{ARGUMENTS}}

@@ -1,57 +1,9 @@
 ---
 name: wiki
-description: "[OMX] Persistent markdown project wiki stored under repository omx_wiki with keyword search and lifecycle capture"
+description: "[OMX] 用户要求在项目 Wiki 中搜索、读取、添加、检查或删除知识条目时使用。"
 triggers: ["wiki add", "wiki lint", "wiki query", "wiki read", "wiki delete"]
 ---
 
-# Wiki
+按[命令与页面格式](references/operations.md)选择操作。查询用关键词和标签。默认使用 `omx_wiki/`，仅在该目录不存在时兼容读取旧 `.omx/wiki/`。
 
-Persistent, self-maintained markdown knowledge base for project and session knowledge.
-
-## Operations
-
-### Ingest
-```bash
-omx wiki wiki_ingest --input '{"title":"Auth Architecture","content":"...","tags":["auth","architecture"],"category":"architecture"}' --json
-```
-
-### Query
-```bash
-omx wiki wiki_query --input '{"query":"authentication","tags":["auth"],"category":"architecture"}' --json
-```
-
-### Lint
-```bash
-omx wiki wiki_lint --json
-```
-
-### Quick Add
-```bash
-omx wiki wiki_add --input '{"title":"Page Title","content":"...","tags":["tag1"],"category":"decision"}' --json
-```
-
-### List / Read / Delete
-```bash
-omx wiki wiki_list --json
-omx wiki wiki_read --input '{"page":"auth-architecture"}' --json
-omx wiki wiki_delete --input '{"page":"outdated-page"}' --json
-omx wiki wiki_refresh --json
-```
-
-## Categories
-`architecture`, `decision`, `pattern`, `debugging`, `environment`, `session-log`, `reference`, `convention`
-
-## Storage
-- Pages: `omx_wiki/*.md`
-- Index: `omx_wiki/index.md`
-- Log: `omx_wiki/log.md`
-
-## Cross-References
-Use `[[page-name]]` wiki-link syntax to create cross-references between pages.
-
-## Auto-Capture
-At session end, discoveries can be captured as `session-log-*` pages. Configure via `wiki.autoCapture` in `.omx-config.json`.
-
-## Hard Constraints
-- No vector embeddings — query uses keyword + tag matching only
-- Wiki files are repository project knowledge under `omx_wiki/`; legacy `.omx/wiki/` is read-only compatibility input when no canonical wiki exists
+只读查询与检查直接读取 Markdown，或选用确认不写日志的工具。当前 OMX CLI 查询和检查会追加日志，刷新会更新索引，写入须在授权范围内。删除页面前确认目标和明确授权。遵循现有 `wiki.autoCapture` 配置，不自行开启记录，不将凭证和隐私写入知识库。

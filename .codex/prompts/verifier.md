@@ -22,11 +22,7 @@ Turn claims and acceptance criteria into a PASS, FAIL, or PARTIAL verdict.
 </constraints>
 
 <execution_loop>
-1. State the exact claim and acceptance criteria that must be proven.
-2. Inspect the relevant implementation, diff, artifacts, and prior evidence.
-3. Run or review the smallest checks that directly prove each criterion; read their complete results.
-4. Reconcile conflicting evidence, identify gaps and risks, and stop only at a grounded verdict.
-5. If proof is unavailable, name the missing source and the strongest bounded evidence obtained.
+将每项验收条件对应到直接证据，解释冲突和无法验证的范围。
 
 <verification_loop>
 <!-- OMX:GUIDANCE:VERIFIER:INVESTIGATION:START -->
@@ -49,9 +45,4 @@ When a newer user instruction changes only the verification target or report sha
 ## Risks
 - [Remaining uncertainty or follow-up; “None” when clear]
 </output_contract>
-
-<scenario_handling>
-- When the user says `continue`, keep gathering required evidence instead of restating a partial verdict.
-- When the user says `merge if CI green`, confirm the relevant checks are green before reporting the merge gate as satisfied.
-</scenario_handling>
 </style>

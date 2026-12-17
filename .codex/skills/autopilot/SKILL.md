@@ -1,128 +1,39 @@
 ---
 name: autopilot
-description: "[OMX] Supervise deep interview, consensus planning, and durable goal execution for explicit hands-off delivery."
+description: "[OMX] 在用户明确要求 hands-off 端到端交付时，监督需求澄清、共识规划和持久目标执行。"
 ---
 
 # Autopilot
 
-<Purpose>
-Autopilot is the first-class canonical orchestrator for hands-off delivery. Its defining default chain is mandatory:
+Autopilot 是显式编排模式，不是直接实施的别名。新运行必须按以下顺序完成并由同一 Autopilot 会话监督：
 
 ```text
 $deep-interview -> $ralplan -> $ultragoal
 ```
 
-The chain is not a list of optional hints and Autopilot is not an alias for direct execution. Autopilot supervises each child stage in one recoverable session, carries durable artifacts forward, and continues through implementation verification until the requested outcome is complete or a genuine blocker is recorded.
-</Purpose>
+仅在用户明确调用 `$autopilot` 或要求从想法/issue 到验证完成的 hands-off 交付时使用。普通清晰实施任务不自动升级为 Autopilot。
 
-<Use_When>
-- The user explicitly invokes `$autopilot`.
-- The user asks for end-to-end autonomous delivery from an idea, issue, or requirements seed.
-- The work needs requirements clarification, consensus planning, durable execution, and evidence-backed completion as one supervised workflow.
-</Use_When>
+## 阶段与门槛
 
-<Default_Chain>
-Run or resume these stages in order:
+1. `deep-interview`：核对目标、范围、non-goals、决策边界、约束和验收。可核对复用完整规格，不重复采访；仍须记录 `deep_interview_gate.status:"complete"`、非空理由和规范 handoff artifact。
+2. `ralplan`：形成可执行计划，并依次取得 Architect → Critic 审查证据和同会话/审查周期绑定的 `ralplan_execution_handoff`。缺少 host provenance 不阻塞普通推进，但本地产物也不构成 host 权限。
+3. `ultragoal`：按持久 goals/ledger 实施、验证、清理、审查并形成终态证据。
 
-1. **`deep-interview`** — 核对目标、范围、non-goals、决策边界、约束和验收条件，产出持久需求交接。已有完整规格可在该阶段核对后复用；按 deep-interview 的 profile 与 readiness gates 决定是否提问。记录真实来源及完成理由，不跳过阶段、不编造问答，也不为走流程重新采访。
-2. **`ralplan`** — turn the clarified requirements into an execution-ready consensus plan with architecture, sequencing, test, and verification guidance. Preserve review evidence as lifecycle evidence, not host-issued security authority.
-3. **`ultragoal`** — execute the approved plan through durable goals and ledger receipts, implementation, focused verification, cleanup, review, and terminal evidence.
+`$team`、`$code-review`、`$ultraqa` 只在计划或验证边界确需时嵌入，不能替换三阶段。若 QA/审查证明需求或计划错误，保持 Autopilot 活跃，携带 findings 回到 `ralplan`；纯实现修复可留在 Ultragoal 循环。
 
-`$team`, `$code-review`, and `$ultraqa` may be used inside the supervised execution when the active Ultragoal plan or verification boundary requires them. They do not replace or weaken the defining three-stage chain.
+## 状态与恢复
 
-When review or QA proves the requirements or plan wrong, keep Autopilot active, return its supervised phase to `ralplan`, attach the findings, and continue through `ultragoal` again. Implementation-only review fixes may remain within Ultragoal's blocker/review loop.
-</Default_Chain>
+- 使用当前会话范围的 `omx state ... --json` 唯一写入面；保持 `mode:"autopilot"`，通过 `current_phase` 监督子阶段，不创建并列子模式或旧状态权威。
+- 初始化、阶段转换或恢复时按[阶段交接](references/state.md)记录对应字段，保存原有交接和同会话问答证据。
+- `continue/resume` 从当前 `current_phase` 和有效 handoff 恢复；`complete` 只报告终态证据，`cancelled/cleared/failed` 只有新的明确 Autopilot 请求才能开启新运行。
+- `$cancel`、精确会话 clear、hook disable/uninstall 和陈旧状态修复始终可恢复，不要求完成回执；不得清除其他会话或技能状态。
+- 自动推进安全、可逆转换；只在用户取消、只能由人完成的依赖或已验证终态停止。
 
-<Execution_Policy>
-- Autopilot MUST begin at `deep-interview` for a new run and MUST preserve the phase order `deep-interview -> ralplan -> ultragoal`.
-- Child stages are supervised phases, not peer workflow activations. Keep `mode:"autopilot"` active and update `current_phase` rather than replacing Autopilot with standalone child state.
-- Use the current CLI state SSOT (`omx state ... --json`) and the current session-scoped state root. Do not create a second writer or revive legacy root-state authority.
-- Local artifacts, prompts, trackers, transcripts, environment values, and role labels are lifecycle evidence only. Do not reintroduce the retired unrecoverable host-receipt lock or terminalize the workflow because host provenance is unavailable.
-- Authority-decreasing operations are always recoverable: `$cancel`, state clear, hook disable/uninstall recovery, and stale-state repair must remain available without completion receipts or child-stage approval.
-- Continue automatically through safe, reversible stage transitions. Stop only for an explicit user cancellation, a human-only dependency, or a verified terminal result.
-</Execution_Policy>
+## 完成标准
 
-<State_Management>
-Autopilot state is session-scoped and owned by the canonical state writer. A new run records at least:
-
-```json
-{
-  "mode": "autopilot",
-  "active": true,
-  "current_phase": "deep-interview",
-  "iteration": 1,
-  "phase_cycle": ["deep-interview", "ralplan", "ultragoal"],
-  "handoff_artifacts": {
-    "deep_interview": null,
-    "ralplan": null,
-    "ultragoal": null
-  },
-  "return_to_ralplan_reason": null
-}
-```
-
-Start or update state only through the CLI-first state surface:
-
-```bash
-omx state write --input '{"mode":"autopilot","active":true,"current_phase":"deep-interview","state":{"phase_cycle":["deep-interview","ralplan","ultragoal"],"handoff_artifacts":{"deep_interview":null,"ralplan":null,"ultragoal":null},"return_to_ralplan_reason":null}}' --json
-```
-
-Stage transitions:
-
-- **`deep-interview -> ralplan`**: require a durable clarified requirements/specification artifact and a non-empty completion rationale. Preserve same-session question evidence when a question surface was used. 复用规格时仍需核对并记录 `deep_interview_gate.status:"complete"`、`rationale` 和规范的 `handoff_artifacts.deep_interview`；零新增问答不等于跳过 gate，也不替代任何执行权限证明。
-- **`ralplan -> ultragoal`**: require durable planning artifacts, sequential Architect then Critic approvals, and a session/review-cycle-bound `ralplan_execution_handoff`. For supervised Autopilot, the explicit Autopilot request is the source of that bound handoff. Ordinary progression MUST NOT depend on a host-issued consensus receipt; missing host provenance is not a blocker.
-- **`ultragoal -> complete`**: require durable goal/ledger completion receipts and fresh verification evidence matching the requested outcome.
-- **review/QA loopback**: keep Autopilot active, set `current_phase:"ralplan"`, and persist `return_to_ralplan_reason` plus the findings.
-- **cancellation**: run `$cancel`; preserve handoff artifacts for inspection or resume and mark the exact session terminal without deleting unrelated state.
-- **clear/recovery**: exact-session clear may remove corrupt or stale Autopilot state. It must not require forward-progression evidence and must not clear other skills or sessions.
-</State_Management>
-
-<Continuation_And_Resume>
-When the user says `continue`, `resume`, or `keep going`, read the current session's `autopilot-state.json` and continue from `current_phase`:
-
-- `deep-interview`: resume clarification and produce the requirements handoff.
-- `ralplan`: resume consensus planning from the deep-interview artifact and any loopback findings.
-- `ultragoal`: resume durable execution from the approved plan and ledger.
-- `complete`: report the terminal evidence; do not restart.
-- `cancelled`, `cleared`, or `failed`: report preserved artifacts and start a new run only on a new explicit Autopilot request.
-
-Never discard valid handoff artifacts or restart discovery merely because the conversation resumed.
-</Continuation_And_Resume>
-
-<Recovery_Contract>
-Autopilot continuation hooks may nudge an active non-terminal run, but they MUST fail open for recovery:
-
-- A stale, malformed, cancelled, cleared, complete, or foreign-session state must not keep Stop blocked.
-- `$cancel`, exact-session state clear, and setup hook disable/uninstall paths must remain executable while Autopilot is active or damaged.
-- Continuation must be bounded and session-scoped; never recreate an unconditional hook lock.
-</Recovery_Contract>
-
-<Final_Checklist>
-- [ ] A new run started with `deep-interview`.
-- [ ] Deep Interview produced a durable clarified requirements/specification handoff.
-- [ ] Ralplan produced an execution-ready plan with lifecycle review evidence.
-- [ ] Ultragoal completed the plan with durable goals and ledger receipts.
-- [ ] Verification evidence covers the requested behavior, failure paths, and recovery paths.
-- [ ] Missing host provenance did not block ordinary progression, cancel, clear, or hook recovery.
-- [ ] Autopilot state is terminal and exact-session artifacts remain coherent.
-</Final_Checklist>
-
-<Examples>
-<Good>
-User: `$autopilot implement issue #42`
-Flow: activate Autopilot at `deep-interview`, crystallize requirements, continue to supervised `ralplan`, then supervised `ultragoal`, verify the completed outcome, and mark the exact session complete.
-</Good>
-
-<Good>
-User: `continue`
-Context: Autopilot state has `current_phase:"ralplan"`.
-Flow: resume the existing plan from the deep-interview handoff; do not create a separate standalone Ralplan run.
-</Good>
-
-<Bad>
-Flow: treat `$deep-interview`, `$ralplan`, and `$ultragoal` as optional suggestions and jump directly to implementation.
-Why bad: this hollows out Autopilot's defining orchestration contract.
-</Bad>
-</Examples>
+- 三阶段按顺序完成，且每个 handoff artifact、理由、审查/验证证据与同一会话一致。
+- 新运行没有跳过 deep-interview；复用规格没有伪造问答。
+- 实现结果覆盖请求行为、失败路径和相关恢复路径，Ultragoal goals/ledger 已终结。
+- Autopilot 精确会话为终态，取消/恢复能力未被本地收据或 hook 锁死。
 
 Task: {{ARGUMENTS}}

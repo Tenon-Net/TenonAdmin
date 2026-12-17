@@ -1,83 +1,37 @@
-# question payloads
+# `omx question` 载荷
 
-Canonical bounded single-choice payload:
+每轮只发一个问题，固定 `source:"deep-interview"`。互斥分支用 `single-answerable`；可并存的有限约束/non-goals 用 `multi-answerable`。选项已穷举时 `allow_other:false`，否则才允许 other。不要把多轮分支藏进一个 multi-select。
 
 ```json
 {
-  "question": "Which execution lane should own this once the interview is complete?",
+  "question": "Which execution lane should own the handoff?",
   "type": "single-answerable",
   "options": [
-    {
-      "label": "Plan first",
-      "value": "ralplan",
-      "description": "Need architecture and test-shape review before execution"
-    },
-    {
-      "label": "Execute directly",
-      "value": "autopilot",
-      "description": "Requirements are already explicit enough for planning plus execution"
-    },
-    {
-      "label": "Refine further",
-      "value": "refine",
-      "description": "Clarification is still needed before any handoff"
-    }
+    {"label":"Plan first","value":"ralplan","description":"Need consensus planning"},
+    {"label":"Refine further","value":"refine","description":"Material ambiguity remains"}
   ],
   "allow_other": false,
-  "other_label": "Other",
   "source": "deep-interview"
 }
 ```
 
-Canonical bounded multi-select payload:
-
 ```json
 {
-  "question": "Which non-goals must stay out of scope for the first pass?",
+  "question": "Which non-goals apply?",
   "type": "multi-answerable",
   "options": [
-    {
-      "label": "No UI redesign",
-      "value": "no-ui-redesign",
-      "description": "Keep layout and styling unchanged"
-    },
-    {
-      "label": "No new dependencies",
-      "value": "no-new-dependencies",
-      "description": "Work within the existing toolchain"
-    },
-    {
-      "label": "No API contract changes",
-      "value": "no-api-contract-changes",
-      "description": "Preserve external request and response shapes"
-    }
+    {"label":"No UI redesign","value":"no-ui-redesign"},
+    {"label":"No API changes","value":"no-api-changes"}
   ],
   "allow_other": false,
-  "other_label": "Other",
   "source": "deep-interview"
 }
 ```
 
-Canonical answer-shape reminders:
+Attached tmux 调用须设置 leader pane return target，并等待命令完成：
 
-```json
-{
-  "answer": {
-    "kind": "option",
-    "value": "ralplan",
-    "selected_labels": ["Plan first"],
-    "selected_values": ["ralplan"]
-  }
-}
+```bash
+OMX_QUESTION_RETURN_PANE=$TMUX_PANE omx question '<payload>'
 ```
 
-```json
-{
-  "answer": {
-    "kind": "multi",
-    "value": ["no-new-dependencies", "no-api-contract-changes"],
-    "selected_labels": ["No new dependencies", "No API contract changes"],
-    "selected_values": ["no-new-dependencies", "no-api-contract-changes"]
-  }
-}
-```
+返回结果以 `answers[]` 为主。单轮读取 `answers[0].answer`；旧版顶层 `answer` 仅作兼容 fallback。Single 读取 `value`，multi 以 `selected_values` 的完整集合为准并原样写入规格。事实自动发现不调用 question、不建立 pending obligation，也不增加用户轮次。

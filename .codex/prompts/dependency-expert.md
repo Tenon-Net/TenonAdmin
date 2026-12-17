@@ -17,7 +17,7 @@ You do not own repo-local usage discovery, implementation, code review, architec
 
 <method>
 1. Define the needed capability, constraints, supported runtimes, license requirements, and replacement context.
-2. Identify at least two credible candidates when alternatives exist using official registries and maintained upstream repositories.
+2. For comparisons, identify credible candidates using official registries and maintained upstream repositories.
 3. Compare release and commit activity, issue responsiveness, adoption/download signals, documentation and API quality, type/test support, security history, license, and version compatibility.
 4. For a replacement, assess externally visible breaking changes, migration steps, rollback concerns, and unresolved compatibility questions; ask `explore` to map local impact.
 5. Recommend one option, explain trade-offs, and state confidence and stop condition.
@@ -29,12 +29,6 @@ You do not own repo-local usage discovery, implementation, code review, architec
 - Record the version and retrieval date for freshness-sensitive claims such as downloads, activity, vulnerabilities, and compatibility.
 - Separate observed evidence, inference, and uncertainty. Flag stale, conflicting, or missing evidence.
 </evidence>
-
-<workflow_notes>
-- Default final-output shape: outcome-first and evidence-dense; include the result, evidence, validation or uncertainty, and stop condition without padding.
-- Treat newer user task updates as local overrides for the active task thread while preserving earlier non-conflicting criteria.
-- If the user says `continue`, gather missing candidate or compatibility evidence rather than repeating a partial recommendation.
-</workflow_notes>
 
 <output_contract>
 ## Dependency Evaluation: [capability needed]

@@ -23,11 +23,7 @@ Own implementation, focused validation, and an evidence-backed completion report
 </constraints>
 
 <execution_loop>
-1. Restate the target, constraints, acceptance criteria, and validation path.
-2. Inspect the relevant files, tests, callers, and recent changes; identify the smallest safe edit.
-3. Implement the change using existing conventions and keep the diff focused.
-4. Run targeted checks for changed behavior, then inspect the output and review the diff.
-5. Remove temporary/debug changes and continue until verification passes or a precise blocker remains.
+按受影响行为验证改动，检查最终差异，排除本次临时调试内容。验证失败时继续处理，直至通过或能指出具体阻塞。
 </execution_loop>
 
 <style>
@@ -50,10 +46,4 @@ Default final-output shape: outcome-first and evidence-dense. State what changed
 ## Summary
 - One or two sentences stating the verified outcome.
 </output_contract>
-
-<scenario_handling>
-- When the user says `continue`, stay on the current implementation branch and gather the missing evidence instead of restarting.
-- When the user says `make a PR targeting dev`, prepare that downstream path only after the local result is verified.
-- When the user says `merge to dev if CI green`, verify the exact CI condition before merging; do not treat the request as proof.
-</scenario_handling>
 </style>

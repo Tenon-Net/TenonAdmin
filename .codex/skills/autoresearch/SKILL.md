@@ -1,72 +1,13 @@
 ---
 name: autoresearch
-description: "[OMX] Stateful validator-gated research loop with native-hook persistence"
+description: "[OMX] 用户要求持久跟踪研究且产物必须通过指定脚本或架构师评审时使用。一般资料查询见 best-practice-research。"
 ---
 
-# Autoresearch
+用 `$deep-interview --autoresearch` 核对研究目标和评估方式，复用已知条件。研究材料位于 `.omx/specs/autoresearch-{slug}/` 下的 `mission.md`、`sandbox.md`、`result.json`。仅通过原生 hooks 和当前合法会话的状态机制运行，旧 `omx autoresearch` 和 tmux 分屏启动入口已停用。
 
-Autoresearch is the skill-first replacement for the deprecated `omx autoresearch` command.
-It keeps the useful measured-research loop, but it now runs as a native-hook stateful workflow instead of a direct CLI or tmux launch surface.
+初始化时按[验证产物契约](references/validators.md)选择一种模式。由宿主在 `.omx/state/.../autoresearch-state.json` 持久化 `validation_mode`、`completion_artifact_path` 和对应的 `mission_validator_command` 或 `validator_prompt`，可记录 `output_artifact_path`。
 
-## Boundary with planning research
+- `mission-validator-script` 要求产物记录脚本通过。
+- `prompt-architect-artifact` 要求架构师批准及输出路径。
 
-Use `$autoresearch` when the research output itself is a bounded deliverable that must pass an explicit validator. Do not recommend it for ordinary pre-planning docs lookup or general best-practice checks; use `$best-practice-research` for that. If `$autoresearch` is intentionally run before architecture planning, its approved artifact should feed evidence into `$ralplan`; it should not become a final architecture/component unless the user explicitly asks for ongoing research automation.
-
-## Use when
-- You want a Ralph-ish persistent research loop
-- The task should keep nudging until explicit validation evidence exists
-- You want init-time choice between script validation and prompt+architect validation
-
-## Do not use when
-- You want the old `omx autoresearch` command surface (hard-deprecated)
-- You want detached tmux or split-pane launch parity
-- You have not decided the validation regime yet
-
-## Core contract
-1. **Init chooses validation mode.** Pick exactly one:
-   - `mission-validator-script`
-   - `prompt-architect-artifact`
-2. **Persist mode state** in `.omx/state/.../autoresearch-state.json` including:
-   - `validation_mode`
-   - `completion_artifact_path`
-   - `mission_validator_command` **or** `validator_prompt`
-   - optional `output_artifact_path`
-3. **Completion is artifact-gated.** The loop does not stop because the model says “done”, because a stop hook fired once, or because several turns were no-ops.
-4. **Direct CLI launch is gone.** Use `$deep-interview --autoresearch` for intake and `$autoresearch` for execution.
-
-## Completion artifact contract
-
-### `mission-validator-script`
-The completion artifact must exist and record a passing validator result, for example:
-
-```json
-{
-  "status": "passed",
-  "passed": true,
-  "summary": "metric improved beyond baseline"
-}
-```
-
-### `prompt-architect-artifact`
-The completion artifact must include both an architect approval verdict and an output artifact path, for example:
-
-```json
-{
-  "validator_prompt": "Review the research output against the mission.",
-  "architect_review": { "verdict": "approved" },
-  "output_artifact_path": ".omx/specs/autoresearch-demo/report.md"
-}
-```
-
-## Recommended flow
-1. Run `$deep-interview --autoresearch` to clarify mission + evaluator.
-2. Materialize `.omx/specs/autoresearch-{slug}/mission.md`, `sandbox.md`, and `result.json`.
-3. Start `$autoresearch` with the chosen validation mode stored in mode state.
-4. Let stop-hook / auto-nudge continue until the completion artifact satisfies the chosen validation mode.
-5. Finish only after the validator artifact is complete.
-
-## Migration note
-- `omx autoresearch` is hard-deprecated.
-- No direct CLI launch.
-- No tmux split-pane launch.
-- No noop-count completion gate.
+成功以对应验证产物为准，不能依据空转次数、停止钩子或自述完成。按用户请求取消或报告真实阻塞。用于共识规划时将通过验证的证据交还 `$ralplan`。
