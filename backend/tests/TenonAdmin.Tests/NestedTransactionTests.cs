@@ -1527,7 +1527,7 @@ public class NestedTransactionTests
         var windowStart = DateTime.UtcNow.AddMinutes(-5);
         var windowEnd = DateTime.UtcNow.AddHours(2);
 
-        // 1) 托管外层事务回滚时：不得发出规则变更通知
+        // 1) 托管外层事务回滚时：不得发出规则变更通知（显式用 ReadCommitted 以满足 MySQL 环检测隔离级别要求）
         await Assert.ThrowsAsync<SimulatedInnerFailureException>(() => db.ExecuteInTransactionAsync(async () =>
         {
             await delegation.AddAsync(new WfDelegationRuleInput
@@ -1541,7 +1541,7 @@ public class NestedTransactionTests
             });
             Assert.Empty(capturing.Calls);
             throw new SimulatedInnerFailureException("abort-delegation");
-        }));
+        }, System.Data.IsolationLevel.ReadCommitted));
         Assert.Empty(capturing.Calls);
 
         // 2) 内层返回后、外层提交前原命令 CancellationToken 被取消：提交后通知使用独立未取消令牌照常触发
@@ -1559,7 +1559,7 @@ public class NestedTransactionTests
             }, cts.Token);
             cts.Cancel();
             Assert.Empty(capturing.Calls);
-        });
+        }, System.Data.IsolationLevel.ReadCommitted);
 
         var call = Assert.Single(capturing.Calls);
         Assert.Equal(owner.Id, call.Rule.OriginalUserId);
@@ -1572,7 +1572,7 @@ public class NestedTransactionTests
         var histBefore = await db.Queryable<WfDelegationRuleHistory>().CountAsync();
         var receiptBefore = await db.Queryable<WfOperationReceipt>().CountAsync();
 
-        await db.Ado.BeginTranAsync();
+        await db.Ado.BeginTranAsync(System.Data.IsolationLevel.ReadCommitted);
         try
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() => delegation.AddAsync(new WfDelegationRuleInput
