@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   setUsers: vi.fn().mockResolvedValue(true),
   getDataScope: vi.fn(),
   setDataScope: vi.fn().mockResolvedValue(true),
+  moduleList: vi.fn().mockResolvedValue([]),
 }))
 
 vi.mock('@/api', () => ({
@@ -25,7 +26,7 @@ vi.mock('@/api', () => ({
     ...api,
   },
   menuApi: { tree: vi.fn().mockResolvedValue([]) },
-  moduleApi: { list: vi.fn().mockResolvedValue([]) },
+  moduleApi: { list: api.moduleList },
   userApi: { page: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
 }))
 vi.mock('@/stores/auth', () => ({
@@ -97,9 +98,17 @@ vi.mock('@/components/FormContainer/index.vue', () => ({
 }))
 vi.mock('./components/GrantMenuTable.vue', () => ({
   default: defineComponent({
-    props: { granted: { type: Array, required: true } },
+    props: {
+      granted: { type: Array, required: true },
+      modules: { type: Array, default: () => [] },
+      defaultModuleId: { type: [Number, String], default: 0 },
+    },
     setup(props) {
-      return () => h('span', { 'data-testid': 'menu-granted' }, JSON.stringify(props.granted))
+      return () => h('div', [
+        h('span', { 'data-testid': 'menu-granted' }, JSON.stringify(props.granted)),
+        h('span', { 'data-testid': 'menu-modules' }, JSON.stringify(props.modules)),
+        h('span', { 'data-testid': 'menu-default-module' }, String(props.defaultModuleId)),
+      ])
     },
   }),
 }))
@@ -225,5 +234,34 @@ describe('角色授权目标竞态', () => {
       }),
     )
     await Promise.resolve()
+  })
+
+  it('打开授权菜单抽屉时刷新模块列表，仅向 GrantMenuTable 传递启用模块并据此计算默认应用', async () => {
+    api.moduleList
+      .mockResolvedValueOnce([
+        { id: 1, code: 'disabled', title: '停用应用', sort: 1, enabled: false },
+        { id: 2, code: 'system', title: '系统应用', sort: 2, enabled: true },
+      ])
+      .mockResolvedValueOnce([
+        { id: 1, code: 'disabled', title: '停用应用', sort: 1, enabled: false },
+        { id: 3, code: 'biz', title: '业务应用', sort: 3, enabled: true },
+      ])
+    api.getMenus.mockResolvedValueOnce([10])
+    mount()
+    await vi.waitFor(() => expect(api.moduleList).toHaveBeenCalledTimes(1))
+
+    clickAction(1, 'menus')
+    await vi.waitFor(() => expect(host?.querySelector('[data-testid="menu-default-module"]')?.textContent).toBe('3'))
+    expect(api.moduleList).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(host?.querySelector('[data-testid="menu-modules"]')?.textContent ?? '[]')).toEqual([
+      { id: 3, code: 'biz', title: '业务应用', sort: 3, enabled: true },
+    ])
+
+    // 模块刷新失败时回退既有模块缓存，不阻塞打开抽屉
+    api.moduleList.mockRejectedValueOnce(new Error('network error'))
+    api.getMenus.mockResolvedValueOnce([20])
+    clickAction(2, 'menus')
+    await vi.waitFor(() => expect(host?.querySelector('[data-testid="menu-granted"]')?.textContent).toBe('[20]'))
+    expect(host?.querySelector('[data-testid="menu-default-module"]')?.textContent).toBe('3')
   })
 })

@@ -50,6 +50,7 @@ async function switchViewMode(next: 'list' | 'matrix') {
 const UNASSIGNED = 0
 /** 授权抽屉的「所属应用」下拉数据源。 */
 const modules = ref<ModuleRow[]>([])
+const enabledModules = computed(() => modules.value.filter((m) => m.enabled))
 onMounted(async () => {
   try {
     modules.value = await moduleApi.list()
@@ -203,12 +204,21 @@ async function openMenus(r: SysRole) {
   showMenus.value = false
   try {
     await menuRequest.run(
-      () => Promise.all([menuApi.tree(), roleApi.getMenus(r.id)]),
-      ([tree, granted]) => {
+      () => Promise.all([
+        menuApi.tree(),
+        roleApi.getMenus(r.id),
+        moduleApi.list().catch(() => modules.value),
+      ]),
+      ([tree, granted, latestModules]) => {
+        modules.value = latestModules
         menuRoleId.value = r.id
         menuTree.value = tree
         menuGranted.value = granted
-        defaultModuleId.value = auth.currentModuleId ?? modules.value[0]?.id ?? UNASSIGNED
+        const currentEnabled = auth.currentModuleId != null
+          && enabledModules.value.some((m) => m.id === auth.currentModuleId)
+          ? auth.currentModuleId
+          : null
+        defaultModuleId.value = currentEnabled ?? enabledModules.value[0]?.id ?? UNASSIGNED
         showMenus.value = true
       },
     )
@@ -443,7 +453,7 @@ async function saveCopy() {
     <GrantMenuTable
       :tree="menuTree"
       :granted="menuGranted"
-      :modules="modules"
+      :modules="enabledModules"
       :default-module-id="defaultModuleId"
       @update:checked="onMenuCheckedUpdate"
     />

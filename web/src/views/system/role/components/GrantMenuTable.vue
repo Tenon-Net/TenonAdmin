@@ -10,7 +10,7 @@ const UNASSIGNED = 0
 
 interface ButtonItem { id: ApiId; title: string; checked: boolean }
 interface MenuRow { id: ApiId; title: string; checked: boolean; buttons: ButtonItem[] }
-interface CatalogGroup { id: ApiId; title: string; checked: boolean; indeterminate: boolean; menus: MenuRow[] }
+interface CatalogGroup { id: ApiId; moduleId: ApiId | null; title: string; checked: boolean; indeterminate: boolean; menus: MenuRow[] }
 
 const props = defineProps<{
   tree: MenuTreeNode[]
@@ -23,13 +23,65 @@ const emit = defineEmits<{ (e: 'update:checked', ids: ApiId[]): void }>()
 
 const { t } = useI18n()
 const search = shallowRef('')
-const moduleId = shallowRef(props.defaultModuleId)
-watch(() => props.defaultModuleId, (v) => { moduleId.value = v })
 
-const moduleOptions = computed(() => [
-  ...props.modules.map((m) => ({ label: m.title, value: m.id })),
-  { label: t('menu.moduleUnassigned'), value: UNASSIGNED },
-])
+const activeModules = computed(() => props.modules.filter((m) => m.enabled !== false))
+const activeModuleIds = computed(() => new Set<ApiId>(activeModules.value.map((m) => m.id)))
+
+function filterEnabledTree(nodes: MenuTreeNode[]): MenuTreeNode[] {
+  const result: MenuTreeNode[] = []
+  for (const node of nodes) {
+    if (node.enabled === false) continue
+    const children = filterEnabledTree(node.children ?? [])
+    if (node.type === MenuType.Catalog) {
+      if (!children.some((c) => c.type === MenuType.Menu)) continue
+      result.push({ ...node, children })
+    } else if (node.type === MenuType.Menu) {
+      result.push({ ...node, children: children.filter((c) => c.type === MenuType.Button) })
+    } else if (node.type === MenuType.Button) {
+      result.push({ ...node, children: [] })
+    }
+  }
+  return result
+}
+
+const enabledTopNodes = computed(() => {
+  const filtered = filterEnabledTree(props.tree).filter(
+    (n) => n.type === MenuType.Catalog || n.type === MenuType.Menu,
+  )
+  if (props.modules.length === 0) return filtered
+  const allowedIds = activeModuleIds.value
+  return filtered.filter((n) => n.moduleId == null || allowedIds.has(n.moduleId))
+})
+
+const hasUnassignedNodes = computed(() => enabledTopNodes.value.some((n) => n.moduleId == null))
+
+const moduleOptions = computed(() => {
+  const options = activeModules.value.map((m) => ({ label: m.title, value: m.id }))
+  if (hasUnassignedNodes.value) {
+    options.push({ label: t('menu.moduleUnassigned'), value: UNASSIGNED })
+  }
+  return options
+})
+
+const moduleId = shallowRef<ApiId | null>(null)
+
+function resolveModuleId(preferred: ApiId | null, fallback: ApiId | null): ApiId | null {
+  const options = moduleOptions.value
+  if (options.length === 0) return null
+  if (preferred != null && options.some((o) => o.value === preferred)) return preferred
+  if (fallback != null && options.some((o) => o.value === fallback)) return fallback
+  return options[0]!.value
+}
+
+watch(
+  [() => props.defaultModuleId, moduleOptions],
+  ([nextDefault], prev) => {
+    const prevDefault = prev?.[0]
+    const preferred = nextDefault !== prevDefault ? nextDefault : moduleId.value
+    moduleId.value = resolveModuleId(preferred, nextDefault)
+  },
+  { immediate: true },
+)
 
 function toMenuRow(m: MenuTreeNode, grantedSet: Set<ApiId>): MenuRow {
   return {
@@ -37,7 +89,7 @@ function toMenuRow(m: MenuTreeNode, grantedSet: Set<ApiId>): MenuRow {
     title: m.title,
     checked: grantedSet.has(m.id),
     buttons: m.children
-      .filter((b) => b.type === MenuType.Button)
+      .filter((b) => b.type === MenuType.Button && b.enabled !== false)
       .map((b) => ({ id: b.id, title: b.title, checked: grantedSet.has(b.id) })),
   }
 }
@@ -47,9 +99,12 @@ function buildGroups(tree: MenuTreeNode[], grantedSet: Set<ApiId>): CatalogGroup
     // 顶级 Menu（如工作台）：自身就是菜单行，无目录壳
     const menus: MenuRow[] = node.type === MenuType.Menu
       ? [toMenuRow(node, grantedSet)]
-      : node.children.filter((m) => m.type === MenuType.Menu).map((m) => toMenuRow(m, grantedSet))
+      : node.children
+          .filter((m) => m.type === MenuType.Menu && m.enabled !== false)
+          .map((m) => toMenuRow(m, grantedSet))
     const group: CatalogGroup = {
       id: node.id,
+      moduleId: node.moduleId ?? null,
       title: node.title,
       checked: grantedSet.has(node.id),
       indeterminate: false,
@@ -63,24 +118,21 @@ function buildGroups(tree: MenuTreeNode[], grantedSet: Set<ApiId>): CatalogGroup
 const allGroups = reactive<CatalogGroup[]>([])
 
 watch(
-  () => [props.tree, props.granted] as const,
-  ([tree, granted]) => {
+  [enabledTopNodes, () => props.granted],
+  ([topNodes, granted]) => {
     const set = new Set(granted)
-    const groups = buildGroups(
-      tree.filter((n) => n.type === MenuType.Catalog || n.type === MenuType.Menu),
-      set,
-    )
+    const groups = buildGroups(topNodes, set)
     allGroups.splice(0, allGroups.length, ...groups)
   },
   { immediate: true },
 )
 
-const filteredByModule = computed(() =>
-  allGroups.filter((g) => {
-    const node = props.tree.find((n) => n.id === g.id)
-    return moduleId.value === UNASSIGNED ? node?.moduleId == null : node?.moduleId === moduleId.value
-  }),
-)
+const filteredByModule = computed(() => {
+  if (moduleId.value == null) return []
+  return allGroups.filter((g) =>
+    moduleId.value === UNASSIGNED ? g.moduleId == null : g.moduleId === moduleId.value,
+  )
+})
 
 const filteredGroups = computed(() => {
   const q = search.value.trim().toLowerCase()
@@ -128,17 +180,17 @@ function toggleButton(group: CatalogGroup, menu: MenuRow) {
 }
 
 function collectChecked(): ApiId[] {
-  const ids: ApiId[] = []
+  const ids = new Set<ApiId>()
   for (const g of allGroups) {
-    if (g.checked || g.indeterminate) ids.push(g.id)
+    if (g.checked || g.indeterminate) ids.add(g.id)
     for (const m of g.menus) {
-      if (m.checked) ids.push(m.id)
+      if (m.checked) ids.add(m.id)
       for (const b of m.buttons) {
-        if (b.checked) ids.push(b.id)
+        if (b.checked) ids.add(b.id)
       }
     }
   }
-  return ids
+  return Array.from(ids)
 }
 
 function emitChecked() {
