@@ -1,6 +1,6 @@
 ---
 name: daisyui-install
-description: Installation notes for daisyUI 5
+description: Install daisyUI 5 only for an explicitly approved Tailwind CSS 4 integration.
 ---
 
 ## daisyUI 5 install notes
