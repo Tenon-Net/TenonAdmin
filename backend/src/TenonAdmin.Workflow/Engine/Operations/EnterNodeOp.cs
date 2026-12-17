@@ -196,8 +196,7 @@ public class EnterNodeOp(
 
         var signMode = MapSignMode(Node.Props?.Mode, providerKey);
 
-        // multiLeader(连续多级主管)的语义就是同一人跨级重现——不是意外重复,豁免去重。
-        if (string.Equals(providerKey, ApproverProviderKeys.MultiLeader, StringComparison.Ordinal))
+        if (!ShouldDeduplicateAdjacentApprovers(ctx, providerKey))
         {
             await CreateTaskAsync(ctx, users, signMode, cancellationToken);
             return;
@@ -205,6 +204,14 @@ public class EnterNodeOp(
 
         await CreateTaskDedupedAsync(ctx, users, signMode, cancellationToken);
     }
+
+    /// <summary>
+    /// 判定当前审批节点是否启用「相邻上一审批节点同一办理人自动去重」：
+    /// <c>multiLeader</c>（连续多级主管）恒豁免去重；其余按 节点级 &gt; 模型级 &gt; 默认 <c>true</c> 解析。
+    /// </summary>
+    protected virtual bool ShouldDeduplicateAdjacentApprovers(WfExecutionContext ctx, string providerKey) =>
+        !string.Equals(providerKey, ApproverProviderKeys.MultiLeader, StringComparison.Ordinal)
+        && (Node.Props?.DeduplicateAdjacentApprovers ?? ctx.Model.DeduplicateAdjacentApprovers ?? true);
 
     /// <summary>抄送:写 wf_cc 后立刻转移(抄送≠待办)。</summary>
     protected virtual async Task EnterCcAsync(WfExecutionContext ctx, CancellationToken cancellationToken)

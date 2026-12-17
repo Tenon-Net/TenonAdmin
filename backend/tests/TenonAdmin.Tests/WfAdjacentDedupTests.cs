@@ -232,6 +232,215 @@ public class WfAdjacentDedupTests
             .EnumerateArray().Select(x => x.GetInt64()).ToArray());
     }
 
+    [Fact]
+    public async Task Node_with_deduplicateAdjacentApprovers_false_creates_pending_task_without_auto_skip()
+    {
+        using var f = new WorkflowAppFactory();
+        var admin = await ClientFor(f, "superAdmin");
+        var aId = await AddUser(admin, "wf-nodedup-a");
+        var cId = await AddUser(admin, "wf-nodedup-c");
+        await AddUser(admin, "wf-nodedup-starter");
+
+        var model = new
+        {
+            version = 1,
+            root = new
+            {
+                id = "start",
+                type = "start",
+                name = "",
+                next = new
+                {
+                    id = "approve-1",
+                    type = "approval",
+                    name = "初审",
+                    props = new
+                    {
+                        assignee = new
+                        {
+                            provider = "user",
+                            @params = new Dictionary<string, object> { ["userIds"] = new[] { aId } },
+                        },
+                        mode = "any",
+                    },
+                    next = new
+                    {
+                        id = "approve-2",
+                        type = "approval",
+                        name = "合规复核",
+                        props = new
+                        {
+                            assignee = new
+                            {
+                                provider = "user",
+                                @params = new Dictionary<string, object> { ["userIds"] = new[] { aId } },
+                            },
+                            mode = "any",
+                            nobody = "block",
+                            deduplicateAdjacentApprovers = false,
+                        },
+                        next = new
+                        {
+                            id = "approve-3",
+                            type = "approval",
+                            name = "终审",
+                            props = new
+                            {
+                                assignee = new
+                                {
+                                    provider = "user",
+                                    @params = new Dictionary<string, object> { ["userIds"] = new[] { cId } },
+                                },
+                                mode = "any",
+                            },
+                            next = (object?)null,
+                        },
+                    },
+                },
+            },
+        };
+        var definitionId = await Publish(admin, "去重-节点级显式关闭", model);
+
+        var starter = await ClientFor(f, "wf-nodedup-starter");
+        var a = await ClientFor(f, "wf-nodedup-a");
+        var c = await ClientFor(f, "wf-nodedup-c");
+
+        var start = await PostEnvelope(starter, "/api/v1/workflow/instance/start", new { definitionId });
+        Assert.Equal(0, start.GetProperty("code").GetInt32());
+        var instanceId = start.GetProperty("data").GetProperty("instanceId").GetInt64();
+        var task1Id = start.GetProperty("data").GetProperty("createdTaskId").GetInt64();
+
+        var approve1 = await PostEnvelope(a, "/api/v1/workflow/task/approve", new { taskId = task1Id });
+        Assert.Equal(0, approve1.GetProperty("code").GetInt32());
+        Assert.Equal((int)WfInstanceStatus.Running,
+            approve1.GetProperty("data").GetProperty("instanceStatus").GetInt32());
+        Assert.Equal(new[] { aId }, approve1.GetProperty("data").GetProperty("newAssigneeUserIds")
+            .EnumerateArray().Select(x => x.GetInt64()).ToArray());
+
+        // approve-2 显式关闭相邻去重：A 仍收到真实 Pending 待办，且不记录 DuplicateApproverSkipped
+        var aTodo2 = await TodoFor(a, instanceId);
+        Assert.Equal("approve-2", aTodo2.GetProperty("nodeId").GetString());
+        Assert.Empty(await TodoItemsFor(c, instanceId));
+
+        var eventsAfter1 = await HistoryEventsFor(starter, instanceId);
+        Assert.DoesNotContain(eventsAfter1, e =>
+            e.GetProperty("eventType").GetInt32() == (int)WfHistoryEventType.DuplicateApproverSkipped &&
+            e.GetProperty("nodeId").GetString() == "approve-2");
+        Assert.Contains(eventsAfter1, e =>
+            e.GetProperty("eventType").GetInt32() == (int)WfHistoryEventType.TaskCreated &&
+            e.GetProperty("nodeId").GetString() == "approve-2");
+
+        var approve2 = await PostEnvelope(a, "/api/v1/workflow/task/approve",
+            new { taskId = aTodo2.GetProperty("taskId").GetInt64() });
+        Assert.Equal(0, approve2.GetProperty("code").GetInt32());
+
+        var cTodo = await TodoFor(c, instanceId);
+        Assert.Equal("approve-3", cTodo.GetProperty("nodeId").GetString());
+        var approve3 = await PostEnvelope(c, "/api/v1/workflow/task/approve",
+            new { taskId = cTodo.GetProperty("taskId").GetInt64() });
+        Assert.Equal(0, approve3.GetProperty("code").GetInt32());
+        Assert.Equal((int)WfInstanceStatus.Approved,
+            approve3.GetProperty("data").GetProperty("instanceStatus").GetInt32());
+    }
+
+    [Fact]
+    public async Task Model_level_deduplicateAdjacentApprovers_false_is_inherited_and_node_true_overrides_it()
+    {
+        using var f = new WorkflowAppFactory();
+        var admin = await ClientFor(f, "superAdmin");
+        var aId = await AddUser(admin, "wf-modeldedup-a");
+        await AddUser(admin, "wf-modeldedup-starter");
+
+        var model = new
+        {
+            version = 1,
+            deduplicateAdjacentApprovers = false,
+            root = new
+            {
+                id = "start",
+                type = "start",
+                name = "",
+                next = new
+                {
+                    id = "approve-1",
+                    type = "approval",
+                    name = "一级",
+                    props = new
+                    {
+                        assignee = new
+                        {
+                            provider = "user",
+                            @params = new Dictionary<string, object> { ["userIds"] = new[] { aId } },
+                        },
+                        mode = "any",
+                    },
+                    next = new
+                    {
+                        id = "approve-2",
+                        type = "approval",
+                        name = "二级(继承模型false)",
+                        props = new
+                        {
+                            assignee = new
+                            {
+                                provider = "user",
+                                @params = new Dictionary<string, object> { ["userIds"] = new[] { aId } },
+                            },
+                            mode = "any",
+                        },
+                        next = new
+                        {
+                            id = "approve-3",
+                            type = "approval",
+                            name = "三级(节点覆写true)",
+                            props = new
+                            {
+                                assignee = new
+                                {
+                                    provider = "user",
+                                    @params = new Dictionary<string, object> { ["userIds"] = new[] { aId } },
+                                },
+                                mode = "any",
+                                deduplicateAdjacentApprovers = true,
+                            },
+                            next = (object?)null,
+                        },
+                    },
+                },
+            },
+        };
+        var definitionId = await Publish(admin, "去重-模型级关闭与节点级覆写", model);
+
+        var starter = await ClientFor(f, "wf-modeldedup-starter");
+        var a = await ClientFor(f, "wf-modeldedup-a");
+
+        var start = await PostEnvelope(starter, "/api/v1/workflow/instance/start", new { definitionId });
+        Assert.Equal(0, start.GetProperty("code").GetInt32());
+        var instanceId = start.GetProperty("data").GetProperty("instanceId").GetInt64();
+        var task1Id = start.GetProperty("data").GetProperty("createdTaskId").GetInt64();
+
+        // 批完 approve-1 -> 进入 approve-2（继承模型 false，不跳过，正常建待办）
+        var approve1 = await PostEnvelope(a, "/api/v1/workflow/task/approve", new { taskId = task1Id });
+        Assert.Equal(0, approve1.GetProperty("code").GetInt32());
+        var aTodo2 = await TodoFor(a, instanceId);
+        Assert.Equal("approve-2", aTodo2.GetProperty("nodeId").GetString());
+
+        // 批完 approve-2 -> 进入 approve-3（节点显式覆写 true，自动跳过并直接完结 Approved）
+        var approve2 = await PostEnvelope(a, "/api/v1/workflow/task/approve",
+            new { taskId = aTodo2.GetProperty("taskId").GetInt64() });
+        Assert.Equal(0, approve2.GetProperty("code").GetInt32());
+        Assert.Equal((int)WfInstanceStatus.Approved,
+            approve2.GetProperty("data").GetProperty("instanceStatus").GetInt32());
+
+        var events = await HistoryEventsFor(starter, instanceId);
+        Assert.DoesNotContain(events, e =>
+            e.GetProperty("eventType").GetInt32() == (int)WfHistoryEventType.DuplicateApproverSkipped &&
+            e.GetProperty("nodeId").GetString() == "approve-2");
+        Assert.Contains(events, e =>
+            e.GetProperty("eventType").GetInt32() == (int)WfHistoryEventType.DuplicateApproverSkipped &&
+            e.GetProperty("nodeId").GetString() == "approve-3");
+    }
+
     /// <summary>
     /// 变长审批链构造器:<c>approve-1/approve-2/...</c> 依次相连,每节点固定 provider=<c>user</c>。
     /// </summary>

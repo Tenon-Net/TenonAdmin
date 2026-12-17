@@ -37,6 +37,12 @@ public sealed class WfModel
     /// <summary><see cref="WfNobodyAction.Transfer"/> 时流程级指定用户。</summary>
     public long? NobodyTransferUserId { get; set; }
 
+    /// <summary>
+    /// 流程级默认是否自动剔除在相邻上一审批节点已审批通过的同一办理人（默认 <c>null</c> 按 <c>true</c> 处理，保持向后兼容）。
+    /// 设为 <c>false</c> 时，除非节点显式覆写为 <c>true</c>，否则按解析出的审批人正常生成待办。
+    /// </summary>
+    public bool? DeduplicateAdjacentApprovers { get; set; }
+
     /// <summary>是否允许从通用发起入口启动当前定义。服务端引擎调用不受此选项限制。</summary>
     public bool AllowStandaloneStart { get; set; } = true;
 

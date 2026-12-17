@@ -129,6 +129,7 @@ export interface WfNodeProps {
   buttonLabels?: WfButtonLabels
   nobody?: WfNobodyAction
   nobodyTransferUserId?: number | string
+  deduplicateAdjacentApprovers?: boolean | null
   /** 审批节点字段权限;缺失项按 editable 处理。 */
   formPerms?: WfFormFieldPerm[]
   webhookUrl?: string
@@ -204,6 +205,7 @@ export interface WfModel extends WfActionPolicy {
   formComponent?: string | null
   nobody?: WfNobodyAction | null
   nobodyTransferUserId?: number | string | null
+  deduplicateAdjacentApprovers?: boolean | null
 }
 
 /** M1 可编辑的节点类型(不含 start 的「新增」)。 */

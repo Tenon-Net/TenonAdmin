@@ -15693,6 +15693,7 @@ export interface components {
             nobody?: null | components["schemas"]["WfNobodyAction"];
             /** Format: int64 */
             nobodyTransferUserId?: null | number | string;
+            deduplicateAdjacentApprovers?: null | boolean;
             allowStandaloneStart?: boolean;
             allowTransfer?: boolean;
             allowDelegate?: boolean;
@@ -15726,6 +15727,7 @@ export interface components {
             nobody?: null | components["schemas"]["WfNobodyAction"];
             /** Format: int64 */
             nobodyTransferUserId?: null | number | string;
+            deduplicateAdjacentApprovers?: null | boolean;
             formPerms?: null | components["schemas"]["WfFormFieldPerm"][];
             webhookUrl?: null | string;
             webhookMethod?: null | string;

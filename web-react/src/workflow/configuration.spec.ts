@@ -606,4 +606,40 @@ describe('workflow node configuration', () => {
       type: 'start', name: 'Start', formComponent: 'views/custom/form', formSchema, initiatorScope: [],
     })).toBeNull()
   })
+
+  it('preserves model-level and node-level deduplicateAdjacentApprovers when editing approval configuration', () => {
+    const model: WfModel = {
+      version: 1,
+      deduplicateAdjacentApprovers: false,
+      root: {
+        id: 'start',
+        type: 'start',
+        name: 'Start',
+        next: {
+          id: 'approval',
+          type: 'approval',
+          name: 'Approval',
+          props: {
+            assignee: { provider: 'user', params: { userIds: [1] } },
+            mode: 'any',
+            deduplicateAdjacentApprovers: true,
+          },
+          next: null,
+        },
+      },
+    }
+
+    const result = applyNodeConfiguration(model, 'approval', {
+      type: 'approval',
+      name: 'Compliance Review',
+      assignee: { provider: 'user', params: { userIds: [1, 2] } },
+      mode: 'all',
+      allPassRatio: 100,
+      returnPolicy: 'prev',
+      onReject: 'terminate',
+    })
+
+    expect(result?.deduplicateAdjacentApprovers).toBe(false)
+    expect(result?.root.next?.props?.deduplicateAdjacentApprovers).toBe(true)
+  })
 })

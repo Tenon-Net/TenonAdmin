@@ -76,6 +76,12 @@ public sealed class WfNodeProps
     public long? NobodyTransferUserId { get; set; }
 
     /// <summary>
+    /// 是否自动剔除在相邻上一审批节点已审批通过的同一办理人（默认 <c>null</c> 继承模型级配置，模型级默认 <c>true</c> 保持向后兼容）。
+    /// 设为 <c>false</c> 时，本节点按解析出的审批人正常生成待办，不因相邻上一节点同人已批而自动跳过。
+    /// </summary>
+    public bool? DeduplicateAdjacentApprovers { get; set; }
+
+    /// <summary>
     /// 字段权限矩阵(M1 预留空数组,M3 启用)。
     /// 仅 approval 有意义;cc 忽略。
     /// </summary>
