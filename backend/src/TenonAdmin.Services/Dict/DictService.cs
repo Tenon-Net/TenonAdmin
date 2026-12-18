@@ -22,6 +22,7 @@ public class DictService(
             .WhereIF(!string.IsNullOrEmpty(input.Code), t => t.Code.Contains(input.Code!))
             .WhereIF(!string.IsNullOrEmpty(input.Name), t => t.Name.Contains(input.Name!))
             .OrderBy(t => t.Sort)
+            .OrderBy(t => t.Id)
             .ToPagedListAsync(input.Current, input.Size);
 
     /// <inheritdoc />
@@ -55,6 +56,7 @@ public class DictService(
     /// <inheritdoc />
     public virtual async Task UpdateTypeAsync(long id, DictTypeInput input)
     {
+        types.Db.EnsureAfterCommitSupported();
         // Code 创建后不可变:只改 Name/Sort/Enabled/Remark,不动 entity.Code
         var entity = await GetTypeAsync(id);
         AdminException.ThrowIf(entity.IsSystem && (entity.Code != input.Code || !input.Enabled),
@@ -70,26 +72,35 @@ public class DictService(
     /// <inheritdoc />
     public virtual async Task DeleteTypeAsync(long id)
     {
-        var entity = await GetTypeAsync(id);
-        await EnsureTypesDeletableAsync([entity]);
-        await types.DeleteAsync(id);
-        await items.Db.Deleteable<SysDictItem>().Where(i => i.DictTypeCode == entity.Code).ExecuteCommandAsync();
-        await InvalidateAsync(entity.Code);
+        types.Db.EnsureAfterCommitSupported();
+        await types.Db.ExecuteInTransactionAsync(async () =>
+        {
+            var entity = await GetTypeAsync(id);
+            await EnsureTypesDeletableAsync([entity]);
+            await types.DeleteAsync(id);
+            await SoftDeleteItemsByTypeCodeAsync(entity.Code);
+            await InvalidateAsync(entity.Code);
+        });
     }
 
     /// <inheritdoc />
     public virtual async Task DeleteTypesBatchAsync(IReadOnlyCollection<long> ids)
     {
         if (ids.Count == 0) return;
-        var idList = ids.ToList();
-        var targets = await types.AsQueryable().Where(t => idList.Contains(t.Id)).ToListAsync();
-        await EnsureTypesDeletableAsync(targets);
-        foreach (var t in targets)
+        types.Db.EnsureAfterCommitSupported();
+        var idList = ids.Distinct().ToList();
+        await types.Db.ExecuteInTransactionAsync(async () =>
         {
-            await types.DeleteAsync(t.Id);
-            await items.Db.Deleteable<SysDictItem>().Where(i => i.DictTypeCode == t.Code).ExecuteCommandAsync();
-            await InvalidateAsync(t.Code);
-        }
+            var targets = await types.AsQueryable().Where(t => idList.Contains(t.Id)).ToListAsync();
+            if (targets.Count == 0) return;
+            await EnsureTypesDeletableAsync(targets);
+            foreach (var t in targets)
+            {
+                await types.DeleteAsync(t.Id);
+                await SoftDeleteItemsByTypeCodeAsync(t.Code);
+                await InvalidateAsync(t.Code);
+            }
+        });
     }
 
     /// <summary>在删除任何类型前检查全部目标，避免级联删除内置项。</summary>
@@ -109,21 +120,32 @@ public class DictService(
             ErrorCode.SystemDictProtected);
     }
 
+    /// <summary>软删除指定字典类型下所有未删除的字典项，保留历史审计记录；物理清理由回收站 Purge 执行。</summary>
+    protected virtual async Task SoftDeleteItemsByTypeCodeAsync(string typeCode)
+    {
+        var itemIds = await items.AsQueryable()
+            .Where(i => i.DictTypeCode == typeCode)
+            .Select(i => i.Id)
+            .ToListAsync();
+        foreach (var itemId in itemIds)
+            await items.DeleteAsync(itemId);
+    }
+
     /// <inheritdoc />
     public virtual async Task<IReadOnlyList<SysDictItem>> GetItemsByTypeAsync(string typeCode)
     {
+        if (types.Db.Ado.Transaction is not null)
+        {
+            // 事务内读取本事务写入但尚未提交的最新值时，绝不回填共享缓存，避免外层回滚后污染后续请求。
+            return await QueryEnabledItemsAsync(typeCode) ?? [];
+        }
+
         var key = CacheKeys.DictItems(typeCode);
         var cached = await cache.GetAsync<List<SysDictItem>>(key);
         if (cached is not null) return cached;
 
-        // 类型不存在或已停用 → 下拉空(与项 Enabled 过滤同口径)。UpdateType 已 Invalidate,不会读到停用前的缓存。
-        var type = await types.GetFirstAsync(t => t.Code == typeCode);
-        if (type is null || !type.Enabled) return [];
-
-        var list = await items.AsQueryable()
-            .Where(i => i.DictTypeCode == typeCode && i.Enabled)
-            .OrderBy(i => i.Sort)
-            .ToListAsync();
+        var list = await QueryEnabledItemsAsync(typeCode);
+        if (list is null) return [];
 
         var ttl = cacheOptions.PermissionMinutes > 0 ? TimeSpan.FromMinutes(cacheOptions.PermissionMinutes) : (TimeSpan?)null;
         await cache.SetAsync(key, list, ttl);
@@ -135,13 +157,20 @@ public class DictService(
         await items.AsQueryable()
             .Where(i => i.DictTypeCode == input.TypeCode)
             .OrderBy(i => i.Sort)
+            .OrderBy(i => i.Id)
             .ToPagedListAsync(input.Current, input.Size);
 
     /// <inheritdoc />
     public virtual async Task<long> AddItemAsync(DictItemInput input)
     {
+        types.Db.EnsureAfterCommitSupported();
         AdminException.ThrowIf(
-            await items.AsQueryable().ClearFilter<ISoftDelete>()
+            !await types.AnyAsync(t => t.Code == input.DictTypeCode),
+            ErrorCode.DictTypeNotFound);
+
+        // 仅校验未删除的活跃字典项唯一性：SysDictItem 无唯一索引且未纳入回收站，保留软删行供历史审计并允许同编码重建。
+        AdminException.ThrowIf(
+            await items.AsQueryable()
                 .AnyAsync(i => i.DictTypeCode == input.DictTypeCode && i.Value == input.Value),
             ErrorCode.DictItemValueExists);
 
@@ -161,6 +190,7 @@ public class DictService(
     /// <inheritdoc />
     public virtual async Task UpdateItemAsync(long id, DictItemInput input)
     {
+        types.Db.EnsureAfterCommitSupported();
         var entity = await items.GetByIdAsync(id);
         AdminException.ThrowIf(entity is null, ErrorCode.DictItemNotFound);
 
@@ -169,7 +199,12 @@ public class DictService(
             ErrorCode.SystemDictProtected);
 
         AdminException.ThrowIf(
-            await items.AsQueryable().ClearFilter<ISoftDelete>()
+            !await types.AnyAsync(t => t.Code == input.DictTypeCode),
+            ErrorCode.DictTypeNotFound);
+
+        // 仅校验未删除的活跃字典项唯一性，避免已软删的历史项阻断同编码重建或改值。
+        AdminException.ThrowIf(
+            await items.AsQueryable()
                 .AnyAsync(i => i.DictTypeCode == input.DictTypeCode && i.Value == input.Value && i.Id != id),
             ErrorCode.DictItemValueExists);
 
@@ -189,6 +224,7 @@ public class DictService(
     /// <inheritdoc />
     public virtual async Task DeleteItemAsync(long id)
     {
+        types.Db.EnsureAfterCommitSupported();
         var entity = await items.GetByIdAsync(id);
         AdminException.ThrowIf(entity is null, ErrorCode.DictItemNotFound);
         AdminException.ThrowIf(entity!.Id < 1000, ErrorCode.SeedDataProtected);
@@ -202,21 +238,38 @@ public class DictService(
     public virtual async Task DeleteItemsBatchAsync(IReadOnlyCollection<long> ids)
     {
         if (ids.Count == 0) return;
-        var idList = ids.ToList();
-        var targets = await items.AsQueryable().Where(i => idList.Contains(i.Id)).ToListAsync();
-        foreach (var it in targets)
+        types.Db.EnsureAfterCommitSupported();
+        var idList = ids.Distinct().ToList();
+        await types.Db.ExecuteInTransactionAsync(async () =>
         {
-            AdminException.ThrowIf(it.Id < 1000, ErrorCode.SeedDataProtected);
-            AdminException.ThrowIf(it.IsSystem, ErrorCode.SystemDictProtected);
-        }
-        foreach (var it in targets) await items.DeleteAsync(it.Id);
-        foreach (var code in targets.Select(i => i.DictTypeCode).Distinct()) await InvalidateAsync(code);
+            var targets = await items.AsQueryable().Where(i => idList.Contains(i.Id)).ToListAsync();
+            if (targets.Count == 0) return;
+            foreach (var it in targets)
+            {
+                AdminException.ThrowIf(it.Id < 1000, ErrorCode.SeedDataProtected);
+                AdminException.ThrowIf(it.IsSystem, ErrorCode.SystemDictProtected);
+            }
+            foreach (var it in targets) await items.DeleteAsync(it.Id);
+            foreach (var code in targets.Select(i => i.DictTypeCode).Distinct()) await InvalidateAsync(code);
+        });
     }
 
-    /// <summary>失效某字典类型的项缓存,并广播变更事件供订阅者感知。</summary>
-    private async Task InvalidateAsync(string typeCode)
+    private async Task<List<SysDictItem>?> QueryEnabledItemsAsync(string typeCode)
     {
-        await cache.RemoveAsync(CacheKeys.DictItems(typeCode));
-        await events.PublishAsync(new DictChangedEvent(typeCode));
+        // 类型不存在或已停用 → 下拉空(与项 Enabled 过滤同口径)。UpdateType 已 Invalidate,不会读到停用前的缓存。
+        var type = await types.GetFirstAsync(t => t.Code == typeCode);
+        if (type is null || !type.Enabled) return null;
+
+        return await items.AsQueryable()
+            .Where(i => i.DictTypeCode == typeCode && i.Enabled)
+            .OrderBy(i => i.Sort)
+            .OrderBy(i => i.Id)
+            .ToListAsync();
     }
+
+    /// <summary>失效某字典类型的项缓存,并广播变更事件(若在托管事务内则延后至最外层提交后独立执行),供订阅者感知。</summary>
+    private Task InvalidateAsync(string typeCode) =>
+        types.Db.RunAfterCommitAsync(
+            () => cache.RemoveAsync(CacheKeys.DictItems(typeCode)),
+            () => events.PublishAsync(new DictChangedEvent(typeCode)).AsTask());
 }

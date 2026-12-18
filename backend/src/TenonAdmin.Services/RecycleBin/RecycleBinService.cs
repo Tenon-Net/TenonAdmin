@@ -326,19 +326,39 @@ public class RecycleBinService(
                 AdminException.ThrowIf(entity.IsSystem, ErrorCode.SystemDictProtected);
 
                 var originalCode = StripDeletedUniqueSuffix(entity.Code, entity.Id, entity.IsDelete);
-                var hasSystemItem = await db.Queryable<SysDictItem>()
-                    .ClearFilter<ISoftDelete>()
-                    .AnyAsync(
-                        i => (i.DictTypeCode == originalCode || i.DictTypeCode == entity.Code) && i.IsSystem == true,
-                        ct);
+                var hasActiveSibling = originalCode != entity.Code && await db.Queryable<SysDictType>()
+                    .AnyAsync(t => t.Code == originalCode && t.Id != entity.Id, ct);
+                var hasSystemItem = hasActiveSibling
+                    ? await db.Queryable<SysDictItem>()
+                        .ClearFilter<ISoftDelete>()
+                        .AnyAsync(
+                            i => (i.DictTypeCode == entity.Code || (i.DictTypeCode == originalCode && i.IsDelete == true)) && i.IsSystem == true,
+                            ct)
+                    : await db.Queryable<SysDictItem>()
+                        .ClearFilter<ISoftDelete>()
+                        .AnyAsync(
+                            i => (i.DictTypeCode == originalCode || i.DictTypeCode == entity.Code) && i.IsSystem == true,
+                            ct);
                 AdminException.ThrowIf(hasSystemItem, ErrorCode.SystemDictProtected);
             },
             cleanAssociationsInTxAsync: async (entity, ct) =>
             {
                 var originalCode = StripDeletedUniqueSuffix(entity.Code, entity.Id, entity.IsDelete);
-                await db.Deleteable<SysDictItem>()
-                    .Where(i => i.DictTypeCode == originalCode || i.DictTypeCode == entity.Code)
-                    .ExecuteCommandAsync(ct);
+                var hasActiveSibling = originalCode != entity.Code && await db.Queryable<SysDictType>()
+                    .AnyAsync(t => t.Code == originalCode && t.Id != entity.Id, ct);
+                if (hasActiveSibling)
+                {
+                    // 已存在同原编码的新建活跃字典类型时，只物理清理该编码下已软删的旧子项，绝不误删新类型的活跃字典项。
+                    await db.Deleteable<SysDictItem>()
+                        .Where(i => i.DictTypeCode == entity.Code || (i.DictTypeCode == originalCode && i.IsDelete == true))
+                        .ExecuteCommandAsync(ct);
+                }
+                else
+                {
+                    await db.Deleteable<SysDictItem>()
+                        .Where(i => i.DictTypeCode == originalCode || i.DictTypeCode == entity.Code)
+                        .ExecuteCommandAsync(ct);
+                }
             },
             cancellationToken: cancellationToken);
 
