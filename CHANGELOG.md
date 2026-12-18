@@ -16,6 +16,13 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 <!-- #region releases -->
 ## Unreleased
 
+## 0.8.9 - 2026-12-18
+
+### Fixed
+
+- 修复 `DictService.AddItemAsync` 与 `UpdateItemAsync` 校验 `(DictTypeCode, Value)` 唯一性时误清 `ISoftDelete` 过滤器导致自定义字典项软删后同编码永久死锁（持续抛出 `ErrorCode.DictItemValueExists`）的缺陷；改为仅针对未删除的活跃字典项判重，保留软删历史行的原始编码与值供审计，同时允许删除后以相同编码重新创建。
+- 加固 `DictService` 事务一致性与查询确定性：`AddItemAsync`/`UpdateItemAsync` 写前校验目标未删除的 `SysDictType` 存在（缺失抛 `ErrorCode.DictTypeNotFound`）；`DeleteTypeAsync`/`DeleteTypesBatchAsync`/`DeleteItemsBatchAsync` 使用 `ExecuteInTransactionAsync` 包裹，删除非系统字典类型时对其下未删除子项改为软删除（置 `IsDelete = true` 并更新 `UpdateTime`/`UpdateUserId`），物理清理仍由 `RecycleBinService.PurgeDictTypeAsync` 执行并避免误删已重建同名类型的活跃子项；写操作统一在写前调用 `EnsureAfterCommitSupported()` 并通过 `RunAfterCommitAsync` 延后执行缓存失效与 `DictChangedEvent` 发布（活跃事务内 `GetItemsByTypeAsync` 绕过共享缓存防回滚污染）；`PageTypesAsync`、`GetItemsByTypeAsync` 与 `PageItemsAsync` 补充次级 `OrderBy(Id)` 保障同 `Sort` 值跨数据库排序稳定。
+
 ## 0.8.8 - 2026-12-18
 
 ### Added
