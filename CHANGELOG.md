@@ -16,6 +16,20 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 <!-- #region releases -->
 ## Unreleased
 
+## 0.8.8 - 2026-12-18
+
+### Added
+
+- `TenonAdmin.Services` 新增可替换回收站领域服务 `IRecycleBinService` / `RecycleBinService`（`ServicesSetup` 中以 `TryAddScoped` 注册，公开与按实体子步骤方法均为 `virtual`）以及按实体泛型的生命周期策略接口 `IRecyclePolicy<TEntity>`（支持多重注册并在恢复/彻底删除同一数据库事务内依次触发 `BeforeRestoreAsync`、`AfterRestoreAsync` 与 `BeforePurgeAsync`）；原 `RecycleBinItem` 与 `RecycleBinPageInput` DTO 上移至 `TenonAdmin.Services` 命名空间，`RecycleBinController` 改为委托给 `IRecycleBinService` 的薄控制器并保留原 4 参构造函数兼容。
+- `TenonAdmin.Workflow` 在 `WfModel` 与 `WfNodeProps` 新增可空属性 `DeduplicateAdjacentApprovers`（及 `EnterNodeOp.ShouldDeduplicateAdjacentApprovers` 虚方法），支持按审批节点或流程模型显式关闭「相邻审批节点同一审批人自动去重跳过」（`multiLeader` 继续豁免，其余默认仍为 `true` 且 `WfModelJson` 省略 `null` 值保持存量模型 100% 兼容）；同步更新 Vue（`web/`）与 React（`web-react/`）的 `src/workflow/schema.ts` 与 OpenAPI `src/api/schema.d.ts`。
+
+### Fixed
+
+- 修复 `RecycleBinController.Purge` 未对除字典类型外的实体校验 `IsDelete == true` 已软删态及内置保护（用户超管 `IsSuperAdmin` / `Id == 1`、内置模块 `Id == 1`、种子配置 `Id < 1000`、内置定时任务 `IsSystem`、含内置字典项的字典类型）导致在线记录或关联表被直接物理硬删的隐患，并将关联清理、`BeforePurgeAsync` 与 `HardDeleteAsync` 纳入 `ExecuteInTransactionAsync` 原子事务；`Restore` 补齐父机构、用户主属及 `SysUserOrg` 兼职机构/岗位、顶级目录 `ModuleId` 与父菜单引用一致性校验，并将权限/数据范围、`portal:gen`、配置/字典缓存与事件失效统一延后至 `RunAfterCommitAsync` 提交后触发。
+- 修复 Vue 模板角色授权抽屉未刷新可用模块列表且未过滤停用模块、停用节点、空目录与停用模块下顶级节点的问题，并按 `Set` 去重顶级 `MenuType.Menu` 勾选 ID。
+
+[公开接口清单与升级示例](https://github.com/Tenon-Net/TenonAdmin/blob/main/docs/upgrades/0.8.8.md)
+
 ## 0.8.7 - 2026-12-16
 
 ### Added
