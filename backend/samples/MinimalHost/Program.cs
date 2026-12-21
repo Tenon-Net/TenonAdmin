@@ -7,6 +7,7 @@ using TenonAdmin.Auth.WeCom;
 using TenonAdmin.Caching.Redis;
 using TenonAdmin.Excel;
 using TenonAdmin.Integration;
+using TenonAdmin.Mcp;
 using TenonAdmin.Workflow;
 
 // 验收基准(设计 §3.1):去掉那行可选包,就是三行、零配置即跑。
@@ -37,10 +38,17 @@ builder.Services.AddTenonAdminWorkflow(builder.Configuration);
 // UseIntegration 把本程序集挂进 CodeFirst/控制器。不调这两行即无相关表、端点、菜单与后台任务。
 builder.Services.AddTenonAdminIntegration(builder.Configuration);
 
+// 示例宿主在开发环境演示 MCP。其它环境须显式启用，诊断工具另受开关控制。
+var enableMcp = builder.Configuration.GetValue("TenonAdmin:Mcp:Enabled", builder.Environment.IsDevelopment());
+if (enableMcp)
+    builder.Services.AddTenonAdminMcp(builder.Configuration, o =>
+        o.EnableDiagnostics ??= builder.Environment.IsDevelopment());
+
 builder.Services.AddTenonAdmin(builder.Configuration, o =>
 {
     o.UseWorkflow();
     o.UseIntegration();
+    if (enableMcp) o.UseMcp();
 });
 var app = builder.Build();
 app.MapTenonAdmin();

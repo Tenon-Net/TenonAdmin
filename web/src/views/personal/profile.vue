@@ -2,9 +2,9 @@
 // 个人资料:自己能改的字段全在这(姓名/昵称/性别/手机/邮箱/头像);机构/职位由管理员维护,只读展示。
 // 提交是全量替换语义(后端 UpdateProfileInput):整表单一把梭,别做单字段 PATCH。
 // 手机/邮箱直接改不做二次验证——内核无短信/邮件通道,管理员本可在用户管理任改,操作日志留痕(后端注释同款理由)。
-import { onMounted, reactive, shallowRef, useTemplateRef } from 'vue'
+import { defineAsyncComponent, onMounted, reactive, shallowRef, useTemplateRef } from 'vue'
 import {
-  NCard, NForm, NFormItem, NInput, NButton, NSpin, useMessage,
+  NCard, NForm, NFormItem, NInput, NButton, NSpace, NSpin, useMessage,
   type FormInst, type FormRules,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
@@ -18,6 +18,9 @@ const { t } = useI18n()
 const message = useMessage()
 const user = useUserStore()
 
+const McpGrants = defineAsyncComponent(() => import('./McpGrants.vue'))
+const mcpEnabled = shallowRef(false)
+const showMcp = shallowRef(false)
 const loading = shallowRef(true)
 const saving = shallowRef(false)
 const formRef = useTemplateRef<FormInst | null>('formRef')
@@ -44,6 +47,7 @@ const initial = (name: string) => name.trim().charAt(0).toUpperCase() || '?'
 onMounted(async () => {
   try {
     const p = await personalApi.profile()
+    mcpEnabled.value = p.mcpEnabled === true
     model.account = p.account
     model.name = p.name
     model.nickname = p.nickname ?? ''
@@ -92,46 +96,54 @@ async function save() {
 </script>
 
 <template>
-  <n-card :bordered="true" :title="t('profile.title')" style="max-width: 560px">
-    <n-spin :show="loading">
-      <n-form ref="formRef" :model="model" :rules="rules" label-placement="left" :label-width="80">
-        <n-form-item :label="t('profile.avatar')">
-          <ImageUpload
-            v-model:value="model.avatar"
-            shape="circle"
-            :size="56"
-            crop
-            :placeholder-text="initial(model.name)"
-          />
-        </n-form-item>
-        <n-form-item :label="t('profile.account')">
-          <n-input :value="model.account" disabled />
-        </n-form-item>
-        <n-form-item :label="t('profile.name')" required>
-          <n-input v-model:value="model.name" :placeholder="t('profile.name')" />
-        </n-form-item>
-        <n-form-item :label="t('profile.nickname')">
-          <n-input v-model:value="model.nickname" :placeholder="t('profile.nickname')" />
-        </n-form-item>
-        <n-form-item :label="t('profile.gender')">
-          <DictSelect v-model:value="model.gender" type-code="gender" clearable :placeholder="t('profile.gender')" />
-        </n-form-item>
-        <n-form-item :label="t('profile.phone')" path="phone">
-          <n-input v-model:value="model.phone" :placeholder="t('profile.phone')" />
-        </n-form-item>
-        <n-form-item :label="t('profile.email')" path="email">
-          <n-input v-model:value="model.email" :placeholder="t('profile.email')" />
-        </n-form-item>
-        <n-form-item :label="t('profile.org')">
-          <n-input :value="model.org" disabled />
-        </n-form-item>
-        <n-form-item :label="t('profile.position')">
-          <n-input :value="model.position" disabled />
-        </n-form-item>
-        <n-form-item :label="' '">
-          <n-button type="primary" :loading="saving" :disabled="!model.name.trim()" @click="save">{{ t('common.save') }}</n-button>
-        </n-form-item>
-      </n-form>
-    </n-spin>
-  </n-card>
+  <n-space vertical :size="16">
+    <n-card :bordered="true" :title="t('profile.title')" style="max-width: 560px">
+      <template v-if="mcpEnabled" #header-extra>
+        <n-button size="small" secondary :aria-expanded="showMcp" @click="showMcp = !showMcp">
+          {{ t('mcp.title') }}
+        </n-button>
+      </template>
+      <n-spin :show="loading">
+        <n-form ref="formRef" :model="model" :rules="rules" label-placement="left" :label-width="80">
+          <n-form-item :label="t('profile.avatar')">
+            <ImageUpload
+              v-model:value="model.avatar"
+              shape="circle"
+              :size="56"
+              crop
+              :placeholder-text="initial(model.name)"
+            />
+          </n-form-item>
+          <n-form-item :label="t('profile.account')">
+            <n-input :value="model.account" disabled />
+          </n-form-item>
+          <n-form-item :label="t('profile.name')" required>
+            <n-input v-model:value="model.name" :placeholder="t('profile.name')" />
+          </n-form-item>
+          <n-form-item :label="t('profile.nickname')">
+            <n-input v-model:value="model.nickname" :placeholder="t('profile.nickname')" />
+          </n-form-item>
+          <n-form-item :label="t('profile.gender')">
+            <DictSelect v-model:value="model.gender" type-code="gender" clearable :placeholder="t('profile.gender')" />
+          </n-form-item>
+          <n-form-item :label="t('profile.phone')" path="phone">
+            <n-input v-model:value="model.phone" :placeholder="t('profile.phone')" />
+          </n-form-item>
+          <n-form-item :label="t('profile.email')" path="email">
+            <n-input v-model:value="model.email" :placeholder="t('profile.email')" />
+          </n-form-item>
+          <n-form-item :label="t('profile.org')">
+            <n-input :value="model.org" disabled />
+          </n-form-item>
+          <n-form-item :label="t('profile.position')">
+            <n-input :value="model.position" disabled />
+          </n-form-item>
+          <n-form-item :label="' '">
+            <n-button type="primary" :loading="saving" :disabled="!model.name.trim()" @click="save">{{ t('common.save') }}</n-button>
+          </n-form-item>
+        </n-form>
+      </n-spin>
+    </n-card>
+    <McpGrants v-if="mcpEnabled && showMcp" />
+  </n-space>
 </template>

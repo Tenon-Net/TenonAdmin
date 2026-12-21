@@ -18,6 +18,7 @@
     <Project Path="src/TenonAdmin.Email.MailKit/TenonAdmin.Email.MailKit.csproj" />
     <Project Path="src/TenonAdmin.Excel/TenonAdmin.Excel.csproj" />
     <Project Path="src/TenonAdmin.Integration/TenonAdmin.Integration.csproj" />
+    <Project Path="src/TenonAdmin.Mcp/TenonAdmin.Mcp.csproj" />
     <Project Path="src/TenonAdmin.Observability.OpenTelemetry/TenonAdmin.Observability.OpenTelemetry.csproj" />
     <Project Path="src/TenonAdmin.Services/TenonAdmin.Services.csproj" />
     <Project Path="src/TenonAdmin.Sms/TenonAdmin.Sms.csproj" />
@@ -31,6 +32,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/TenonAdmin.Tests/TenonAdmin.Tests.csproj" />
+    <Project Path="tests/TenonAdmin.McpTestHost/TenonAdmin.McpTestHost.csproj" />
     <Project Path="tests/TenonAdmin.TestHost/TenonAdmin.TestHost.csproj" />
     <Project Path="tests/TenonAdmin.WorkflowTestHost/TenonAdmin.WorkflowTestHost.csproj" />
     <Project Path="tests/TenonAdmin.IntegrationTestHost/TenonAdmin.IntegrationTestHost.csproj" />

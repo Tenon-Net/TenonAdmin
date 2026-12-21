@@ -52,6 +52,12 @@ public interface ISessionService
     /// <summary>会话是否活跃(数据库校验吊销与有效期，缓存辅助活动时间)。强退/登出/过期后即为 false。</summary>
     Task<bool> IsActiveAsync(string sessionId);
 
+    /// <summary>
+    /// 校验会话归属和有效性，保持网页活动时间不变。
+    /// 自定义会话服务未实现此能力时拒绝依赖该会话的授权。
+    /// </summary>
+    Task<bool> IsActiveWithoutTouchAsync(long userId, string sessionId) => Task.FromResult(false);
+
     /// <summary>用刷新令牌换发新令牌对:校验 + 轮换(旧置 Used)+ 复用检测(重放整会话吊销)。失败抛 40007。</summary>
     Task<RefreshedSession> RefreshAsync(string refreshToken);
 
