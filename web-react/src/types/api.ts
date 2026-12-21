@@ -56,6 +56,8 @@ export interface UserProfile {
   /** 头像(文件签名直链 ViewUrl,直接进 img) */
   avatar?: string | null
   isSuperAdmin: boolean
+  /** MCP 卫星包启用时显示授权管理入口。 */
+  mcpEnabled?: boolean
 }
 
 /** 我的会话项(后端 MySessionItem;个人视角,isCurrent 标记本次请求所用会话)。 */

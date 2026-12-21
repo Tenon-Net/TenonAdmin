@@ -3,6 +3,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 import { App as AntdApp } from 'antd'
 import '@/locales'
 import { personalApi } from '@/api'
+import { mcpApi } from '@/api/mcp'
 import { useUserStore } from '@/stores/user'
 import type { UserProfile } from '@/types/api'
 
@@ -37,5 +38,24 @@ describe('ProfilePage', () => {
     )
     expect(useUserStore.getState().userInfo?.name).toBe('张三') // 顶栏名即时同步
     expect(useUserStore.getState().userInfo?.avatar).toBe('u')
+  })
+
+  it('只在宿主启用且用户展开后加载 MCP 管理', async () => {
+    const getMcp = vi.spyOn(mcpApi, 'dashboard').mockResolvedValue({
+      grants: [], tools: [], requireSession: false, tokenHours: 168, boundHours: 8, resourceUrl: 'https://admin.test/mcp', oauthEnabled: false,
+    })
+    const view = mount()
+    await screen.findByDisplayValue('张三')
+    expect(screen.queryByRole('button', { name: 'MCP 授权' })).toBeNull()
+    expect(getMcp).not.toHaveBeenCalled()
+
+    view.unmount()
+    vi.mocked(personalApi.profile).mockResolvedValue({ ...PROFILE, mcpEnabled: true })
+    mount()
+    const toggle = await screen.findByRole('button', { name: 'MCP 授权' })
+    expect(getMcp).not.toHaveBeenCalled()
+    fireEvent.click(toggle)
+    await screen.findByText('当前没有可授权的工具。')
+    expect(getMcp).toHaveBeenCalledTimes(1)
   })
 })
