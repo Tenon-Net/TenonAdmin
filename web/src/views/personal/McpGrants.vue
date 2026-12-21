@@ -112,7 +112,7 @@ async function revoke(grant: McpGrant) {
             <n-form-item :label="t('mcp.serverUrl')" :show-feedback="false">
               <n-input :value="overview.resourceUrl" :input-props="{ 'aria-label': t('mcp.serverUrl') }" readonly />
             </n-form-item>
-            <n-text v-if="overview.oauthEnabled" depth="3">{{ t('mcp.oauthHint') }}</n-text>
+            <n-text v-if="overview.oAuthEnabled" depth="3">{{ t('mcp.oauthHint') }}</n-text>
 
             <n-space v-if="issuedGrant" vertical :size="8">
               <n-alert type="warning">{{ t('mcp.tokenOnce') }}</n-alert>

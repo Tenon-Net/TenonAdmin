@@ -42,7 +42,7 @@ describe('ProfilePage', () => {
 
   it('只在宿主启用且用户展开后加载 MCP 管理', async () => {
     const getMcp = vi.spyOn(mcpApi, 'dashboard').mockResolvedValue({
-      grants: [], tools: [], requireSession: false, tokenHours: 168, boundHours: 8, resourceUrl: 'https://admin.test/mcp', oauthEnabled: false,
+      grants: [], tools: [], requireSession: false, tokenHours: 168, boundHours: 8, resourceUrl: 'https://admin.test/mcp', oAuthEnabled: false,
     })
     const view = mount()
     await screen.findByDisplayValue('张三')

@@ -1,3 +1,4 @@
+import type { components } from '@/api/schema'
 import type { ApiId } from '@/types/api'
 
 export interface McpGrant {
@@ -13,15 +14,18 @@ export interface McpGrant {
   revocable?: boolean
 }
 
-export interface McpDashboard {
+interface McpDashboardFallback {
   tools: { name: string; description: string; requiresSession: boolean }[]
   grants: McpGrant[]
   requireSession: boolean
   tokenHours: number
   boundHours: number
   resourceUrl: string
-  oauthEnabled: boolean
+  oAuthEnabled: boolean
 }
+
+/** 优先使用宿主生成的概览契约，仅在未装配 MCP 时使用备用类型。 */
+export type McpDashboard = components['schemas'] extends { McpOverview: infer T } ? T : McpDashboardFallback
 
 export interface McpGrantInput {
   clientName: string

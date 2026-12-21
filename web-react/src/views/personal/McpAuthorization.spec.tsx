@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App as AntdApp } from 'antd'
 import '@/locales'
+import zhCN from '@/locales/zh-CN'
 import { mcpApi, mcpPermissions } from '@/api/mcp'
 import { useAuthStore } from '@/stores/auth'
 import type { McpDashboard, McpGrant } from '@/types/mcp'
@@ -25,7 +26,7 @@ const dashboard: McpDashboard = {
   tokenHours: 168,
   boundHours: 8,
   resourceUrl: 'https://admin.test/mcp',
-  oauthEnabled: true,
+  oAuthEnabled: true,
 }
 
 const mount = () => render(<AntdApp><McpAuthorization /></AntdApp>)
@@ -43,6 +44,13 @@ afterEach(() => {
 })
 
 describe('MCP 授权管理', () => {
+  it.each([true, false])('按概览中的 oAuthEnabled=%s 显示或隐藏浏览器授权提示', async (oAuthEnabled) => {
+    vi.mocked(mcpApi.dashboard).mockResolvedValue({ ...dashboard, oAuthEnabled })
+    mount()
+    await screen.findByText(dashboard.resourceUrl)
+    expect(screen.queryByText(zhCN.mcp.oauthHint) !== null).toBe(oAuthEnabled)
+  })
+
   it('选择工具后提示会话约束，签发后可复制，关闭后清除令牌原文', async () => {
     const issue = vi.spyOn(mcpApi, 'issue').mockResolvedValue({ grant, token: issuedToken })
     const copy = vi.fn().mockResolvedValue(undefined)

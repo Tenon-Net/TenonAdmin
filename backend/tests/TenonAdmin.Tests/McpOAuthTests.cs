@@ -55,6 +55,8 @@ public partial class McpHttpTests
     {
         using var host = new OAuthFactory();
         using var browser = await LoginAsync(host, "superAdmin");
+        var dashboard = await ReadOkAsync(await browser.GetAsync(PersonalPath));
+        Assert.True(dashboard.GetProperty("oAuthEnabled").GetBoolean());
         using var client = host.NewClient();
         using var metadata = await client.GetAsync("/.well-known/oauth-protected-resource/mcp");
         var config = await metadata.ReadEnvelope();

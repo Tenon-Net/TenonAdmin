@@ -53,6 +53,7 @@ public partial class McpHttpTests
         Assert.True((await ReadOkAsync(await admin.GetAsync("/api/v1/personal/profile"))).GetProperty("mcpEnabled").GetBoolean());
         var overview = await ReadOkAsync(await admin.GetAsync(PersonalPath));
         Assert.Equal("https://localhost/mcp", overview.GetProperty("resourceUrl").GetString());
+        Assert.False(overview.GetProperty("oAuthEnabled").GetBoolean());
         Assert.Contains(overview.GetProperty("tools").EnumerateArray(), tool => tool.GetProperty("name").GetString() == InspectUserTool);
 
         await AssertMcpUnauthorizedAsync(mcp, null);

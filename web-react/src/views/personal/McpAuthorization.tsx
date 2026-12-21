@@ -278,7 +278,7 @@ export default function McpAuthorization() {
           <Flex vertical gap={4}>
             <Typography.Text strong>{t('mcp.resourceUrl')}</Typography.Text>
             <CopyText value={dashboard.resourceUrl} showMessage />
-            {dashboard.oauthEnabled && <Typography.Text type="secondary">{t('mcp.oauthHint')}</Typography.Text>}
+            {dashboard.oAuthEnabled && <Typography.Text type="secondary">{t('mcp.oauthHint')}</Typography.Text>}
           </Flex>
           {issued ? (
             <Alert

@@ -48,7 +48,7 @@ const overview: McpOverview = {
   tokenHours: 168,
   boundHours: 8,
   resourceUrl: 'https://mcp.example.test/mcp',
-  oauthEnabled: true,
+  oAuthEnabled: true,
 }
 
 let app: App<Element> | undefined
@@ -113,6 +113,17 @@ describe('个人中心 MCP 授权', () => {
 
     expect(button('MCP 客户端授权')).toBeUndefined()
     expect(api.overview).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('按概览中的 oAuthEnabled=%s 显示或隐藏浏览器授权提示', async (oAuthEnabled) => {
+    api.overview.mockResolvedValue({ ...overview, oAuthEnabled })
+    await mountProfile(true)
+    await press('MCP 客户端授权')
+    await vi.waitFor(() => {
+      const url = host.querySelector<HTMLInputElement>(`input[aria-label="${zhCN.mcp.serverUrl}"]`)
+      expect(url?.value).toBe(overview.resourceUrl)
+    })
+    expect(host.textContent?.includes(zhCN.mcp.oauthHint)).toBe(oAuthEnabled)
   })
 
   it('按选中的工具提示会话策略，仅当次显示和复制令牌', async () => {
