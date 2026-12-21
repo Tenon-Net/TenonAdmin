@@ -9,6 +9,7 @@ namespace TenonAdmin.Services;
 public class SysUser : BaseEntity
 {
     internal const int TelMaxLength = 32;
+    internal const int RemarkMaxLength = 256;
 
     [SugarColumn(Length = 64, ColumnDescription = "登录账号(唯一)")]
     public string Account { get; set; } = "";
@@ -60,6 +61,9 @@ public class SysUser : BaseEntity
     /// <summary>停用后无法登录、已有会话由权限过滤器拦截(设计 §15)</summary>
     [SugarColumn(ColumnDescription = "是否启用")]
     public bool Enabled { get; set; } = true;
+
+    [SugarColumn(Length = RemarkMaxLength, ColumnDescription = "备注", IsNullable = true)]
+    public string? Remark { get; set; }
 
     /// <summary>
     /// 超级管理员标志:授权管道直接放行、不受 RBAC 约束(设计 §6 授权管道第一步)。

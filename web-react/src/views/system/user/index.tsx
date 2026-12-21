@@ -412,6 +412,10 @@ export default function UserPage() {
         title: t('user.superAdmin'), dataIndex: 'isSuperAdmin', search: false, width: 90,
         render: (_, r) => (r.isSuperAdmin ? <Tag color="warning">{t('user.superAdmin')}</Tag> : '—'),
       },
+      {
+        title: t('user.remark'), dataIndex: 'remark', search: false, hideInTable: true, ellipsis: true,
+        render: (_, r) => r.remark || '—',
+      },
       { title: t('user.createTime'), dataIndex: 'createTime', search: false, sorter: true },
       {
         // 操作:编辑/删除外露;重置密码、解绑验证器进「更多」(放操作列末尾)。
@@ -732,6 +736,16 @@ export default function UserPage() {
                 </Form.Item>
               </Col>
             )}
+            <Col span={24}>
+              <Form.Item name="remark" label={t('user.remark')}>
+                <Input.TextArea
+                  autoSize={{ minRows: 2, maxRows: 4 }}
+                  maxLength={256}
+                  showCount
+                  placeholder={t('user.remarkPlaceholder')}
+                />
+              </Form.Item>
+            </Col>
             <Col span={24}>
               {/* 头像:受控 state，接入带圆形裁剪的 ImageUpload，存 viewUrl 签名直链。 */}
               <Form.Item label={t('user.avatar')}>

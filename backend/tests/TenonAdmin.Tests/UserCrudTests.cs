@@ -99,6 +99,52 @@ public class UserCrudTests
     }
 
     [Fact]
+    public async Task User_remark_can_be_added_edited_preserved_and_cleared()
+    {
+        using var f = new AdminAppFactory();
+        var admin = await SuperAdminClient(f);
+
+        var add = await (await admin.PostJson("/api/v1/sys/user",
+            new { account = "crud-remark", password = "Test@123456", name = "Remark User", remark = "  外派驻场人员  ", enabled = true, roleIds = Array.Empty<long>() })).ReadEnvelope();
+        Assert.Equal(0, add.GetProperty("code").GetInt32());
+        var id = add.GetProperty("data").GetProperty("id").GetInt64();
+        var url = $"/api/v1/sys/user/{id}";
+
+        var added = await (await admin.GetAsync(url)).ReadEnvelope();
+        Assert.Equal("外派驻场人员", added.GetProperty("data").GetProperty("remark").GetString());
+
+        var page = await (await admin.GetAsync("/api/v1/sys/user/page?Account=crud-remark")).ReadEnvelope();
+        var row = Assert.Single(page.GetProperty("data").GetProperty("items").EnumerateArray());
+        Assert.Equal("外派驻场人员", row.GetProperty("remark").GetString());
+
+        // 省略 remark 字段更新其余资料时保留原备注
+        var preserved = await (await admin.PutJson(url,
+            new { name = "Remark User 2", enabled = true, roleIds = Array.Empty<long>() })).ReadEnvelope();
+        Assert.Equal(0, preserved.GetProperty("code").GetInt32());
+        var afterPreserve = await (await admin.GetAsync(url)).ReadEnvelope();
+        Assert.Equal("Remark User 2", afterPreserve.GetProperty("data").GetProperty("name").GetString());
+        Assert.Equal("外派驻场人员", afterPreserve.GetProperty("data").GetProperty("remark").GetString());
+
+        // 超长备注返回业务码 UserRemarkTooLong
+        var tooLong = await (await admin.PutJson(url,
+            new { name = "Remark User 2", remark = new string('a', 257), enabled = true })).ReadEnvelope();
+        Assert.Equal((int)ErrorCode.UserRemarkTooLong, tooLong.GetProperty("code").GetInt32());
+
+        // 显式更新与清空
+        var updated = await (await admin.PutJson(url,
+            new { name = "Remark User 2", remark = "  已调回总部  ", enabled = true })).ReadEnvelope();
+        Assert.Equal(0, updated.GetProperty("code").GetInt32());
+        var afterUpdate = await (await admin.GetAsync(url)).ReadEnvelope();
+        Assert.Equal("已调回总部", afterUpdate.GetProperty("data").GetProperty("remark").GetString());
+
+        var cleared = await (await admin.PutJson(url,
+            new { name = "Remark User 2", remark = (string?)null, enabled = true })).ReadEnvelope();
+        Assert.Equal(0, cleared.GetProperty("code").GetInt32());
+        var afterClear = await (await admin.GetAsync(url)).ReadEnvelope();
+        Assert.Null(afterClear.GetProperty("data").GetProperty("remark").GetString());
+    }
+
+    [Fact]
     public async Task Delete_user_removes_it_from_page()
     {
         using var f = new AdminAppFactory();

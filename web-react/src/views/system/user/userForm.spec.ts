@@ -8,7 +8,7 @@ import type { UserDetail } from '@/types/api'
 
 const filled: UserForm = {
   account: 'alice', password: 's3cret', name: 'Alice', nickname: 'A', phone: '13800000000', tel: '010-12345678-02', email: 'a@b.com',
-  gender: 'M', enabled: true, forceTotp: true, totpEnabled: false, sensitiveMasked: false,
+  gender: 'M', enabled: true, remark: '外派驻场', forceTotp: true, totpEnabled: false, sensitiveMasked: false,
   secondaryOrgs: [], roleIds: [1, 2], roleExpiries: {},
   orgId: 7, positionId: 3, directorId: 9, avatar: 'a.png',
 }
@@ -23,20 +23,22 @@ describe('toAddInput 空值语义', () => {
     expect(toAddInput({ ...filled, password: 'x' }).password).toBe('x')
   })
   it('可空文本留空 → null(显式置空),不是 undefined', () => {
-    const r = toAddInput({ ...filled, nickname: '', phone: '', tel: '', email: '' })
+    const r = toAddInput({ ...filled, nickname: '', phone: '', tel: '', email: '', remark: '   ' })
     expect(r.nickname).toBeNull()
     expect(r.phone).toBeNull()
     expect(r.tel).toBeNull()
     expect(r.email).toBeNull()
+    expect(r.remark).toBeNull()
     expect(r.nickname).not.toBeUndefined() // 钉死 nickname 被改成 `|| undefined`
   })
-  it('roleIds / enabled / forceTotp / gender 原样透传', () => {
-    const r = toAddInput({ ...filled, roleIds: [5, 6], enabled: false, forceTotp: true, gender: 'F' })
+  it('roleIds / enabled / forceTotp / gender / tel / remark 原样透传', () => {
+    const r = toAddInput({ ...filled, roleIds: [5, 6], enabled: false, forceTotp: true, gender: 'F', remark: '  主联系人  ' })
     expect(r.roleIds).toEqual([5, 6])
     expect(r.enabled).toBe(false)
     expect(r.forceTotp).toBe(true)
     expect(r.gender).toBe('F')
     expect(r.tel).toBe('010-12345678-02')
+    expect(r.remark).toBe('主联系人')
   })
 })
 
@@ -47,6 +49,7 @@ describe('toUpdateInput 全量替换:透传字段不能丢', () => {
     expect(r.positionId).toBe(3)
     expect(r.directorId).toBe(9)
     expect(r.avatar).toBe('a.png')
+    expect(r.remark).toBe('外派驻场')
     expect(r.forceTotp).toBe(true)
   })
   it('不含 account/password(更新入参无此两项)', () => {
@@ -69,6 +72,7 @@ describe('detailToForm 回显', () => {
     expect(f.nickname).toBe('')
     expect(f.phone).toBe('')
     expect(f.tel).toBe('')
+    expect(f.remark).toBe('')
     expect(f.gender).toBeNull() // gender 保持可空(select 而非 input)
     expect(f.avatar).toBe('x.png')
     expect(f.orgId).toBe(5)

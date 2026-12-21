@@ -281,6 +281,13 @@ const columns: ProTableColumn<UserItem>[] = [
     render: (r) =>
       r.isSuperAdmin ? h(NTag, { type: 'warning', size: 'small', bordered: false }, () => t('user.superAdmin')) : '—',
   },
+  {
+    key: 'remark',
+    title: () => t('user.remark'),
+    hideInTable: true,
+    ellipsis: { tooltip: true },
+    render: (r) => r.remark || '—',
+  },
   { key: 'createTime', title: () => t('user.createTime'), format: 'datetime', sorter: true },
   // 操作:编辑/删除外露;重置密码、解绑验证器进「更多」(放操作列末尾)。
   // width 须够「编辑+删除+更多」单行;wrap:false 禁止 NSpace 默认换行(否则「更多」掉到删除下一行)。

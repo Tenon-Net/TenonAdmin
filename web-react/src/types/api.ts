@@ -108,6 +108,7 @@ export interface UserItem {
   positionName?: string | null
   directorName?: string | null
   enabled: boolean
+  remark?: string | null
   isSuperAdmin: boolean
   /** 管理员显式强制 TOTP(只能加严)。 */
   forceTotp?: boolean
@@ -457,6 +458,7 @@ export interface AddUserInput {
   positionId?: ApiId | null
   directorId?: ApiId | null
   enabled: boolean
+  remark?: string | null
   /** 建号即强制 TOTP。 */
   forceTotp?: boolean
   roleIds: ApiId[]
@@ -480,6 +482,8 @@ export interface UpdateUserInput {
   phone?: string | null
   /** 省略保留原值，显式 null 清空。 */
   tel?: string | null
+  /** 省略保留原值，显式 null 清空。 */
+  remark?: string | null
   email?: string | null
   gender?: string | null
   avatar?: string | null
@@ -509,6 +513,7 @@ export interface UserDetail {
   positionId?: ApiId | null
   directorId?: ApiId | null
   enabled: boolean
+  remark?: string | null
   isSuperAdmin: boolean
   forceTotp?: boolean
   totpEnabled?: boolean

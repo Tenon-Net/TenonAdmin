@@ -45,6 +45,7 @@ public class CodeFirstNullableUpgradeTests
                 db.DbMaintenance.DropColumn("sys_user", "ForceTotp");
                 db.DbMaintenance.DropColumn("sys_user", "TotpEnabled");
                 db.DbMaintenance.DropColumn("sys_user", "Tel");
+                db.DbMaintenance.DropColumn("sys_user", "Remark");
                 db.DbMaintenance.DropColumn("sys_session", "AbsoluteExpiresAt");
                 db.DbMaintenance.DropColumn("sys_dict_type", "IsSystem");
                 db.DbMaintenance.DropColumn("sys_dict_item", "IsSystem");
@@ -66,6 +67,7 @@ public class CodeFirstNullableUpgradeTests
             Assert.Contains("ForceTotp", userCols);
             Assert.Contains("TotpEnabled", userCols);
             Assert.True(Assert.Single(userColumns, c => string.Equals(c.DbColumnName, "Tel", StringComparison.OrdinalIgnoreCase)).IsNullable);
+            Assert.True(Assert.Single(userColumns, c => string.Equals(c.DbColumnName, "Remark", StringComparison.OrdinalIgnoreCase)).IsNullable);
 
             var sessionCols = db2.DbMaintenance.GetColumnInfosByTableName("sys_session", false)
                 .Select(c => c.DbColumnName)
@@ -78,6 +80,7 @@ public class CodeFirstNullableUpgradeTests
             Assert.False(admin!.ForceTotp);
             Assert.False(admin.TotpEnabled);
             Assert.Null(admin.Tel);
+            Assert.Null(admin.Remark);
 
             foreach (var table in new[] { "sys_dict_type", "sys_dict_item" })
             {

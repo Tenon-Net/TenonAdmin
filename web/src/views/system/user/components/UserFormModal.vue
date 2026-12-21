@@ -76,6 +76,7 @@ interface UserForm {
   positionId: ApiId | null
   directorId: ApiId | null
   enabled: boolean
+  remark: string
   forceTotp: boolean
   totpEnabled: boolean
   roleIds: ApiId[]
@@ -83,7 +84,7 @@ interface UserForm {
 const blank = (): UserForm => ({
   account: '', password: '', name: '', nickname: '', phone: '', tel: '', email: '',
   gender: null, avatar: null, orgId: null, positionId: null, directorId: null,
-  enabled: true, forceTotp: false, totpEnabled: false, roleIds: [],
+  enabled: true, remark: '', forceTotp: false, totpEnabled: false, roleIds: [],
 })
 const form = reactive<UserForm>(blank())
 const roleExpiries = reactive<Record<string, number | null>>({})
@@ -160,7 +161,7 @@ async function openEdit(r: UserItem) {
       nickname: d.nickname ?? '', phone: d.phone ?? '', tel: d.tel ?? '', email: d.email ?? '',
       gender: d.gender ?? null, avatar: d.avatar ?? null,
       orgId: d.orgId ?? null, positionId: d.positionId ?? null, directorId: d.directorId ?? null,
-      enabled: d.enabled, forceTotp: !!d.forceTotp, totpEnabled: !!d.totpEnabled,
+      enabled: d.enabled, remark: d.remark ?? '', forceTotp: !!d.forceTotp, totpEnabled: !!d.totpEnabled,
       roleIds: d.roleIds ?? [],
     })
     resetRoleExpiries(hydrateRoleExpiries(d.roleAssignments))
@@ -193,6 +194,7 @@ async function save() {
         nickname: form.nickname || null, phone: form.phone || null, tel: form.tel.trim() || null, email: form.email || null,
         gender: form.gender, avatar: form.avatar,
         orgId: form.orgId, positionId: form.positionId, directorId: form.directorId, enabled: form.enabled,
+        remark: form.remark.trim() || null,
         forceTotp: form.forceTotp,
         roleIds: form.roleIds,
         roleAssignments,
@@ -211,6 +213,7 @@ async function save() {
         email: sensitiveMasked.value ? null : form.email || null,
         gender: form.gender, avatar: form.avatar,
         orgId: form.orgId, positionId: form.positionId, directorId: form.directorId, enabled: form.enabled,
+        remark: form.remark.trim() || null,
         forceTotp: form.forceTotp,
         preserveSensitiveFields: sensitiveMasked.value,
         roleIds: form.roleIds,
@@ -369,6 +372,16 @@ async function save() {
         </n-form-item-gi>
         <n-form-item-gi v-if="editingId !== null" :label="t('user.totpBound')">
           <n-switch :value="form.totpEnabled" disabled />
+        </n-form-item-gi>
+        <n-form-item-gi :span="2" :label="t('user.remark')">
+          <n-input
+            v-model:value="form.remark"
+            type="textarea"
+            :rows="2"
+            :maxlength="256"
+            show-count
+            :placeholder="t('user.remarkPlaceholder')"
+          />
         </n-form-item-gi>
         <n-form-item-gi :span="2" :label="t('user.avatar')">
           <ImageUpload

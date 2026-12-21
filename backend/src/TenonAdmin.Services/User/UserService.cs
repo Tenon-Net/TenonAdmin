@@ -207,6 +207,7 @@ public class UserService(
                 PositionId = u.PositionId,
                 DirectorId = u.DirectorId,
                 Enabled = u.Enabled,
+                Remark = u.Remark,
                 IsSuperAdmin = u.IsSuperAdmin,
                 ForceTotp = u.ForceTotp,
                 TotpEnabled = u.TotpEnabled,
@@ -354,6 +355,7 @@ public class UserService(
             PositionId = u.PositionId,
             DirectorId = u.DirectorId,
             Enabled = u.Enabled,
+            Remark = u.Remark,
             IsSuperAdmin = u.IsSuperAdmin,
             ForceTotp = u.ForceTotp,
             TotpEnabled = u.TotpEnabled,
@@ -397,6 +399,7 @@ public class UserService(
             avatarValidator is not null && !avatarValidator.IsValid(input.Avatar),
             ErrorCode.AvatarUrlInvalid);
         var tel = NormalizeTel(input.Tel);
+        var remark = NormalizeRemark(input.Remark);
 
         // 仅校验管理员显式提供的口令;未提供时走随机/默认强口令,不套策略(生成的随机口令无特殊字符,避免误伤)
         if (!string.IsNullOrEmpty(input.Password)) await policy.ValidatePasswordAsync(input.Password);
@@ -419,6 +422,7 @@ public class UserService(
             PositionId = input.PositionId,
             DirectorId = input.DirectorId,
             Enabled = input.Enabled,
+            Remark = remark,
             ForceTotp = input.ForceTotp,
             IsSuperAdmin = false,       // 接口永不建超管(防提权);超管只能种子/手工建
             MustChangePassword = true,  // 管理员建号:初始口令由管理员/系统设定,强制用户首登改密(§14)
@@ -465,6 +469,7 @@ public class UserService(
         var canViewSensitive = await CanViewSensitiveAsync();
         var updateTel = input.HasTel && !input.PreserveSensitiveFields;
         var tel = updateTel ? NormalizeTel(PreserveMaskedEcho(user.Tel, input.Tel, SensitiveMaskKind.Phone, canViewSensitive)) : null;
+        var remark = input.HasRemark ? NormalizeRemark(input.Remark) : user.Remark;
         // 只改资料字段;Account/Password/IsSuperAdmin 原样保留(整行更新时未改动即不变)
         // 若显式标记 PreserveSensitiveFields（脱敏只读编辑态）则始终保留原联系方式，即使编辑期间目标号码或权限发生变化也不会误覆盖；
         // 对未传该标记但缺少揭敏权的 API 调用，仍按当前值脱敏回显比对兜底保留。
@@ -481,6 +486,7 @@ public class UserService(
         user.PositionId = input.PositionId;
         user.DirectorId = input.DirectorId;
         user.Enabled = input.Enabled;
+        user.Remark = remark;
         user.ForceTotp = input.ForceTotp;
         await InTransactionAsync(async () =>
         {
@@ -677,6 +683,13 @@ public class UserService(
         var tel = value?.Trim();
         AdminException.ThrowIf(tel is { Length: > SysUser.TelMaxLength }, ErrorCode.UserTelTooLong);
         return string.IsNullOrEmpty(tel) ? null : tel;
+    }
+
+    private static string? NormalizeRemark(string? value)
+    {
+        var remark = value?.Trim();
+        AdminException.ThrowIf(remark is { Length: > SysUser.RemarkMaxLength }, ErrorCode.UserRemarkTooLong);
+        return string.IsNullOrEmpty(remark) ? null : remark;
     }
 
     /// <summary>在用户更新事务内单独写入座机，绕过实体整行更新的列排除规则。</summary>

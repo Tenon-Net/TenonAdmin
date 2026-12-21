@@ -9647,6 +9647,7 @@ export interface components {
             /** Format: int64 */
             directorId?: null | number | string;
             enabled?: boolean;
+            remark?: null | string;
             /** @description 建号即显式强制 TOTP(用户须完成绑定后才能登录完成态)。 */
             forceTotp?: boolean;
             /** @description 初始分配的角色 Id 集合 */
@@ -15076,6 +15077,8 @@ export interface components {
             phone?: null | string;
             /** @description 座机号码。省略保留原值，显式 null 清空。 */
             tel?: null | string;
+            /** @description 备注。省略保留原值，显式 null 清空。 */
+            remark?: null | string;
             email?: null | string;
             gender?: null | string;
             avatar?: null | string;
@@ -15129,6 +15132,7 @@ export interface components {
             /** @description 直属主管姓名(同上,按 DirectorId 关联 sys_user 补) */
             directorName?: null | string;
             enabled: boolean;
+            remark?: null | string;
             isSuperAdmin: boolean;
             /** @description 管理员显式强制 TOTP(只能加严;超管/高敏持有者仍由策略自动强制)。 */
             forceTotp?: boolean;
@@ -15165,6 +15169,7 @@ export interface components {
             /** @description 直属主管姓名(同上,按 DirectorId 关联 sys_user 补) */
             directorName?: null | string;
             enabled: boolean;
+            remark?: null | string;
             isSuperAdmin: boolean;
             /** @description 管理员显式强制 TOTP(只能加严;超管/高敏持有者仍由策略自动强制)。 */
             forceTotp?: boolean;

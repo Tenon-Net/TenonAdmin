@@ -26,6 +26,7 @@ export interface UserForm {
   email: string
   gender: string | null
   enabled: boolean
+  remark: string
   forceTotp: boolean
   /** 只读回显;不写入 Update 入参 */
   totpEnabled: boolean
@@ -45,7 +46,7 @@ export interface UserForm {
 
 export const blankForm = (): UserForm => ({
   account: '', password: '', name: '', nickname: '', phone: '', tel: '', email: '',
-  gender: null, enabled: true, forceTotp: false, totpEnabled: false, sensitiveMasked: false,
+  gender: null, enabled: true, remark: '', forceTotp: false, totpEnabled: false, sensitiveMasked: false,
   secondaryOrgs: [], roleIds: [], roleExpiries: {},
   orgId: null, positionId: null, directorId: null, avatar: null,
 })
@@ -120,6 +121,7 @@ export function detailToForm(d: UserDetail): UserForm {
     email: d.email ?? '',
     gender: d.gender ?? null,
     enabled: d.enabled,
+    remark: d.remark ?? '',
     forceTotp: !!d.forceTotp,
     totpEnabled: !!d.totpEnabled,
     sensitiveMasked: !!d.sensitiveMasked,
@@ -157,6 +159,7 @@ export function toAddInput(f: UserForm): AddUserInput {
     positionId: f.positionId,
     directorId: f.directorId,
     enabled: f.enabled,
+    remark: f.remark.trim() || null,
     forceTotp: f.forceTotp,
     roleIds: f.roleIds,
     roleAssignments: buildRoleAssignments(f.roleIds, f.roleExpiries),
@@ -178,6 +181,7 @@ export function toUpdateInput(f: UserForm): UpdateUserInput {
     positionId: f.positionId,
     directorId: f.directorId,
     enabled: f.enabled,
+    remark: f.remark.trim() || null,
     forceTotp: f.forceTotp,
     preserveSensitiveFields: f.sensitiveMasked,
     roleIds: f.roleIds,

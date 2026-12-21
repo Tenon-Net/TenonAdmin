@@ -54,6 +54,7 @@ public record UserItem
     public string? DirectorName { get; init; }
 
     public required bool Enabled { get; init; }
+    public string? Remark { get; init; }
     public required bool IsSuperAdmin { get; init; }
 
     /// <summary>管理员显式强制 TOTP(只能加严;超管/高敏持有者仍由策略自动强制)。</summary>
@@ -128,6 +129,7 @@ public record AddUserInput
     public long? PositionId { get; init; }
     public long? DirectorId { get; init; }
     public bool Enabled { get; init; } = true;
+    public string? Remark { get; init; }
 
     /// <summary>建号即显式强制 TOTP(用户须完成绑定后才能登录完成态)。</summary>
     public bool ForceTotp { get; init; }
@@ -174,6 +176,7 @@ public record SetEnabledInput
 public record UpdateUserInput
 {
     private string? _tel;
+    private string? _remark;
 
     public string Name { get; init; } = "";
     public string? Nickname { get; init; }
@@ -193,6 +196,21 @@ public record UpdateUserInput
     /// <summary>调用方是否显式传入座机字段，包括 null。</summary>
     [JsonIgnore]
     public bool HasTel { get; private init; }
+
+    /// <summary>备注。省略保留原值，显式 null 清空。</summary>
+    public string? Remark
+    {
+        get => _remark;
+        init
+        {
+            _remark = value;
+            HasRemark = true;
+        }
+    }
+
+    /// <summary>调用方是否显式传入备注字段，包括 null。</summary>
+    [JsonIgnore]
+    public bool HasRemark { get; private init; }
 
     public string? Email { get; init; }
     public string? Gender { get; init; }
