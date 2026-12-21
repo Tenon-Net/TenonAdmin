@@ -85,17 +85,28 @@ internal abstract class LogTool(EndpointDataSource endpoints, TimeProvider time,
         // 用静态前缀缩小候选范围。最终按匹配的路由模板筛选，调用者不能按路径中的参数值筛选。
         public string? PathPrefix => RequestedRoute?.SearchPrefix;
 
-        public IEnumerable<TOutput> Project<TRecord, TOutput>(
-            IReadOnlyList<TRecord> records, Func<TRecord, string> path, Func<TRecord, string> method,
-            Func<TRecord, string?, TOutput> project)
+        public async Task<List<TOutput>> ReadAsync<TRecord, TOutput>(
+            Func<int, int, Task<PagedList<TRecord>>> readPage,
+            Func<TRecord, string> path, Func<TRecord, string> method,
+            Func<TRecord, string?, TOutput> project, CancellationToken cancellationToken)
         {
-            foreach (var record in records.Take(Limit))
+            // 同一前缀可对应多个路由。按固定时间窗分批读取，只有精确匹配的记录才计入返回上限。
+            var size = RequestedRoute is null ? Limit : MaxRows;
+            var items = new List<TOutput>(Limit);
+            for (var current = 1; ; current++)
             {
-                var recordPath = path(record);
-                var template = recordPath.StartsWith('/')
-                    ? Routes.FirstOrDefault(route => route.Matches(recordPath, method(record)))?.Path : null;
-                if (RequestedRoute is null || template == RequestedRoute.Path)
-                    yield return project(record, template);
+                cancellationToken.ThrowIfCancellationRequested();
+                var page = await readPage(current, size);
+                foreach (var record in page.Items)
+                {
+                    var recordPath = path(record);
+                    var template = recordPath.StartsWith('/')
+                        ? Routes.FirstOrDefault(route => route.Matches(recordPath, method(record)))?.Path : null;
+                    if (RequestedRoute is not null && template != RequestedRoute.Path) continue;
+                    items.Add(project(record, template));
+                    if (items.Count == Limit) return items;
+                }
+                if (page.Items.Count == 0 || current >= page.Pages) return items;
             }
         }
     }
@@ -135,25 +146,22 @@ internal sealed class QueryExceptionLogsTool(ILogService logs, EndpointDataSourc
         var query = ReadQuery(arguments, "exceptionType");
         var exceptionType = ToolArguments.ReadText(arguments, "exceptionType", 256);
         AdminException.ThrowIf(exceptionType is not null && SafeExceptionType(exceptionType) is null, McpErrors.InvalidArguments);
-        cancellationToken.ThrowIfCancellationRequested();
-        var page = await logs.PageExceptionAsync(new ExceptionLogPageInput
+        var items = await query.ReadAsync((current, size) => logs.PageExceptionAsync(new ExceptionLogPageInput
         {
             StartTime = query.Start,
             EndTime = query.End,
             Path = query.PathPrefix,
             ExceptionType = exceptionType,
-            Size = query.Limit,
-        });
-        return new
+            Current = current,
+            Size = size,
+        }), row => row.Path, row => row.HttpMethod, (row, template) => new
         {
-            items = query.Project(page.Items, row => row.Path, row => row.HttpMethod, (row, template) => new
-            {
-                row.CreateTime,
-                path = template,
-                exceptionType = SafeExceptionType(row.ExceptionType),
-                traceId = SafeTraceId(row.TraceId),
-            }).ToArray(),
-        };
+            row.CreateTime,
+            path = template,
+            exceptionType = SafeExceptionType(row.ExceptionType),
+            traceId = SafeTraceId(row.TraceId),
+        }, cancellationToken);
+        return new { items };
     }
 }
 
@@ -169,25 +177,22 @@ internal sealed class QueryOperationLogsTool(ILogService logs, EndpointDataSourc
     {
         var query = ReadQuery(arguments, "success");
         var success = ToolArguments.ReadBool(arguments, "success");
-        cancellationToken.ThrowIfCancellationRequested();
-        var page = await logs.PageOperationAsync(new OpLogPageInput
+        var items = await query.ReadAsync((current, size) => logs.PageOperationAsync(new OpLogPageInput
         {
             StartTime = query.Start,
             EndTime = query.End,
             Path = query.PathPrefix,
             Success = success,
-            Size = query.Limit,
-        });
-        return new
+            Current = current,
+            Size = size,
+        }), row => row.Path, row => row.HttpMethod, (row, template) => new
         {
-            items = query.Project(page.Items, row => row.Path, row => row.HttpMethod, (row, template) => new
-            {
-                row.CreateTime,
-                method = SafeMethod(row.HttpMethod),
-                path = template,
-                row.ResultCode,
-                row.ElapsedMs,
-            }).ToArray(),
-        };
+            row.CreateTime,
+            method = SafeMethod(row.HttpMethod),
+            path = template,
+            row.ResultCode,
+            row.ElapsedMs,
+        }, cancellationToken);
+        return new { items };
     }
 }

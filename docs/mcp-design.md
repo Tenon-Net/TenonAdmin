@@ -89,7 +89,7 @@ Qoder CN 的 [IDE 指南](https://docs.qoder.cn/user-guide/guide-for-using-mcp) 
 | `query_exception_logs` | `GET:/api/v1/sys/log/exception/page` | 按时间、路径或异常类型筛选，返回时间、脱敏路径、类型、追踪号 |
 | `query_operation_logs` | `GET:/api/v1/sys/log/op/page` | 按时间、路径或成败筛选，返回时间、操作摘要、结果码和耗时 |
 
-[异常日志](../backend/src/TenonAdmin.Services/Entities/SysExceptionLog.cs#L16)和[操作日志](../backend/src/TenonAdmin.Services/Entities/SysOpLog.cs#L16)没有自动机构过滤。默认只向具备对应权限且数据范围不受限的调用者开放系统日志。宿主若要按机构开放，须提供能在分页前验证记录归属的查询实现。无法确认归属时拒绝返回。两类查询默认取最近 1 小时、最多 20 条，`lookbackHours` 上限 168，`limit` 上限 50。`path` 只接受已注册的路由模板，单个工具结果上限 64 KiB。设置 `TenonAdmin:Api:DisabledModules` 包含 `Log` 时同时关闭两种日志工具。禁止返回原始参数、异常消息、堆栈、IP、User-Agent 或凭据。范围限定为系统已记录的异常和操作，不读取服务器日志文件。
+[异常日志](../backend/src/TenonAdmin.Services/Entities/SysExceptionLog.cs#L16)和[操作日志](../backend/src/TenonAdmin.Services/Entities/SysOpLog.cs#L16)没有自动机构过滤。默认只向具备对应权限且数据范围不受限的调用者开放系统日志。宿主若要按机构开放，须提供能在分页前验证记录归属的查询实现。无法确认归属时拒绝返回。两类查询默认取最近 1 小时、最多 20 条，`lookbackHours` 上限 168，`limit` 上限 50。`path` 只接受已注册的路由模板。服务端按时间倒序分批读取候选日志，精确匹配路由模板后再计算 `limit`，单个工具结果上限 64 KiB。设置 `TenonAdmin:Api:DisabledModules` 包含 `Log` 时同时关闭两种日志工具。禁止返回原始参数、异常消息、堆栈、IP、User-Agent 或凭据。范围限定为系统已记录的异常和操作，不读取服务器日志文件。
 
 ## 宿主接入与扩展
 

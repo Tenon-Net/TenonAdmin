@@ -140,7 +140,7 @@ public class McpToolTests
         Assert.True(tool.RequiresSession);
         Assert.True(tool.RequiresUnrestrictedScope);
         Assert.NotNull(logs.ExceptionInput);
-        Assert.Equal(1, logs.ExceptionInput.Size);
+        Assert.InRange(logs.ExceptionInput.Size, 1, 50);
         Assert.Equal(now.UtcDateTime.AddHours(-2), logs.ExceptionInput.StartTime);
         Assert.Equal(now.UtcDateTime, logs.ExceptionInput.EndTime);
         Assert.Equal("/api/dev/jobs/", logs.ExceptionInput.Path);

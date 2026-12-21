@@ -280,11 +280,23 @@ public partial class McpHttpTests
                 HttpMethod = "GET", Path = path, Title = "private-title", ParamJson = "private-args",
                 ExceptionMessage = "private-message", ResultCode = 123, ElapsedMs = 45,
             });
+            // 同一静态前缀下有更新的其他路由，跨过整页候选记录仍应找到上面的详情日志。
+            for (var i = 0; i < 51; i++)
+            {
+                await logs.RecordExceptionAsync(new ExceptionLogEntry
+                {
+                    HttpMethod = "GET", Path = "/api/v1/sys/user/page", ExceptionType = "System.Exception",
+                });
+                await logs.RecordOperationAsync(new OperationLogEntry
+                {
+                    HttpMethod = "GET", Path = "/api/v1/sys/user/page", Title = "page", ResultCode = 456,
+                });
+            }
         }
 
         Assert.Equal("query_exception_logs", Assert.Single(await ToolsAsync(mcp, first.Token)));
         Assert.Equal("query_operation_logs", Assert.Single(await ToolsAsync(mcp, second.Token)));
-        var errors = await CallAsync(mcp, first.Token, "query_exception_logs", new { path = template });
+        var errors = await CallAsync(mcp, first.Token, "query_exception_logs", new { path = template, limit = 1 });
         var error = Assert.Single(ToolOutput(errors).GetProperty("items").EnumerateArray());
         Assert.Equal(template, error.GetProperty("path").GetString());
         Assert.Equal("trace-123", error.GetProperty("traceId").GetString());
@@ -293,7 +305,7 @@ public partial class McpHttpTests
 
         await ReadOkAsync(await admin.DeleteAsync($"{PersonalPath}/{first.Id}"));
         await AssertMcpUnauthorizedAsync(mcp, first.Token);
-        var operations = await CallAsync(mcp, second.Token, "query_operation_logs", new { path = template, success = false });
+        var operations = await CallAsync(mcp, second.Token, "query_operation_logs", new { path = template, success = false, limit = 1 });
         var operation = Assert.Single(ToolOutput(operations).GetProperty("items").EnumerateArray());
         Assert.Equal(template, operation.GetProperty("path").GetString());
         Assert.Equal(123, operation.GetProperty("resultCode").GetInt32());
