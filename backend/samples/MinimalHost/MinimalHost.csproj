@@ -15,5 +15,6 @@
     <ProjectReference Include="..\..\src\TenonAdmin.Workflow\TenonAdmin.Workflow.csproj" />
     <!-- 可选卫星包:第三方系统接入。须 AddTenonAdminIntegration + UseIntegration(见 Program.cs)。 -->
     <ProjectReference Include="..\..\src\TenonAdmin.Integration\TenonAdmin.Integration.csproj" />
+    <ProjectReference Include="..\..\src\TenonAdmin.Mcp\TenonAdmin.Mcp.csproj" />
   </ItemGroup>
 </Project>

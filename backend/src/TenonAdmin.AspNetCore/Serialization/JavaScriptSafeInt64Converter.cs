@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 namespace TenonAdmin.AspNetCore;
 
 /// <summary>安全范围内保留数字契约；超出 JavaScript 安全整数范围的 long 使用十进制字符串。</summary>
-internal sealed class JavaScriptSafeInt64Converter : JsonConverter<long>
+public sealed class JavaScriptSafeInt64Converter : JsonConverter<long>
 {
     private const long MaxSafeInteger = 9007199254740991L;
 

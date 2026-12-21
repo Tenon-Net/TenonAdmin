@@ -108,11 +108,21 @@ public class SessionService(
     }
 
     /// <inheritdoc />
-    public virtual async Task<bool> IsActiveAsync(string sessionId)
+    public virtual Task<bool> IsActiveAsync(string sessionId) => CheckActiveAsync(sessionId, null, recordActivity: true);
+
+    /// <inheritdoc />
+    public virtual Task<bool> IsActiveWithoutTouchAsync(long userId, string sessionId) =>
+        userId <= 0 || string.IsNullOrWhiteSpace(sessionId)
+            ? Task.FromResult(false)
+            : CheckActiveAsync(sessionId, userId, recordActivity: false);
+
+    /// <summary>以数据库为准检查归属和吊销，可选择同时记录网页活动。</summary>
+    protected virtual async Task<bool> CheckActiveAsync(string sessionId, long? userId, bool recordActivity)
     {
         // 吊销状态始终以数据库为准：并发中的旧缓存写入可能发生在吊销清缓存之后。
         var session = await sessions.GetFirstAsync(s => s.SessionId == sessionId);
         if (session is null || session.RevokedAt != null || session.ExpiresAt <= Now) return false;
+        if (userId.HasValue && userId.Value != session.UserId) return false;
         var absolute = session.AbsoluteExpiresAt == default ? session.ExpiresAt : session.AbsoluteExpiresAt;
         if (absolute <= Now) return false;
 
@@ -120,11 +130,12 @@ public class SessionService(
         var strictCache = security.IsSessionIdleEnabled || security.IsCookieSessionEnabled;
         var key = CacheKeys.Session(sessionId);
         SessionCacheInfo? cached = null;
-        if (!inTransaction)
+        if (!inTransaction || !recordActivity)
         {
             try
             {
                 cached = await cache.GetAsync<SessionCacheInfo>(key);
+                if (cached?.UserId != session.UserId) cached = null;
             }
             catch
             {
@@ -132,7 +143,7 @@ public class SessionService(
             }
         }
 
-        if (cached is not null)
+        if (recordActivity && cached is not null)
         {
             if (!IsSessionStillValid(session.ExpiresAt, absolute, cached.LastActivityAt, cached.IdleMinutes))
                 return false;
@@ -149,6 +160,18 @@ public class SessionService(
         var user = await users.GetByIdAsync(session.UserId);
         var isMfa = user is not null && IsMfaUser(user);
         var idleMinutes = ResolveIdleMinutes(isMfa);
+
+        if (!recordActivity)
+        {
+            if (user?.Enabled != true) return false;
+            // 网页活动按节流窗口回写数据库。只读鉴权即使在事务内，也需要读取同一会话较新的活动时间。
+            // 数据库的会话状态和期限始终优先，且本分支不写缓存、不补活动时间。
+            var lastActivity = session.LastActivityAt;
+            if (cached is not null && (lastActivity is null || cached.LastActivityAt > lastActivity))
+                lastActivity = cached.LastActivityAt;
+            return (idleMinutes <= 0 || lastActivity is not null)
+                && IsSessionStillValid(session.ExpiresAt, absolute, lastActivity, idleMinutes);
+        }
 
         if (!IsSessionStillValid(session.ExpiresAt, absolute, session.LastActivityAt, idleMinutes))
             return false;
