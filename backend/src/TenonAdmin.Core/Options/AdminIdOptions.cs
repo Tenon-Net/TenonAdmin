@@ -20,4 +20,16 @@ public class AdminIdOptions
     /// <see cref="WorkerIdLease.FallbackLockDir"/>。
     /// </summary>
     public string? WorkerIdLockDir { get; set; }
+
+    /// <summary>
+    /// 雪花 ID 纪元(基准 UTC 时间),对应 <c>TenonAdmin:Id:Epoch</c>。
+    /// <para><c>null</c> = 使用默认纪元 <see cref="SnowflakeIdGenerator.DefaultEpoch"/>
+    /// (<c>2020-02-20T02:20:02Z</c>,对齐 Yitter 默认纪元)。</para>
+    /// <para>在配置文件中建议使用带 <c>Z</c> 或显式时区偏移的 ISO-8601 字符串(如
+    /// <c>"2025-03-04T00:00:00Z"</c>),避免容器与本机时区不同导致纪元漂移。</para>
+    /// <para><b>警示:</b>仅适用于全新库或已确认号段不重叠的老平台迁移对齐。对已发号的生产库修改纪元
+    /// (尤其是往后挪)可能导致新 ID 与历史 ID 冲突、破坏按 Id 排序的时间序,并缩小启动期动态种子地板
+    /// (<see cref="SnowflakeIdGenerator.CurrentFloor(DateTimeOffset, TimeProvider?)"/>)。</para>
+    /// </summary>
+    public DateTimeOffset? Epoch { get; set; }
 }

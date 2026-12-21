@@ -1,6 +1,8 @@
 using System.Collections;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using TenonAdmin.Core;
 using TenonAdmin.Services;
 using TenonAdmin.SqlSugar;
@@ -12,7 +14,7 @@ namespace TenonAdmin.Tests;
 /// 种子主键保留区间的契约测试(见 <see cref="TenonSeedIds"/>)。
 /// <para>守几件事:内核自己不得越出 <c>[1, KernelMax]</c>(否则会吃掉消费者的号段,发包后无法回收);
 /// 消费者种子不得低于 <c>ConsumerMin</c>;以及运行时上限——启动时刻动态算出的雪花地板
-/// (<see cref="SnowflakeIdGenerator.CurrentFloor"/>)——既拦得住真正危险的越界 Id,又不再限制消费者只能用
+/// (<see cref="SnowflakeIdGenerator.CurrentFloor(DateTimeOffset, TimeProvider?)"/>)——既拦得住真正危险的越界 Id,又不再限制消费者只能用
 /// 3096 个连续整数编号。</para>
 /// </summary>
 public class SeedIdRangeTests
@@ -128,7 +130,7 @@ public class SeedIdRangeTests
     }
 
     /// <summary>
-    /// <see cref="SnowflakeIdGenerator.CurrentFloor"/> 的位移换算:两个相隔 1 毫秒的时刻,算出的地板必须恰好相差
+    /// <see cref="SnowflakeIdGenerator.CurrentFloor(TimeProvider?)"/> 的位移换算:两个相隔 1 毫秒的时刻,算出的地板必须恰好相差
     /// <c>1 &lt;&lt; 12 = 4096</c>——不依赖具体纪元值也能验证公式没写错(纪元是私有实现细节,不需要在测试里知道)。
     /// </summary>
     [Fact]
@@ -142,7 +144,7 @@ public class SeedIdRangeTests
     }
 
     /// <summary>
-    /// <see cref="SnowflakeIdGenerator.CurrentFloor"/> 是"此刻起"的下界这条不变量的经验验证:
+    /// <see cref="SnowflakeIdGenerator.CurrentFloor(TimeProvider?)"/> 是"此刻起"的下界这条不变量的经验验证:
     /// 先算地板,再真发一个号,新号必须 &gt;= 地板(时钟只会前进,不会跑到地板算出来之前去)。
     /// </summary>
     [Fact]
@@ -207,6 +209,111 @@ public class SeedIdRangeTests
     }
 
     /// <summary>
+    /// 配置 <c>TenonAdmin:Id:Epoch</c> 后，默认 <see cref="SnowflakeIdGenerator"/> 应使用配置纪元发号，
+    /// 同时保留 <see cref="SnowflakeIdGenerator.Assignment"/>（不破坏租约守卫与 WorkerId 槽号解析）。
+    /// </summary>
+    [Fact]
+    public void CustomEpoch_ConfiguresSnowflakeGenerator_AndKeepsAssignmentActive()
+    {
+        var customEpoch = new DateTimeOffset(2025, 3, 4, 0, 0, 0, TimeSpan.Zero);
+        using var factory = new AdminAppFactory
+        {
+            Settings = new Dictionary<string, string?>
+            {
+                ["TenonAdmin:Id:WorkerId"] = "7",
+                ["TenonAdmin:Id:Epoch"] = "2025-03-04T00:00:00Z",
+            },
+        };
+
+        using var client = factory.CreateClient();
+        var generator = Assert.IsType<SnowflakeIdGenerator>(factory.Services.GetRequiredService<IIdGenerator>());
+
+        Assert.Equal(customEpoch, generator.Epoch);
+        Assert.NotNull(generator.Assignment);
+        Assert.Equal(7, generator.Assignment.WorkerId);
+
+        var customFloor = SnowflakeIdGenerator.CurrentFloor(customEpoch);
+        var defaultFloor = SnowflakeIdGenerator.CurrentFloor();
+        var id = generator.NextId();
+        Assert.True(id >= customFloor, $"自定义纪元生成的 ID {id} 低于对应地板 {customFloor}。");
+        Assert.True(id < defaultFloor, $"2025 纪元生成的 ID {id} 应当小于 2020 默认纪元地板 {defaultFloor}。");
+    }
+
+    /// <summary>
+    /// 配置较晚的 <c>TenonAdmin:Id:Epoch</c> 时，<c>DatabaseInitializer</c> 必须按配置纪元计算动态雪花地板：
+    /// 落在「2025 纪元地板之上、但低于 2020 默认地板」的种子 Id 必须在启动时被拒绝。
+    /// </summary>
+    [Fact]
+    public void CustomEpoch_SeedFloorUsesConfiguredEpoch()
+    {
+        using var factory = new AdminAppFactory
+        {
+            Settings = new Dictionary<string, string?>
+            {
+                ["TenonAdmin:Id:Epoch"] = "2025-03-04T00:00:00Z",
+            },
+            Overrides = services => services.TryAddEnumerable(
+                ServiceDescriptor.Transient<ISeedData, CustomEpochFutureCollidingWidgetSeed>()),
+        };
+
+        var ex = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Contains(nameof(CustomEpochFutureCollidingWidgetSeed), ex.Message);
+    }
+
+    /// <summary>未来纪元配置必须在启动时快速失败，避免生成负主键或落入种子保留区。</summary>
+    [Fact]
+    public void CustomEpoch_FutureEpochFailsAtStartup()
+    {
+        using var factory = new AdminAppFactory
+        {
+            Settings = new Dictionary<string, string?>
+            {
+                ["TenonAdmin:Id:Epoch"] = "2099-01-01T00:00:00Z",
+            },
+        };
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => factory.CreateClient());
+    }
+
+    /// <summary>独立 Worker 宿主（<c>AddTenonAdminWorker</c>）同样应绑定 <c>TenonAdmin:Id:Epoch</c>。</summary>
+    [Fact]
+    public void CustomEpoch_WorkerSetupBindsConfiguredEpoch()
+    {
+        var customEpoch = new DateTimeOffset(2025, 3, 4, 0, 0, 0, TimeSpan.Zero);
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tenon-worker-epoch-{Guid.NewGuid():N}.db");
+        var lockDir = Path.Combine(Path.GetTempPath(), $"tenon-worker-epoch-lock-{Guid.NewGuid():N}");
+        try
+        {
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["TenonAdmin:Database:DbType"] = "Sqlite",
+                    ["TenonAdmin:Database:ConnectionString"] = $"Data Source={dbPath}",
+                    ["TenonAdmin:Database:EnableCodeFirst"] = "false",
+                    ["TenonAdmin:Database:EnableSeed"] = "false",
+                    ["TenonAdmin:Id:WorkerId"] = "3",
+                    ["TenonAdmin:Id:WorkerIdLockDir"] = lockDir,
+                    ["TenonAdmin:Id:Epoch"] = "2025-03-04T00:00:00Z",
+                })
+                .Build();
+
+            using var host = new HostBuilder()
+                .ConfigureServices(services => services.AddTenonAdminWorker(config))
+                .Build();
+
+            var generator = Assert.IsType<SnowflakeIdGenerator>(host.Services.GetRequiredService<IIdGenerator>());
+            Assert.Equal(customEpoch, generator.Epoch);
+            Assert.NotNull(generator.Assignment);
+            Assert.Equal(3, generator.Assignment.WorkerId);
+        }
+        finally
+        {
+            if (File.Exists(dbPath)) File.Delete(dbPath);
+            if (Directory.Exists(lockDir)) Directory.Delete(lockDir, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// 越界范例:Id 定在"当前地板 + 10 亿"(约合 24 万毫秒、4 分钟后的雪花号段),必须在启动时被拒绝。
     /// 余量选得足够大,盖过测试自己算地板与 <c>DatabaseInitializer</c> 内部算地板之间的毫秒级时间差。
     /// </summary>
@@ -214,5 +321,14 @@ public class SeedIdRangeTests
     {
         public IEnumerable<SampleWidget> HasData() =>
             [new SampleWidget { Id = SnowflakeIdGenerator.CurrentFloor() + 1_000_000_000, Name = "future-colliding-widget" }];
+    }
+
+    /// <summary>针对 2025-03-04 纪元的越界种子:高于 2025 纪元地板,但低于默认 2020 纪元地板。</summary>
+    private sealed class CustomEpochFutureCollidingWidgetSeed : ISeedData<SampleWidget>
+    {
+        private static readonly DateTimeOffset CustomEpoch = new(2025, 3, 4, 0, 0, 0, TimeSpan.Zero);
+
+        public IEnumerable<SampleWidget> HasData() =>
+            [new SampleWidget { Id = SnowflakeIdGenerator.CurrentFloor(CustomEpoch) + 1_000_000_000, Name = "custom-epoch-colliding-widget" }];
     }
 }

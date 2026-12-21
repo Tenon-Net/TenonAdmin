@@ -236,7 +236,7 @@ builder.Services.AddTenonAdmin(builder.Configuration, options =>
 | `Realtime` | `AdminRealtimeOptions` | SignalR 实时推送开关与 Hub 路径，默认关闭 |
 | `Jobs` | `AdminJobsOptions` | 定时任务调度开关、节点心跳租约与出站校验规则 |
 | `DemoMode` | `bool` | 演示只读模式开关，默认 `false`；开启后拦截非认证写请求 |
-| `Id` | `AdminIdOptions` | 雪花算法节点号，默认 `null`（自动分配）；手动指定范围为 `0` 至 `63` |
+| `Id` | `AdminIdOptions` | 雪花算法节点号（默认 `null` 自动分配，手动范围 `0` 至 `63`）、锁目录与可选纪元 `Epoch`（默认 `2020-02-20T02:20:02Z`） |
 | `Logging` | `AdminLoggingOptions` | 内置文件日志开关、目录与保留天数，默认关闭 |
 
 想了解一次 HTTP 请求如何经过认证、权限、数据范围和响应包装，继续阅读[请求处理流程](/zh/backend/request-pipeline)；需要上线配置清单时，请查阅[部署指南](/zh/guide/deployment/)。

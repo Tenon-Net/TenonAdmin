@@ -15,7 +15,7 @@ namespace TenonAdmin.Core;
 /// </code>
 ///
 /// <para><b>上限不再是写死的 4095。</b>运行时校验(<c>DatabaseInitializer</c>)改用
-/// <see cref="SnowflakeIdGenerator.CurrentFloor"/>——启动那一刻算出的动态雪花地板:时钟只会前进,
+/// <see cref="SnowflakeIdGenerator.CurrentFloor(DateTimeOffset, TimeProvider?)"/>——启动那一刻算出的动态雪花地板:时钟只会前进,
 /// 严格小于这个值的种子 Id 从此刻起往后永远不会被本实例真实产生的雪花号撞上。这样消费者不必再挤在
 /// 3096 个连续整数里,可以用语义化的大号段编号(现在雪花号已是 15 位数量级,可用空间随之暴涨)。</para>
 ///
@@ -35,14 +35,14 @@ public static class TenonSeedIds
     public const long ConsumerMin = KernelMax + 1;
 
     /// <summary>
-    /// 历史遗留常量,<b>不再是运行时强制的上限</b>(现由 <see cref="SnowflakeIdGenerator.CurrentFloor"/> 动态决定)。
+    /// 历史遗留常量,<b>不再是运行时强制的上限</b>(现由 <see cref="SnowflakeIdGenerator.CurrentFloor(DateTimeOffset, TimeProvider?)"/> 动态决定)。
     /// 仅保留给引用过它的旧代码与结构性测试用。
     /// </summary>
     public const long ConsumerMax = SnowflakeFloor - 1;
 
     /// <summary>
     /// 雪花运行时发号区的结构性下界(= <see cref="SnowflakeIdGenerator.MinId"/>):任何时刻都不可能更小的理论值,
-    /// 不随时间变化。种子上限的实际校验用 <see cref="SnowflakeIdGenerator.CurrentFloor"/>,不用这个。
+    /// 不随时间变化。种子上限的实际校验用 <see cref="SnowflakeIdGenerator.CurrentFloor(DateTimeOffset, TimeProvider?)"/>,不用这个。
     /// </summary>
     public const long SnowflakeFloor = SnowflakeIdGenerator.MinId;
 }

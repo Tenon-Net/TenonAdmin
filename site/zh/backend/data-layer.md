@@ -118,13 +118,20 @@ client.QueryFilter.AddTableFilter<ISoftDelete>(e => e.IsDelete == false);
 {
   "TenonAdmin": {
     "Id": {
-      "WorkerId": 3
+      "WorkerId": 3,
+      "Epoch": "2025-03-04T00:00:00Z"
     }
   }
 }
 ```
 
 文件锁默认保存在 Windows 的 `%ProgramData%\TenonAdmin\workerid` 或 Linux 的 `/var/lock/tenonadmin/workerid`，目录不可写时会回退到系统临时目录，也可通过 `TenonAdmin:Id:WorkerIdLockDir` 指定目录。
+
+- **自定义纪元（可选）**：默认纪元为 `2020-02-20T02:20:02Z`（对齐 Yitter 默认纪元）。如果从其他雪花发号系统迁移且仅基准时间不同，可通过 `TenonAdmin:Id:Epoch` 覆盖（建议使用带 `Z` 或显式时区偏移的 ISO-8601 字符串，避免不同服务器时区导致偏移）。配置后发号器与启动期种子地板校验会同步使用该纪元，且 `WorkerId` 租约守卫继续生效。
+
+::: warning 谨慎修改已发号生产库的雪花纪元
+纪元至少需早于当前 UTC 时间 1 毫秒且不超过 41 位毫秒容量上限（约 69.7 年）。对已存在数据的生产库改晚纪元会缩小生成号段与种子地板，可能导致新主键与历史数据冲突或按 `Id` 排序错位，仅在确认既有号段不重叠的迁移场景下使用。
+:::
 
 时钟安全方面，若检测到 5 毫秒以内的微小时间回拨，发号器会短暂等待时钟追平；超过 5 毫秒则直接抛出异常拒绝发号，避免生成重复主键。
 

@@ -20,7 +20,9 @@ internal sealed class DatabaseInitializer(
     IServiceScopeFactory scopeFactory,
     IHostEnvironment env,
     ILogger<DatabaseInitializer> logger,
-    TimeProvider? time = null) : IHostedService   // 统一时间源(§1.11);SqlSugar 层惯用 ?? TimeProvider.System 兜底
+    TimeProvider? time = null,
+    IIdGenerator? idGenerator = null,
+    AdminIdOptions? idOptions = null) : IHostedService   // 统一时间源(§1.11);SqlSugar 层惯用 ?? TimeProvider.System 兜底
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -83,8 +85,12 @@ internal sealed class DatabaseInitializer(
             var upgrading = stored != SysSchemaVersion.Current;
 
             // 本次启动共用同一个动态雪花地板(见 EnsureSeedIdsInReservedRange),避免种子循环跑久了
-            // 跨毫秒导致同一次启动内前后判据不一致。
-            var liveFloor = SnowflakeIdGenerator.CurrentFloor(time);
+            // 跨毫秒导致同一次启动内前后判据不一致。优先对齐当前发号器实例的纪元(含手动注册的 SnowflakeIdGenerator),
+            // 否则退回 TenonAdmin:Id:Epoch 配置与默认纪元。
+            var epoch = (idGenerator as SnowflakeIdGenerator)?.Epoch
+                ?? idOptions?.Epoch
+                ?? SnowflakeIdGenerator.DefaultEpoch;
+            var liveFloor = SnowflakeIdGenerator.CurrentFloor(epoch, time);
 
             var (inserted, synced) = (0, 0);
             foreach (var seed in seeds)
@@ -258,7 +264,7 @@ internal sealed class DatabaseInitializer(
 
     /// <summary>
     /// 种子固定 Id 必须严格小于 <paramref name="liveFloor"/>(启动时刻的动态雪花地板,
-    /// 见 <see cref="SnowflakeIdGenerator.CurrentFloor"/>)。
+    /// 见 <see cref="SnowflakeIdGenerator.CurrentFloor(DateTimeOffset, TimeProvider?)"/>)。
     /// <para>下界:Id=0 会被 AOP 当成"未指定"填上新雪花号,于是每次启动都判不存在 → 重复插入,幂等直接失效。</para>
     /// <para>上界:雪花号只会随时间单调增长,严格小于启动那一刻算出的地板值,就永远不会被本实例此后
     /// 真实产生的雪花号撞上。这一层是<b>唯一真正有牙的约束</b>:区间写在文档里没人读,写成启动异常才跑不掉。</para>

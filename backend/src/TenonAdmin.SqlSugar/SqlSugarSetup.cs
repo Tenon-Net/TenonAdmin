@@ -93,10 +93,17 @@ public static class SqlSugarSetup
             });
             services.TryAddSingleton<IIdGenerator>(sp =>
             {
+                var configuredEpoch = sp.GetService<AdminIdOptions>()?.Epoch;
+                var time = sp.GetService<TimeProvider>();
+                // 显式配置 TenonAdmin:Id:Epoch 时先校验再领槽/启租约，避免无效配置白占文件锁或数据库租约；
+                // 未配置时不额外读取 TimeProvider，保持与历史路径完全一致。
+                if (configuredEpoch is { } customEpoch)
+                    _ = SnowflakeIdGenerator.CurrentFloor(customEpoch, time);
+
                 var assignment = sp.GetRequiredService<WorkerIdAssignment>();
                 // 前置注册 WorkerIdAssignment 会绕过上方工厂；发号前仍确认相同的租约契约。
                 InitializeWorkerLease(sp, assignment);
-                return SnowflakeIdGenerator.ForAssignment(assignment, sp.GetService<TimeProvider>());
+                return SnowflakeIdGenerator.ForAssignment(assignment, configuredEpoch ?? SnowflakeIdGenerator.DefaultEpoch, time);
             });
         }
 

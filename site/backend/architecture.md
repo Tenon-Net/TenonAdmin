@@ -236,7 +236,7 @@ Each top-level section and its default behavior:
 | `Realtime` | `AdminRealtimeOptions` | SignalR realtime push switch and hub path; disabled by default |
 | `Jobs` | `AdminJobsOptions` | Scheduled job runner switch, node heartbeat lease, and outbound URL validation rules |
 | `DemoMode` | `bool` | Read-only demo mode switch (`false` by default); blocks non-auth write requests when enabled |
-| `Id` | `AdminIdOptions` | Snowflake worker ID (`null` by default for automatic assignment); manual range is `0` to `63` |
+| `Id` | `AdminIdOptions` | Snowflake worker ID (`null` by default for automatic assignment; manual range `0`–`63`), lock directory, and optional `Epoch` (default `2020-02-20T02:20:02Z`) |
 | `Logging` | `AdminLoggingOptions` | Built-in file logger switch, directory, and retention days; disabled by default |
 
 To trace how an HTTP request moves through authentication, permissions, data scope, and response wrapping, continue to [Request Pipeline](/backend/request-pipeline). For a production launch checklist, see [Deployment Guide](/guide/deployment/).

@@ -52,7 +52,7 @@ public class TenonAdminOptions
     /// <summary>演示模式:开启后仅允许 GET/HEAD/OPTIONS,其余写请求一律拒绝(41002)</summary>
     public bool DemoMode { get; set; }
 
-    /// <summary>雪花 ID 配置(机器号,见 <see cref="AdminIdOptions"/>)</summary>
+    /// <summary>雪花 ID 配置(机器号与纪元,见 <see cref="AdminIdOptions"/>)</summary>
     public AdminIdOptions Id { get; set; } = new();
 
     /// <summary>诊断日志配置(文件日志开关/路径/保留期,见 <see cref="AdminLoggingOptions"/>;默认不写盘)</summary>
