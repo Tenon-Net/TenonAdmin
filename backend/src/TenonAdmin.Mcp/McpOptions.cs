@@ -6,6 +6,7 @@ namespace TenonAdmin.Mcp;
 public sealed class McpOptions
 {
     public bool? EnableDiagnostics { get; set; }
+    /// <summary>开启后宿主启动时撤销仍在有效期内的独立授权。关闭后须重新批准。</summary>
     public bool RequireSession { get; set; }
     public int TokenHours { get; set; } = 7 * 24;
     public int BoundHours { get; set; } = 8;

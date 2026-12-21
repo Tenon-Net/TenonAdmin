@@ -37,6 +37,8 @@ Qoder CN 的 [IDE 指南](https://docs.qoder.cn/user-guide/guide-for-using-mcp) 
 
 普通用户默认独立授权。超管发起授权或申请中包含宿主标为高权限的诊断工具时，默认整份授权都绑定会话。宿主可以要求所有授权绑定。每次调用按当前策略复核，若用户升为超管或工具改为需要绑定，原独立授权无法满足新条件时要求重新批准。
 
+**开启 `RequireSession` 会永久撤销已有的独立授权。** 宿主启动并完成数据库初始化后，分批撤销未到期的独立个人令牌和 OAuth 授权，逐份记录审计。即使客户端一直离线，之后关闭强制绑定也须重新授权。已有的会话绑定授权继续按原会话和期限校验。多副本部署时应统一更新配置，避免仍运行宽松配置的副本继续签发独立授权。
+
 | 事件 | 独立授权 | 会话绑定授权 |
 |---|---|---|
 | 关闭浏览器或重新连接 MCP | 在授权期内可用 | 原会话有效时可用 |
@@ -44,6 +46,7 @@ Qoder CN 的 [IDE 指南](https://docs.qoder.cn/user-guide/guide-for-using-mcp) 
 | 原会话登出、闲置或绝对过期、被强退或被单端策略挤下线 | 不受影响 | 失效，再次登录不能恢复旧授权 |
 | 退出另一个网页会话 | 不受影响 | 不受影响 |
 | 撤销一份 MCP 授权 | 该授权及其凭据失效 | 该授权及其凭据失效，网页保持登录 |
+| 启用强制会话绑定后再关闭 | 旧授权永久失效，须重新批准 | 原会话和授权仍有效时可用 |
 | 管理员撤销该用户全部 MCP 授权、重置密码、停用或删除账号 | 全部失效 | 全部失效 |
 | 角色、菜单权限或机构范围变化 | 按最新权限与范围重新判断 | 按最新权限与范围重新判断 |
 
@@ -107,7 +110,7 @@ builder.Services.AddTenonAdmin(builder.Configuration, options => options.UseMcp(
 |---|---|---|
 | `Enabled` | 仅示例宿主在 Development 为 true | 示例宿主根据它决定是否执行上面的两步装配。自行装配的宿主由代码决定是否启用 |
 | `EnableDiagnostics` | 卫星包默认关闭，示例宿主在 Development 默认开启 | 控制全部内置工具，不影响自定义业务查询 |
-| `RequireSession` | false | 开启后所有授权都必须绑定原网页会话 |
+| `RequireSession` | false | 开启后所有授权都必须绑定原网页会话，启动时永久撤销已有独立授权 |
 | `TokenHours` / `BoundHours` | 168 / 8 | 个人令牌与会话绑定的绝对期限，绑定时取两者中较短者 |
 | `ResourceUrl` | 由当前请求推导 | 反向代理后应显式指定以 `/mcp` 结尾的外部 HTTPS 地址，并配置受信代理转发头 |
 | `AllowedOrigins` | 空数组 | 有 Origin 的请求须精确命中允许来源。浏览器跨域还应配置宿主 CORS |
@@ -135,11 +138,15 @@ builder.Services.AddTenonAdmin(builder.Configuration, options => options.UseMcp(
 
 授权存储、凭据校验、会话检查、工具授权、审计通过接口和 `TryAdd*` 注册，长流程拆成可覆写步骤。保留消费者前置注册和现有会话服务的兼容性。独立授权不伪造网页 `sid`，所有 MCP 授权均不继承网页再次认证窗口。
 
+启用强制绑定时，自定义 `IMcpGrantStore` 需要实现 `ListIndependentAsync`，按 ID 升序分页返回未撤销且未过期的独立授权的 ID 和用户 ID。若存储无法提供这项查询，宿主拒绝启动，避免遗留可恢复的旧授权。
+
 管理 API 使用后台信封。MCP 端点遵循 HTTP 鉴权和 MCP JSON-RPC 规范，协议响应不再套后台信封。凭据无效返回 HTTP 401，OAuth 权限范围不足按规范返回 403。工具业务错误只返回数字错误码和 `msgKey` 等安全字段。ID 遵守 [ApiId 约定](../CONTEXT.md)，超出 JS 安全范围时传十进制字符串。
 
 ### 管理和审计
 
 Vue 和 React 的个人中心均提供授权列表、签发、查看范围和单独撤销。授权确认页显示客户端、每项工具能读取的数据、有效期和退出网页后的影响。个人令牌明文不进入管理列表、浏览器持久存储或审计日志。签发和扩大范围遵循宿主[高危操作再次认证策略](../backend/src/TenonAdmin.AspNetCore/Security/RequireReauthAttribute.cs)，Cookie 模式下的管理写请求沿用 CSRF 防护。
+
+授权清单用 `active` 表示当前能否使用，用 `revocable` 表示授权本身是否仍可撤销。例如宿主暂停 OAuth 时，尚未到期且未撤销的 OAuth 授权显示为「当前不可用」，用户仍能主动撤销。已经撤销或到期的授权显示为「已失效」。管理员还须具备相应的撤销权限。
 
 个人授权列表和签发分别使用 `GET /api/v1/personal/mcp` 与 `POST /api/v1/personal/mcp`，撤销使用 `DELETE /api/v1/personal/mcp/{id}`。管理员在同一页面按用户 ID 管理授权，目标用户须在本人管理范围内。查询、单份撤销、全部撤销的权限分别为 `GET:/api/v1/sys/mcp/{userid}`、`DELETE:/api/v1/sys/mcp/{userid}/{id}` 和 `DELETE:/api/v1/sys/mcp/{userid}`。卫星包不添加菜单种子。给普通管理角色分配权限时，在菜单管理中从可授权路由清单选择相应权限码，再为角色分配对应的菜单按钮。撤销 MCP 授权不影响网页会话。
 

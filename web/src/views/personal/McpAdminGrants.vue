@@ -51,7 +51,7 @@ async function revoke(grant: McpGrant) {
       content: t('mcp.revokeUserConfirm', { client: grant.clientName, userId: target }),
       action: () => mcpApi.revokeUserGrant(target, grant.id),
     })
-    if (ok) grants.value = grants.value.map((item) => item.id === grant.id ? { ...item, active: false } : item)
+    if (ok) grants.value = grants.value.map((item) => item.id === grant.id ? { ...item, active: false, revocable: false } : item)
   } finally {
     busy.value = false
   }
@@ -67,7 +67,7 @@ async function revokeAll() {
       content: t('mcp.revokeAllConfirm', { userId: target }),
       action: () => mcpApi.revokeUserGrants(target),
     })
-    if (ok && loadedUserId.value === target) grants.value = grants.value.map((item) => ({ ...item, active: false }))
+    if (ok && loadedUserId.value === target) grants.value = grants.value.map((item) => ({ ...item, active: false, revocable: false }))
   } finally {
     busy.value = false
   }

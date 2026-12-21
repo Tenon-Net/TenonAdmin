@@ -1008,6 +1008,7 @@ export default {
     personalToken: 'Personal token',
     active: 'Active',
     inactive: 'Inactive',
+    unavailable: 'Currently unavailable',
     expiresAt: 'Expires',
     lastUsedAt: 'Last used',
     revoke: 'Revoke authorization',

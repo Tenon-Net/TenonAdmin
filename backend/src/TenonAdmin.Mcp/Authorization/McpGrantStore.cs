@@ -10,6 +10,9 @@ public interface IMcpGrantStore
 {
     Task<McpGrant?> FindAsync(long id);
     Task<List<McpGrant>> ListAsync(long userId);
+    /// <summary>按 ID 升序分页返回未到期、未撤销的独立授权，仅填充 Id 和 UserId。</summary>
+    Task<List<McpGrant>> ListIndependentAsync(long afterId, int limit, CancellationToken ct) =>
+        throw new NotSupportedException("启用 RequireSession 时，自定义授权存储须实现 ListIndependentAsync 以撤销旧的独立授权。");
     Task InsertAsync(McpGrant grant);
     Task<bool> RevokeAsync(long userId, long? id);
     Task MarkUsedAsync(long id);
@@ -22,6 +25,15 @@ public class McpGrantStore(IRepository<McpGrant> grants, TimeProvider clock) : I
 
     public virtual Task<List<McpGrant>> ListAsync(long userId) =>
         grants.AsQueryable().Where(g => g.UserId == userId).OrderByDescending(g => g.Id).ToListAsync();
+
+    public virtual Task<List<McpGrant>> ListIndependentAsync(long afterId, int limit, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        return grants.AsQueryable()
+            .Where(g => g.Id > afterId && g.BoundSessionId == null && g.RevokedAt == null && g.ExpiresAt > now)
+            .OrderBy(g => g.Id).Take(limit)
+            .Select(g => new McpGrant { Id = g.Id, UserId = g.UserId }).ToListAsync(ct);
+    }
 
     public virtual Task InsertAsync(McpGrant grant) => grants.InsertAsync(grant);
 

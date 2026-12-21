@@ -10950,6 +10950,7 @@ export interface components {
             createdAt: string;
             kind: string;
             active: boolean;
+            revocable?: boolean;
         };
         McpIssuedGrant: {
             token: string;

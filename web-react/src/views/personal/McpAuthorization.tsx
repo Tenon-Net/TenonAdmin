@@ -8,6 +8,10 @@ import { useConfirm } from '@/hooks/useConfirm'
 import { useHasPerm } from '@/stores/auth'
 import { translateError } from '@/utils/error'
 
+function isRevocable(grant: McpGrant) {
+  return grant.revocable ?? grant.active
+}
+
 function GrantTable({ grants, onRevoke }: { grants: McpGrant[]; onRevoke?: (grant: McpGrant) => void }) {
   const { t, i18n } = useTranslation()
   const dateFormat = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'short', timeStyle: 'short' })
@@ -38,7 +42,11 @@ function GrantTable({ grants, onRevoke }: { grants: McpGrant[]; onRevoke?: (gran
     {
       title: t('common.status'),
       dataIndex: 'active',
-      render: (active: boolean) => <Tag color={active ? 'success' : undefined}>{t(active ? 'mcp.active' : 'mcp.inactive')}</Tag>,
+      render: (active: boolean, grant) => (
+        <Tag color={active ? 'success' : undefined}>
+          {t(active ? 'mcp.active' : grant.revocable ? 'mcp.unavailable' : 'mcp.inactive')}
+        </Tag>
+      ),
     },
     { title: t('mcp.expiresAt'), dataIndex: 'expiresAt', render: formatDate, width: 166 },
     { title: t('mcp.lastUsedAt'), dataIndex: 'lastUsedAt', render: formatDate, width: 166 },
@@ -49,7 +57,7 @@ function GrantTable({ grants, onRevoke }: { grants: McpGrant[]; onRevoke?: (gran
       key: 'actions',
       width: 96,
       render: (_, grant) => (
-        <Button type="link" danger size="small" disabled={!grant.active} onClick={() => onRevoke(grant)}>
+        <Button type="link" danger size="small" disabled={!isRevocable(grant)} onClick={() => onRevoke(grant)}>
           {t('mcp.revoke')}
         </Button>
       ),
@@ -103,7 +111,7 @@ function RevokeManagedGrants({ userId, canRevoke, canRevokeAll }: { userId: stri
       <Flex justify="space-between" align="center" gap={8} wrap>
         <Typography.Text strong>{t('mcp.managingUser', { userId })}</Typography.Text>
         {canRevokeAll && (
-          <Button danger disabled={!grants.some((grant) => grant.active)} onClick={() => void revoke()}>
+          <Button danger disabled={!grants.some(isRevocable)} onClick={() => void revoke()}>
             {t('mcp.revokeAll')}
           </Button>
         )}
@@ -253,7 +261,7 @@ export default function McpAuthorization() {
     })
     if (ok) {
       setIssued((value) => value?.grant.id === grant.id ? null : value)
-      updateGrants((grants) => grants.map((item) => item.id === grant.id ? { ...item, active: false } : item))
+      updateGrants((grants) => grants.map((item) => item.id === grant.id ? { ...item, active: false, revocable: false } : item))
     }
   }
 

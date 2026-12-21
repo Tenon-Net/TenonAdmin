@@ -118,7 +118,19 @@ public partial class McpHttpTests
         await AssertMcpUnauthorizedAsync(client, Token(minutes: 16));
         using var denied = await SendMcpAsync(client, Token(tools: "profile"), new { });
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
-        await ReadOkAsync(await browser.DeleteAsync($"{PersonalPath}/{grant.Id}"));
+        // 暂停 OAuth 的副本仍须让用户撤销旧授权，恢复配置也不能让已撤销的令牌重新生效。
+        using (var paused = new McpFactory { DbPath = host.DbPath, InitializeDatabase = false })
+        using (var owner = await LoginAsync(paused, "superAdmin"))
+        {
+            var overview = await ReadOkAsync(await owner.GetAsync(PersonalPath));
+            var unavailable = Assert.Single(overview.GetProperty("grants").EnumerateArray());
+            Assert.False(unavailable.GetProperty("active").GetBoolean());
+            Assert.True(unavailable.GetProperty("revocable").GetBoolean());
+            Assert.Equal(CurrentUserTool, Assert.Single(await ToolsAsync(client, valid)));
+            await ReadOkAsync(await owner.DeleteAsync($"{PersonalPath}/{grant.Id}"));
+            var after = await ReadOkAsync(await owner.GetAsync(PersonalPath));
+            Assert.False(Assert.Single(after.GetProperty("grants").EnumerateArray()).GetProperty("revocable").GetBoolean());
+        }
         await AssertMcpUnauthorizedAsync(client, valid);
         await AssertMcpUnauthorizedAsync(client, Token());
     }

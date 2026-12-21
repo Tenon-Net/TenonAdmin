@@ -91,7 +91,7 @@ async function revoke(grant: McpGrant) {
       if (issuedGrant.value?.grant.id === grant.id) clearToken()
       overview.value = {
         ...overview.value,
-        grants: overview.value.grants.map((item) => item.id === grant.id ? { ...item, active: false } : item),
+        grants: overview.value.grants.map((item) => item.id === grant.id ? { ...item, active: false, revocable: false } : item),
       }
     }
   } finally {

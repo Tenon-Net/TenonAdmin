@@ -10,7 +10,11 @@ namespace TenonAdmin.Mcp;
 public sealed record McpIssueInput(string ClientName, string[] Tools);
 public sealed record McpToolInfo(string Name, string Description, bool RequiresSession);
 public sealed record McpGrantInfo(long Id, string ClientName, string[] Tools, bool SessionBound, DateTime ExpiresAt,
-    DateTime? LastUsedAt, DateTime CreatedAt, string Kind, bool Active);
+    DateTime? LastUsedAt, DateTime CreatedAt, string Kind, bool Active)
+{
+    /// <summary>未撤销且未到期的授权均可主动撤销，包含因当前策略或会话检查而暂不可用的授权。</summary>
+    public bool Revocable { get; init; } = Active;
+}
 public sealed record McpIssuedGrant(string Token, McpGrantInfo Grant);
 public sealed record McpOverview(McpToolInfo[] Tools, McpGrantInfo[] Grants, bool RequireSession,
     int TokenHours, int BoundHours, string ResourceUrl, bool OAuthEnabled);
@@ -116,5 +120,8 @@ public class McpGrantService(
         new(grant.Id, grant.ClientName, McpAuthorization.ReadTools(grant), grant.BoundSessionId is not null,
             DateTime.SpecifyKind(grant.ExpiresAt, DateTimeKind.Utc),
             grant.LastUsedAt is DateTime used ? DateTime.SpecifyKind(used, DateTimeKind.Utc) : null,
-            DateTime.SpecifyKind(grant.IssuedAt, DateTimeKind.Utc), grant.OAuthClientId is null ? "personal" : "oauth", active);
+            DateTime.SpecifyKind(grant.IssuedAt, DateTimeKind.Utc), grant.OAuthClientId is null ? "personal" : "oauth", active)
+        {
+            Revocable = grant.RevokedAt is null && grant.ExpiresAt > clock.GetUtcNow().UtcDateTime,
+        };
 }

@@ -24,7 +24,7 @@ function dateTime(value: string | null) {
         <n-space align="center" :size="8">
           <n-text strong>{{ grant.clientName }}</n-text>
           <n-tag size="small" :type="grant.active ? 'success' : 'default'" :bordered="false">
-            {{ t(grant.active ? 'mcp.active' : 'mcp.inactive') }}
+            {{ t(grant.active ? 'mcp.active' : grant.revocable ? 'mcp.unavailable' : 'mcp.inactive') }}
           </n-tag>
           <n-tag size="small" :bordered="false">
             {{ t(grant.sessionBound ? 'mcp.bound' : 'mcp.independent') }}
@@ -37,7 +37,7 @@ function dateTime(value: string | null) {
         <n-text depth="3">{{ t('mcp.expiresAt', { value: dateTime(grant.expiresAt) }) }}</n-text>
         <n-text depth="3">{{ t('mcp.lastUsed', { value: dateTime(grant.lastUsedAt) }) }}</n-text>
       </n-space>
-      <template v-if="canRevoke && grant.active" #suffix>
+      <template v-if="canRevoke && (grant.revocable ?? grant.active)" #suffix>
         <n-button
           size="small"
           quaternary

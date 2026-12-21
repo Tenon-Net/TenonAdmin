@@ -102,8 +102,11 @@ internal sealed class McpControllers : IApplicationFeatureProvider<ControllerFea
     }
 }
 
-internal sealed class McpStartupValidator(TenonAdminOptions admin, IServiceScopeFactory scopes) : IHostedService
+internal sealed class McpStartupValidator(TenonAdminOptions admin, McpOptions options, IServiceScopeFactory scopes)
+    : IHostedLifecycleService
 {
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
         if (!admin.ApplicationAssemblies.Contains(typeof(McpSetup).Assembly))
@@ -125,5 +128,30 @@ internal sealed class McpStartupValidator(TenonAdminOptions admin, IServiceScope
         return Task.CompletedTask;
     }
 
+    /// <summary>等待数据库初始化完成。强制绑定时也要撤销期间没有发起请求的独立授权，避免策略放宽后恢复。</summary>
+    public async Task StartedAsync(CancellationToken cancellationToken)
+    {
+        if (!options.RequireSession) return;
+        await using var scope = scopes.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IMcpGrantStore>();
+        var service = scope.ServiceProvider.GetRequiredService<IMcpGrantService>();
+        const int batchSize = 100;
+        long afterId = 0;
+        while (true)
+        {
+            var batch = await store.ListIndependentAsync(afterId, batchSize, cancellationToken);
+            foreach (var grant in batch)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // 复用单份撤销的条件更新和事务审计，多副本同时启动也只记录实际撤销的授权。
+                await service.RevokeAsync(grant.UserId, grant.Id);
+            }
+            if (batch.Count < batchSize) return;
+            afterId = batch[^1].Id;
+        }
+    }
+
+    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

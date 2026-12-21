@@ -152,11 +152,12 @@ describe('个人中心 MCP 授权', () => {
     expect(host.querySelector('input[aria-label="个人 MCP 令牌"]')).toBeNull()
   })
 
-  it('个人撤销使用原始大整数授权 ID，成功后显示失效', async () => {
-    api.overview.mockResolvedValue({ ...overview, grants: [grant] })
+  it.each([true, false])('撤销本人授权时保留大整数 ID，当前可用状态为 %s', async (active) => {
+    api.overview.mockResolvedValue({ ...overview, grants: [{ ...grant, active, revocable: true }] })
     api.revoke.mockResolvedValue(true)
     await mountProfile(true)
     await press('MCP 客户端授权')
+    if (!active) await vi.waitFor(() => expect(host.textContent).toContain('当前不可用'))
     await press('撤销授权')
     await vi.waitFor(() => expect(document.body.textContent).toContain('Qoder CN 将无法继续使用这份授权'))
     await press('确定', document.body)
@@ -168,7 +169,7 @@ describe('个人中心 MCP 授权', () => {
 
   it('分别按路由权限显示管理员查询、单份撤销和全部撤销', async () => {
     const userId = '9223372036854775807'
-    api.userGrants.mockResolvedValue([grant])
+    api.userGrants.mockResolvedValue([{ ...grant, active: false, revocable: true }])
     api.revokeUserGrant.mockResolvedValue(true)
     api.revokeUserGrants.mockResolvedValue(true)
     const auth = await mountProfile(true, ['GET:/api/v1/sys/mcp/{userid}'])

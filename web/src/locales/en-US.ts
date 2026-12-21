@@ -1213,6 +1213,7 @@ export default {
     bound: 'Bound to web session',
     active: 'Active',
     inactive: 'Inactive',
+    unavailable: 'Currently unavailable',
     independentHint: 'The token lasts up to {hours} hours and remains usable after web sign-out until it expires or is revoked.',
     boundHint: 'The token lasts up to {hours} hours and expires when the web session used to issue it ends.',
     expiresAt: 'Expires {value}',

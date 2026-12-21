@@ -197,6 +197,53 @@ public partial class McpHttpTests
     }
 
     [Fact]
+    public async Task Requiring_sessions_permanently_retires_even_unused_independent_grants()
+    {
+        using var host = new McpFactory();
+        using var admin = await LoginAsync(host, "superAdmin");
+        using var mcp = host.NewClient();
+        await SeedUserAsync(host.Services, LargeId, "developer");
+        using var developer = await LoginAsync(host, "developer");
+        var independent = await IssueAsync(developer, "before", CurrentUserTool);
+        var dormant = await IssueAsync(developer, "unused", CurrentUserTool);
+        var bound = await IssueAsync(admin, "bound", CurrentUserTool);
+        Assert.Equal(CurrentUserTool, Assert.Single(await ToolsAsync(mcp, independent.Token)));
+        using var scope = host.Services.CreateScope();
+        var records = scope.ServiceProvider.GetRequiredService<IRepository<McpGrant>>();
+        var now = DateTime.UtcNow;
+        // 补入足以跨批次的 OAuth 授权，确保没有客户端重连也会持久撤销。
+        await records.InsertRangeAsync(Enumerable.Range(0, 100).Select(i => new McpGrant
+        {
+            UserId = LargeId, ClientName = $"other-{i}", OAuthClientId = $"oauth-{i}",
+            IssuedAt = now, ExpiresAt = now.AddDays(1), ToolsJson = "[\"get_current_user\"]",
+        }).ToList());
+
+        using (var strict = new McpFactory { DbPath = host.DbPath, InitializeDatabase = false, RequireSession = true })
+        using (var client = strict.NewClient())
+        {
+            await AssertMcpUnauthorizedAsync(client, independent.Token);
+            Assert.Equal(CurrentUserTool, Assert.Single(await ToolsAsync(client, bound.Token)));
+        }
+
+        // 原副本仍使用宽松策略，两个旧令牌都不能恢复，绑定授权和新批准的独立授权不受影响。
+        await AssertMcpUnauthorizedAsync(mcp, independent.Token);
+        await AssertMcpUnauthorizedAsync(mcp, dormant.Token);
+        Assert.Equal(CurrentUserTool, Assert.Single(await ToolsAsync(mcp, bound.Token)));
+        var overview = await ReadOkAsync(await developer.GetAsync(PersonalPath));
+        Assert.Equal(102, overview.GetProperty("grants").GetArrayLength());
+        Assert.All(overview.GetProperty("grants").EnumerateArray(), grant =>
+        {
+            Assert.False(grant.GetProperty("active").GetBoolean());
+            Assert.False(grant.GetProperty("revocable").GetBoolean());
+        });
+        var audit = scope.ServiceProvider.GetRequiredService<IRepository<McpAudit>>();
+        Assert.Equal(102, await audit.AsQueryable().Where(row => row.UserId == LargeId && row.Action == "revoke").CountAsync());
+        var fresh = await IssueAsync(developer, "after", CurrentUserTool);
+        Assert.False(fresh.SessionBound);
+        Assert.Equal(CurrentUserTool, Assert.Single(await ToolsAsync(mcp, fresh.Token)));
+    }
+
+    [Fact]
     public async Task Administrator_password_reset_revokes_independent_grants()
     {
         using var host = new McpFactory();
@@ -435,6 +482,7 @@ public partial class McpHttpTests
         public string DbPath { get; init; } = Path.Combine(Path.GetTempPath(), $"tenon-mcp-http-{Guid.NewGuid():N}.db");
         public bool InitializeDatabase { get; init; } = true;
         public bool DisableLogs { get; init; }
+        public bool RequireSession { get; init; }
         public MutableTime? Clock { get; init; }
         public int IdleMinutes { get; init; }
 
@@ -449,6 +497,7 @@ public partial class McpHttpTests
             builder.UseEnvironment("Development");
             builder.UseSetting("TenonAdmin:Database:DbType", "Sqlite");
             if (DisableLogs) builder.UseSetting("TenonAdmin:Api:DisabledModules:0", "Log");
+            if (RequireSession) builder.UseSetting("TenonAdmin:Mcp:RequireSession", "true");
             builder.UseSetting("TenonAdmin:Database:ConnectionString", $"Data Source={DbPath};Pooling=False");
             builder.UseSetting("TenonAdmin:Id:WorkerIdLockDir", AdminAppFactory.WorkerIdLockDirFor(DbPath));
             if (!InitializeDatabase)

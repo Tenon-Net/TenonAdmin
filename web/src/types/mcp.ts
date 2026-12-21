@@ -10,6 +10,7 @@ export interface McpGrant {
   createdAt: string
   kind: string
   active: boolean
+  revocable?: boolean
 }
 
 export interface McpTool {

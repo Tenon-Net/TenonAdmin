@@ -69,15 +69,17 @@ describe('MCP 授权管理', () => {
     }
   })
 
-  it('撤销自己的授权，保持授权 ID 为十进制字符串', async () => {
-    vi.mocked(mcpApi.dashboard).mockResolvedValue({ ...dashboard, grants: [grant] })
+  it.each([true, false])('撤销本人授权时保留大整数 ID，当前可用状态为 %s', async (active) => {
+    vi.mocked(mcpApi.dashboard).mockResolvedValue({ ...dashboard, grants: [{ ...grant, active, revocable: true }] })
     const revoke = vi.spyOn(mcpApi, 'revoke').mockResolvedValue(true)
     mount()
+    if (!active) await screen.findByText('当前不可用')
     fireEvent.click(await screen.findByRole('button', { name: '撤销授权' }))
     await screen.findByText('撤销 Qoder CN 的授权？该授权将在客户端下次调用时失效。')
     fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }))
     await screen.findByText('已失效')
     expect(revoke).toHaveBeenCalledWith(grant.id)
+    expect(screen.getByRole('button', { name: '撤销授权' }).hasAttribute('disabled')).toBe(true)
   })
 
   it('撤销刚签发的授权时移除仍在展示的令牌', async () => {
@@ -107,7 +109,7 @@ describe('MCP 授权管理', () => {
   })
 
   it('管理操作分别检查权限，全部撤销发送原始用户 ID', async () => {
-    const load = vi.spyOn(mcpApi, 'userGrants').mockResolvedValue([grant])
+    const load = vi.spyOn(mcpApi, 'userGrants').mockResolvedValue([{ ...grant, active: false, revocable: true }])
     const revokeAll = vi.spyOn(mcpApi, 'revokeAllUserGrants').mockResolvedValue(true)
     useAuthStore.setState({ permissionCodes: [mcpPermissions.list, mcpPermissions.revokeAll] })
     mount()

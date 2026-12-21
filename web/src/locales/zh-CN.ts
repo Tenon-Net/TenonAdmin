@@ -1219,6 +1219,7 @@ export default {
     bound: '绑定网页会话',
     active: '有效',
     inactive: '已失效',
+    unavailable: '当前不可用',
     independentHint: '令牌最长有效 {hours} 小时。退出网页后，在到期或撤销前仍可使用。',
     boundHint: '令牌最长有效 {hours} 小时。签发时的网页会话退出、过期或被强退后，令牌随即失效。',
     expiresAt: '到期时间 {value}',

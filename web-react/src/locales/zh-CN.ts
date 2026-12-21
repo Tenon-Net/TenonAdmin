@@ -1014,6 +1014,7 @@ export default {
     personalToken: '个人令牌',
     active: '有效',
     inactive: '已失效',
+    unavailable: '当前不可用',
     expiresAt: '到期时间',
     lastUsedAt: '最近使用',
     revoke: '撤销授权',
