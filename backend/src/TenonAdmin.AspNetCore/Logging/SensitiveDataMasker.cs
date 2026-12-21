@@ -9,7 +9,7 @@ namespace TenonAdmin.AspNetCore;
 /// 入参脱敏(设计 §14)——把动作入参序列化成 JSON,并把<b>名字像密码/密钥/令牌</b>的字段值替换为 <c>***</c>,
 /// 再写进操作日志。避免明文口令随日志落库。
 /// <para>按<b>字段名</b>脱敏(不看值):任何名字含 password/pwd/secret/token/credential 的属性都被打码,
-/// 递归处理嵌套对象与数组。批量导入行入参只摘要记行数与策略(防数千行 PII 撑爆日志列);
+    /// 递归处理嵌套对象与数组。座机号码 Tel 同样打码。批量导入行入参只摘要记行数与策略(防数千行 PII 撑爆日志列);
 /// 超长 JSON 截断;序列化失败(如含 IFormFile 等不可序列化入参)不阻断请求,记占位串。</para>
 /// </summary>
 public static class SensitiveDataMasker
@@ -78,5 +78,6 @@ public static class SensitiveDataMasker
     }
 
     private static bool IsSensitive(string name) =>
+        string.Equals(name, "Tel", StringComparison.OrdinalIgnoreCase) ||
         SENSITIVE_KEYS.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase));
 }

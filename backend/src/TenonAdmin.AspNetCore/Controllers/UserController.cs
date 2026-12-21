@@ -40,7 +40,7 @@ public class UserController(
     public async Task<Result<UserDetail>> Get(long id) =>
         Result<UserDetail>.Ok(await users.GetAsync(id));
 
-    /// <summary>按需查看单个用户的敏感字段明文（手机号、邮箱）；独立权限码门控并强制记入操作日志。</summary>
+    /// <summary>按需查看单个用户的敏感字段明文（手机号、座机、邮箱）；独立权限码门控并强制记入操作日志。</summary>
     [HttpGet("{id}/sensitive")]
     [RolePermission]
     [OperationLog("查看用户敏感信息")]

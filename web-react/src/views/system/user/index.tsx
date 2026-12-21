@@ -565,6 +565,20 @@ export default function UserPage() {
             </Col>
             <Col xs={24} sm={12}>
               <Form.Item
+                name="tel"
+                label={t('user.tel')}
+                extra={editingId !== null && sensitiveMasked ? t('user.sensitiveMaskedHint') : undefined}
+              >
+                <Input
+                  type="tel"
+                  maxLength={32}
+                  disabled={editingId !== null && sensitiveMasked}
+                  placeholder={t('user.telPlaceholder')}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item
                 name="email"
                 label={t('user.email')}
                 extra={editingId !== null && sensitiveMasked ? t('user.sensitiveMaskedHint') : undefined}

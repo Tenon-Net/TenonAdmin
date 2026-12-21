@@ -8,6 +8,8 @@ namespace TenonAdmin.Services;
 [SugarIndex("idx_sys_user_account", nameof(Account), OrderByType.Asc, IsUnique = true)]
 public class SysUser : BaseEntity
 {
+    internal const int TelMaxLength = 32;
+
     [SugarColumn(Length = 64, ColumnDescription = "登录账号(唯一)")]
     public string Account { get; set; } = "";
 
@@ -23,6 +25,10 @@ public class SysUser : BaseEntity
 
     [SugarColumn(Length = 32, ColumnDescription = "手机号", IsNullable = true)]
     public string? Phone { get; set; }
+
+    // 仅在显式更新座机时写入，避免通用资料/登录等整行更新覆盖并发写入的座机。
+    [SugarColumn(Length = TelMaxLength, ColumnDescription = "座机", IsNullable = true, IsOnlyIgnoreUpdate = true)]
+    public string? Tel { get; set; }
 
     [SugarColumn(Length = 128, ColumnDescription = "邮箱", IsNullable = true)]
     public string? Email { get; set; }

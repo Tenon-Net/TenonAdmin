@@ -44,6 +44,7 @@ public class CodeFirstNullableUpgradeTests
                 // 2) 退化成「功能上线前的老库」:砍掉本版演进列(模拟升级前结构)
                 db.DbMaintenance.DropColumn("sys_user", "ForceTotp");
                 db.DbMaintenance.DropColumn("sys_user", "TotpEnabled");
+                db.DbMaintenance.DropColumn("sys_user", "Tel");
                 db.DbMaintenance.DropColumn("sys_session", "AbsoluteExpiresAt");
                 db.DbMaintenance.DropColumn("sys_dict_type", "IsSystem");
                 db.DbMaintenance.DropColumn("sys_dict_item", "IsSystem");
@@ -58,11 +59,13 @@ public class CodeFirstNullableUpgradeTests
             var sessions2 = s2.ServiceProvider.GetRequiredService<IRepository<SysSession>>();
             var sessionService = s2.ServiceProvider.GetRequiredService<ISessionService>();
 
-            var userCols = db2.DbMaintenance.GetColumnInfosByTableName("sys_user", false)
+            var userColumns = db2.DbMaintenance.GetColumnInfosByTableName("sys_user", false);
+            var userCols = userColumns
                 .Select(c => c.DbColumnName)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             Assert.Contains("ForceTotp", userCols);
             Assert.Contains("TotpEnabled", userCols);
+            Assert.True(Assert.Single(userColumns, c => string.Equals(c.DbColumnName, "Tel", StringComparison.OrdinalIgnoreCase)).IsNullable);
 
             var sessionCols = db2.DbMaintenance.GetColumnInfosByTableName("sys_session", false)
                 .Select(c => c.DbColumnName)
@@ -74,6 +77,7 @@ public class CodeFirstNullableUpgradeTests
             Assert.NotNull(admin);
             Assert.False(admin!.ForceTotp);
             Assert.False(admin.TotpEnabled);
+            Assert.Null(admin.Tel);
 
             foreach (var table in new[] { "sys_dict_type", "sys_dict_item" })
             {

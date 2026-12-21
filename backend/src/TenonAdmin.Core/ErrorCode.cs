@@ -298,6 +298,10 @@ public enum ErrorCode
     [MsgKey("error.role.grantExpiryInvalid")]
     RoleGrantExpiryInvalid = 42031,
 
+    /// <summary>座机号码超过存储长度上限。</summary>
+    [MsgKey("error.user.telTooLong")]
+    UserTelTooLong = 42032,
+
     // ── 43xxx 字典 / 配置 ────────────────────────────────────────────
 
     /// <summary>字典类型不存在</summary>

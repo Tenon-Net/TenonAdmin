@@ -68,6 +68,7 @@ interface UserForm {
   name: string
   nickname: string
   phone: string
+  tel: string
   email: string
   gender: string | null
   avatar: string | null
@@ -80,7 +81,7 @@ interface UserForm {
   roleIds: ApiId[]
 }
 const blank = (): UserForm => ({
-  account: '', password: '', name: '', nickname: '', phone: '', email: '',
+  account: '', password: '', name: '', nickname: '', phone: '', tel: '', email: '',
   gender: null, avatar: null, orgId: null, positionId: null, directorId: null,
   enabled: true, forceTotp: false, totpEnabled: false, roleIds: [],
 })
@@ -156,7 +157,7 @@ async function openEdit(r: UserItem) {
     sensitiveMasked.value = Boolean(d.sensitiveMasked)
     Object.assign(form, {
       account: d.account, password: '', name: d.name,
-      nickname: d.nickname ?? '', phone: d.phone ?? '', email: d.email ?? '',
+      nickname: d.nickname ?? '', phone: d.phone ?? '', tel: d.tel ?? '', email: d.email ?? '',
       gender: d.gender ?? null, avatar: d.avatar ?? null,
       orgId: d.orgId ?? null, positionId: d.positionId ?? null, directorId: d.directorId ?? null,
       enabled: d.enabled, forceTotp: !!d.forceTotp, totpEnabled: !!d.totpEnabled,
@@ -189,7 +190,7 @@ async function save() {
         account: form.account,
         password: form.password || undefined, // 留空 → 省略字段 → 后端生成随机强口令(明文经出参回传)
         name: form.name,
-        nickname: form.nickname || null, phone: form.phone || null, email: form.email || null,
+        nickname: form.nickname || null, phone: form.phone || null, tel: form.tel.trim() || null, email: form.email || null,
         gender: form.gender, avatar: form.avatar,
         orgId: form.orgId, positionId: form.positionId, directorId: form.directorId, enabled: form.enabled,
         forceTotp: form.forceTotp,
@@ -206,6 +207,7 @@ async function save() {
         name: form.name,
         nickname: form.nickname || null,
         phone: sensitiveMasked.value ? null : form.phone || null,
+        tel: sensitiveMasked.value ? undefined : form.tel.trim() || null,
         email: sensitiveMasked.value ? null : form.email || null,
         gender: form.gender, avatar: form.avatar,
         orgId: form.orgId, positionId: form.positionId, directorId: form.directorId, enabled: form.enabled,
@@ -261,6 +263,18 @@ async function save() {
           :feedback="editingId !== null && sensitiveMasked ? t('user.sensitiveMaskedHint') : undefined"
         >
           <n-input v-model:value="form.phone" :disabled="editingId !== null && sensitiveMasked" :placeholder="t('user.phonePlaceholder')" />
+        </n-form-item-gi>
+        <n-form-item-gi
+          :label="t('user.tel')"
+          :feedback="editingId !== null && sensitiveMasked ? t('user.sensitiveMaskedHint') : undefined"
+        >
+          <n-input
+            v-model:value="form.tel"
+            :input-props="{ inputmode: 'tel' }"
+            :maxlength="32"
+            :disabled="editingId !== null && sensitiveMasked"
+            :placeholder="t('user.telPlaceholder')"
+          />
         </n-form-item-gi>
         <n-form-item-gi
           :label="t('user.email')"

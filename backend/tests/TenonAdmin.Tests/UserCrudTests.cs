@@ -1,5 +1,8 @@
 using System.Net.Http.Headers;
+using Microsoft.Extensions.DependencyInjection;
 using TenonAdmin.Core;
+using TenonAdmin.Services;
+using TenonAdmin.SqlSugar;
 
 namespace TenonAdmin.Tests;
 
@@ -53,21 +56,46 @@ public class UserCrudTests
     }
 
     [Fact]
-    public async Task Update_user_changes_name()
+    public async Task User_landline_can_be_added_edited_preserved_and_cleared()
     {
         using var f = new AdminAppFactory();
         var admin = await SuperAdminClient(f);
 
         var add = await (await admin.PostJson("/api/v1/sys/user",
-            new { account = "crud-update", password = "Test@123456", name = "Old Name", enabled = true, roleIds = Array.Empty<long>() })).ReadEnvelope();
+            new { account = "crud-update", password = "Test@123456", name = "Old Name", tel = " 010-12345678-02 ", enabled = true, roleIds = Array.Empty<long>() })).ReadEnvelope();
         var id = add.GetProperty("data").GetProperty("id").GetInt64();
+        var url = $"/api/v1/sys/user/{id}";
+        var added = await (await admin.GetAsync(url)).ReadEnvelope();
+        Assert.Equal("010-12345678-02", added.GetProperty("data").GetProperty("tel").GetString());
 
-        var update = await (await admin.PutJson($"/api/v1/sys/user/{id}",
+        var update = await (await admin.PutJson(url,
             new { name = "New Name", enabled = true, roleIds = Array.Empty<long>() })).ReadEnvelope();
         Assert.Equal(0, update.GetProperty("code").GetInt32());
 
-        var detail = await (await admin.GetAsync($"/api/v1/sys/user/{id}")).ReadEnvelope();
+        var detail = await (await admin.GetAsync(url)).ReadEnvelope();
         Assert.Equal("New Name", detail.GetProperty("data").GetProperty("name").GetString());
+        Assert.Equal("010-12345678-02", detail.GetProperty("data").GetProperty("tel").GetString());
+
+        var tooLong = await (await admin.PutJson(url,
+            new { name = "New Name", tel = new string('0', 33), enabled = true })).ReadEnvelope();
+        Assert.Equal((int)ErrorCode.UserTelTooLong, tooLong.GetProperty("code").GetInt32());
+
+        using var scope = f.Services.CreateScope();
+        var repo = scope.ServiceProvider.GetRequiredService<IRepository<SysUser>>();
+        var stale = await repo.GetByIdAsync(id);
+        var changed = await (await admin.PutJson(url,
+            new { name = "New Name", tel = "021-87654321", enabled = true })).ReadEnvelope();
+        Assert.Equal(0, changed.GetProperty("code").GetInt32());
+        // 使用更新前抓取的实体模拟其它资料写入，不得回滚座机。
+        await repo.UpdateAsync(stale!);
+        var revealed = await (await admin.GetAsync($"{url}/sensitive")).ReadEnvelope();
+        Assert.Equal("021-87654321", revealed.GetProperty("data").GetProperty("tel").GetString());
+
+        var cleared = await (await admin.PutJson(url,
+            new { name = "New Name", tel = (string?)null, enabled = true })).ReadEnvelope();
+        Assert.Equal(0, cleared.GetProperty("code").GetInt32());
+        var afterClear = await (await admin.GetAsync(url)).ReadEnvelope();
+        Assert.Null(afterClear.GetProperty("data").GetProperty("tel").GetString());
     }
 
     [Fact]

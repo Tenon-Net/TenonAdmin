@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using TenonAdmin.Core;
 
 namespace TenonAdmin.Services;
@@ -86,12 +87,15 @@ public record UserSecondaryOrgInput
 /// <summary>用户详情:列表字段 + 当前所属角色 Id 集合(编辑表单回显用)</summary>
 public record UserDetail : UserItem
 {
+    /// <summary>座机号码，缺少查看敏感信息权限时脱敏。</summary>
+    public string? Tel { get; init; }
+
     public IReadOnlyCollection<long> RoleIds { get; init; } = [];
 
     /// <summary>当前生效的角色分配明细（含可选临时授权到期时间 <c>ExpiresAt</c>）。</summary>
     public IReadOnlyList<UserRoleAssignment> RoleAssignments { get; init; } = [];
 
-    /// <summary>当前详情中的手机号/邮箱是否已脱敏（调用方缺少查看敏感信息权限时为 true）。</summary>
+    /// <summary>当前详情中的联系方式是否已脱敏（调用方缺少查看敏感信息权限时为 true）。</summary>
     public bool SensitiveMasked { get; init; }
 }
 
@@ -100,6 +104,7 @@ public record UserSensitiveOutput
 {
     public required long Id { get; init; }
     public string? Phone { get; init; }
+    public string? Tel { get; init; }
     public string? Email { get; init; }
 }
 
@@ -115,6 +120,7 @@ public record AddUserInput
     public string Name { get; init; } = "";
     public string? Nickname { get; init; }
     public string? Phone { get; init; }
+    public string? Tel { get; init; }
     public string? Email { get; init; }
     public string? Gender { get; init; }
     public string? Avatar { get; init; }
@@ -167,9 +173,27 @@ public record SetEnabledInput
 /// <summary>更新用户入参。不含 Account(不可改)、Password(走重置)、IsSuperAdmin(防提权)、TotpEnabled(只读)。</summary>
 public record UpdateUserInput
 {
+    private string? _tel;
+
     public string Name { get; init; } = "";
     public string? Nickname { get; init; }
     public string? Phone { get; init; }
+
+    /// <summary>座机号码。省略保留原值，显式 null 清空。</summary>
+    public string? Tel
+    {
+        get => _tel;
+        init
+        {
+            _tel = value;
+            HasTel = true;
+        }
+    }
+
+    /// <summary>调用方是否显式传入座机字段，包括 null。</summary>
+    [JsonIgnore]
+    public bool HasTel { get; private init; }
+
     public string? Email { get; init; }
     public string? Gender { get; init; }
     public string? Avatar { get; init; }
@@ -181,7 +205,7 @@ public record UpdateUserInput
     /// <summary>管理员显式强制 TOTP(只能加严;关断不解除超管/高敏自动强制)。</summary>
     public bool ForceTotp { get; init; }
 
-    /// <summary>为 true 时保留库中原有手机号与邮箱不变（供前端脱敏只读表单防竞态误覆盖）。</summary>
+    /// <summary>为 true 时保留库中原有联系方式（供前端脱敏只读表单防竞态误覆盖）。</summary>
     public bool PreserveSensitiveFields { get; init; }
 
     public IReadOnlyCollection<long> RoleIds { get; init; } = [];

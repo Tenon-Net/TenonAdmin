@@ -7,7 +7,7 @@ import {
 import type { UserDetail } from '@/types/api'
 
 const filled: UserForm = {
-  account: 'alice', password: 's3cret', name: 'Alice', nickname: 'A', phone: '13800000000', email: 'a@b.com',
+  account: 'alice', password: 's3cret', name: 'Alice', nickname: 'A', phone: '13800000000', tel: '010-12345678-02', email: 'a@b.com',
   gender: 'M', enabled: true, forceTotp: true, totpEnabled: false, sensitiveMasked: false,
   secondaryOrgs: [], roleIds: [1, 2], roleExpiries: {},
   orgId: 7, positionId: 3, directorId: 9, avatar: 'a.png',
@@ -23,9 +23,10 @@ describe('toAddInput 空值语义', () => {
     expect(toAddInput({ ...filled, password: 'x' }).password).toBe('x')
   })
   it('可空文本留空 → null(显式置空),不是 undefined', () => {
-    const r = toAddInput({ ...filled, nickname: '', phone: '', email: '' })
+    const r = toAddInput({ ...filled, nickname: '', phone: '', tel: '', email: '' })
     expect(r.nickname).toBeNull()
     expect(r.phone).toBeNull()
+    expect(r.tel).toBeNull()
     expect(r.email).toBeNull()
     expect(r.nickname).not.toBeUndefined() // 钉死 nickname 被改成 `|| undefined`
   })
@@ -35,6 +36,7 @@ describe('toAddInput 空值语义', () => {
     expect(r.enabled).toBe(false)
     expect(r.forceTotp).toBe(true)
     expect(r.gender).toBe('F')
+    expect(r.tel).toBe('010-12345678-02')
   })
 })
 
@@ -66,6 +68,7 @@ describe('detailToForm 回显', () => {
     expect(f.password).toBe('')
     expect(f.nickname).toBe('')
     expect(f.phone).toBe('')
+    expect(f.tel).toBe('')
     expect(f.gender).toBeNull() // gender 保持可空(select 而非 input)
     expect(f.avatar).toBe('x.png')
     expect(f.orgId).toBe(5)
@@ -143,7 +146,7 @@ describe('sensitiveMasked 回显与透传隔离', () => {
   it('detailToForm 回显 sensitiveMasked 且 toUpdateInput 置 preserveSensitiveFields=true 并清空掩码回传', () => {
     expect(blankForm().sensitiveMasked).toBe(false)
     const f = detailToForm({
-      id: 1, account: 'bob', name: 'Bob', phone: '138****8000', email: 'al***@example.com',
+      id: 1, account: 'bob', name: 'Bob', phone: '138****8000', tel: '010****5678', email: 'al***@example.com',
       enabled: true, isSuperAdmin: false, roleIds: [], sensitiveMasked: true,
     })
     expect(f.sensitiveMasked).toBe(true)
@@ -151,6 +154,9 @@ describe('sensitiveMasked 回显与透传隔离', () => {
     expect('sensitiveMasked' in input).toBe(false)
     expect(input.preserveSensitiveFields).toBe(true)
     expect(input.phone).toBeNull()
+    expect(f.tel).toBe('010****5678')
+    expect(input.tel).toBeUndefined()
+    expect(toUpdateInput({ ...f, sensitiveMasked: false, tel: '' }).tel).toBeNull()
     expect(input.email).toBeNull()
     expect(toUpdateInput({ ...f, sensitiveMasked: false, phone: '13900139000' }).preserveSensitiveFields).toBe(false)
   })

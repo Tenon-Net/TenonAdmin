@@ -449,6 +449,7 @@ export interface AddUserInput {
   name: string
   nickname?: string | null
   phone?: string | null
+  tel?: string | null
   email?: string | null
   gender?: string | null
   avatar?: string | null
@@ -477,6 +478,8 @@ export interface UpdateUserInput {
   name: string
   nickname?: string | null
   phone?: string | null
+  /** 省略保留原值，显式 null 清空。 */
+  tel?: string | null
   email?: string | null
   gender?: string | null
   avatar?: string | null
@@ -498,6 +501,7 @@ export interface UserDetail {
   name: string
   nickname?: string | null
   phone?: string | null
+  tel?: string | null
   email?: string | null
   gender?: string | null
   avatar?: string | null
@@ -519,6 +523,7 @@ export interface UserDetail {
 export interface UserSensitiveOutput {
   id: ApiId
   phone?: string | null
+  tel?: string | null
   email?: string | null
 }
 

@@ -40,7 +40,7 @@ public class UserService(
     ISensitiveFieldMasker? sensitiveMasker = null,
     IPermissionProvider? permissionProvider = null) : IUserService
 {
-    /// <summary>查看用户明文手机号/邮箱所需权限码。</summary>
+    /// <summary>查看用户明文联系方式所需权限码。</summary>
     public const string REVEAL_SENSITIVE_PERMISSION = "GET:/api/v1/sys/user/{id}/sensitive";
 
     // 按机构筛选分页/导出时短暂透传该机构的兼职成员 Id 给 BuildListQuery，既保留消费者对 BuildListQuery 的覆写链，也不破坏其签名。
@@ -346,6 +346,7 @@ public class UserService(
             Name = u.Name,
             Nickname = u.Nickname,
             Phone = canViewSensitive ? u.Phone : Masker.Mask(u.Phone, SensitiveMaskKind.Phone),
+            Tel = canViewSensitive ? u.Tel : Masker.Mask(u.Tel, SensitiveMaskKind.Phone),
             Email = canViewSensitive ? u.Email : Masker.Mask(u.Email, SensitiveMaskKind.Email),
             Gender = u.Gender,
             Avatar = u.Avatar,
@@ -374,6 +375,7 @@ public class UserService(
         {
             Id = u!.Id,
             Phone = u.Phone,
+            Tel = u.Tel,
             Email = u.Email,
         };
     }
@@ -394,6 +396,7 @@ public class UserService(
         AdminException.ThrowIf(
             avatarValidator is not null && !avatarValidator.IsValid(input.Avatar),
             ErrorCode.AvatarUrlInvalid);
+        var tel = NormalizeTel(input.Tel);
 
         // 仅校验管理员显式提供的口令;未提供时走随机/默认强口令,不套策略(生成的随机口令无特殊字符,避免误伤)
         if (!string.IsNullOrEmpty(input.Password)) await policy.ValidatePasswordAsync(input.Password);
@@ -408,6 +411,7 @@ public class UserService(
             Name = input.Name,
             Nickname = input.Nickname,
             Phone = input.Phone,
+            Tel = tel,
             Email = input.Email,
             Gender = input.Gender,
             Avatar = input.Avatar,
@@ -459,8 +463,10 @@ public class UserService(
             ErrorCode.AvatarUrlInvalid);
 
         var canViewSensitive = await CanViewSensitiveAsync();
+        var updateTel = input.HasTel && !input.PreserveSensitiveFields;
+        var tel = updateTel ? NormalizeTel(PreserveMaskedEcho(user.Tel, input.Tel, SensitiveMaskKind.Phone, canViewSensitive)) : null;
         // 只改资料字段;Account/Password/IsSuperAdmin 原样保留(整行更新时未改动即不变)
-        // 若显式标记 PreserveSensitiveFields（脱敏只读编辑态）则始终保留原手机号/邮箱，即使编辑期间目标号码或权限发生变化也不会误覆盖；
+        // 若显式标记 PreserveSensitiveFields（脱敏只读编辑态）则始终保留原联系方式，即使编辑期间目标号码或权限发生变化也不会误覆盖；
         // 对未传该标记但缺少揭敏权的 API 调用，仍按当前值脱敏回显比对兜底保留。
         user.Name = input.Name;
         user.Nickname = input.Nickname;
@@ -479,6 +485,8 @@ public class UserService(
         await InTransactionAsync(async () =>
         {
             await users.UpdateAsync(user);
+            if (updateTel && tel != user.Tel)
+                await UpdateTelAsync(id, tel);
             if (normalizedSecondaryOrgs is not null)
                 await ReplaceSecondaryOrgsAsync(id, normalizedSecondaryOrgs);
             else if (input.OrgId is long newPrimaryOrgId)
@@ -662,6 +670,29 @@ public class UserService(
         }
 
         await rbac.SetUserRoleAssignmentsAsync(userId, valid);
+    }
+
+    private static string? NormalizeTel(string? value)
+    {
+        var tel = value?.Trim();
+        AdminException.ThrowIf(tel is { Length: > SysUser.TelMaxLength }, ErrorCode.UserTelTooLong);
+        return string.IsNullOrEmpty(tel) ? null : tel;
+    }
+
+    /// <summary>在用户更新事务内单独写入座机，绕过实体整行更新的列排除规则。</summary>
+    protected virtual Task UpdateTelAsync(long id, string? tel)
+    {
+        var db = users.Db;
+        var entity = db.EntityMaintenance.GetEntityInfo<SysUser>();
+        var sql = db.Queryable<SysUser>().SqlBuilder;
+        string Column(string name) => sql.GetTranslationColumnName(entity.Columns.Single(c => c.PropertyName == name).DbColumnName);
+
+        return db.Ado.ExecuteCommandAsync(
+            $"UPDATE {sql.GetTranslationTableName(entity.DbTableName)} SET {Column(nameof(SysUser.Tel))} = @tel " +
+            $"WHERE {Column(nameof(SysUser.Id))} = @id AND {Column(nameof(SysUser.IsDelete))} = @isDeleted",
+            new SugarParameter("@tel", tel) { DbType = System.Data.DbType.String },
+            new SugarParameter("@id", id),
+            new SugarParameter("@isDeleted", false));
     }
 
     private string? PreserveMaskedEcho(

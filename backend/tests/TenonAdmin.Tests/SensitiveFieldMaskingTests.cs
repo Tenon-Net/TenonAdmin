@@ -75,7 +75,8 @@ public class SensitiveFieldMaskingTests
         string account,
         string? phone,
         string? email,
-        long orgId = 3)
+        long orgId = 3,
+        string? tel = null)
     {
         using var scope = f.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<IUserService>();
@@ -85,6 +86,7 @@ public class SensitiveFieldMaskingTests
             Password = "Target@123456",
             Name = "目标用户",
             Phone = phone,
+            Tel = tel,
             Email = email,
             OrgId = orgId,
             Enabled = true,
@@ -170,7 +172,7 @@ public class SensitiveFieldMaskingTests
     public async Task Page_masks_by_default_even_for_superAdmin_while_detail_depends_on_permission()
     {
         using var f = new AdminAppFactory();
-        var targetId = await AddTargetUserAsync(f, "mask-target-1", "13800138000", "alice@example.com");
+        var targetId = await AddTargetUserAsync(f, "mask-target-1", "13800138000", "alice@example.com", tel: "010-12345678");
 
         // 1. 超管调分页默认脱敏；调详情仍返回明文且 sensitiveMasked=false
         var superClient = f.CreateClient();
@@ -181,10 +183,12 @@ public class SensitiveFieldMaskingTests
         var pageRow = Assert.Single(pageData.EnumerateArray());
         Assert.Equal("138****8000", pageRow.GetProperty("phone").GetString());
         Assert.Equal("al***@example.com", pageRow.GetProperty("email").GetString());
+        Assert.False(pageRow.TryGetProperty("tel", out _));
 
         var superDetail = (await (await superClient.GetAsync($"/api/v1/sys/user/{targetId}")).ReadEnvelope()).GetProperty("data");
         Assert.Equal("13800138000", superDetail.GetProperty("phone").GetString());
         Assert.Equal("alice@example.com", superDetail.GetProperty("email").GetString());
+        Assert.Equal("010-12345678", superDetail.GetProperty("tel").GetString());
         Assert.False(superDetail.GetProperty("sensitiveMasked").GetBoolean());
 
         // 通过详情端点读取明文也必须留痕操作日志（且不泄露明文联系方式进 ParamJson）
@@ -207,6 +211,7 @@ public class SensitiveFieldMaskingTests
         var maskedDetail = (await (await noRevealClient.GetAsync($"/api/v1/sys/user/{targetId}")).ReadEnvelope()).GetProperty("data");
         Assert.Equal("138****8000", maskedDetail.GetProperty("phone").GetString());
         Assert.Equal("al***@example.com", maskedDetail.GetProperty("email").GetString());
+        Assert.Equal("010****5678", maskedDetail.GetProperty("tel").GetString());
         Assert.True(maskedDetail.GetProperty("sensitiveMasked").GetBoolean());
 
         // 3. 授予揭敏权(167)后 → 详情返回明文且 sensitiveMasked=false
@@ -217,6 +222,7 @@ public class SensitiveFieldMaskingTests
         var plainDetail = (await (await withRevealClient.GetAsync($"/api/v1/sys/user/{targetId}")).ReadEnvelope()).GetProperty("data");
         Assert.Equal("13800138000", plainDetail.GetProperty("phone").GetString());
         Assert.Equal("alice@example.com", plainDetail.GetProperty("email").GetString());
+        Assert.Equal("010-12345678", plainDetail.GetProperty("tel").GetString());
         Assert.False(plainDetail.GetProperty("sensitiveMasked").GetBoolean());
     }
 
@@ -314,7 +320,7 @@ public class SensitiveFieldMaskingTests
     public async Task PreserveSensitiveFields_prevents_stale_mask_overwrite_even_when_phone_changed_or_permission_granted()
     {
         using var f = new AdminAppFactory();
-        var targetId = await AddTargetUserAsync(f, "edit-race-1", "13700001111", "race@example.com");
+        var targetId = await AddTargetUserAsync(f, "edit-race-1", "13700001111", "race@example.com", tel: "010-12345678");
 
         // 1. 管理员打开表单时仅拿到脱敏值
         var (acc, pwd) = await SeedOperatorAsync(f, [50, 51]);
@@ -338,6 +344,7 @@ public class SensitiveFieldMaskingTests
         {
             name = "竞态安全更新",
             phone = detail.GetProperty("phone").GetString(),
+            tel = detail.GetProperty("tel").GetString(),
             email = detail.GetProperty("email").GetString(),
             preserveSensitiveFields = true,
             enabled = true,
@@ -352,6 +359,7 @@ public class SensitiveFieldMaskingTests
         {
             name = "超管也保留敏感字段",
             phone = (string?)null,
+            tel = (string?)null,
             email = (string?)null,
             preserveSensitiveFields = true,
             enabled = true,
@@ -364,6 +372,7 @@ public class SensitiveFieldMaskingTests
         Assert.NotNull(finalUser);
         Assert.Equal("超管也保留敏感字段", finalUser!.Name);
         Assert.Equal("13988887777", finalUser.Phone);
+        Assert.Equal("010-12345678", finalUser.Tel);
         Assert.Equal("updated-race@example.com", finalUser.Email);
     }
 

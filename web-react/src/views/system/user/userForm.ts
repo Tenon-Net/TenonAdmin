@@ -12,9 +12,9 @@ export interface UserSecondaryOrgRow {
 }
 
 /**
- * 编辑弹窗的字段模型。账号/姓名/昵称/手机/邮箱/性别/机构/职位/主管/角色/状态都有编辑控件;
+ * 编辑弹窗的字段模型。账号/姓名/昵称/手机/座机/邮箱/性别/机构/职位/主管/角色/状态都有编辑控件;
  * `avatar` 无 Form 控件(受控 state 挂上传组件),save 时并回。模型必须涵盖**全部可写字段**:
- * `UpdateUserInput` 是全量替换语义(缺字段即置空),编辑时少带一个就会把用户对应字段**清掉**。
+ * 更新采用全量替换，座机按字段是否传入更新。
  */
 export interface UserForm {
   account: string
@@ -22,13 +22,14 @@ export interface UserForm {
   name: string
   nickname: string
   phone: string
+  tel: string
   email: string
   gender: string | null
   enabled: boolean
   forceTotp: boolean
   /** 只读回显;不写入 Update 入参 */
   totpEnabled: boolean
-  /** 详情中的手机号/邮箱是否已脱敏(只读回显,不写入 Update 入参) */
+  /** 详情中的联系方式是否已脱敏(只读回显,不写入 Update 入参) */
   sensitiveMasked: boolean
   /** 兼职归属机构行（保存时剥离空行与主机构并写入 secondaryOrgs） */
   secondaryOrgs: UserSecondaryOrgRow[]
@@ -43,7 +44,7 @@ export interface UserForm {
 }
 
 export const blankForm = (): UserForm => ({
-  account: '', password: '', name: '', nickname: '', phone: '', email: '',
+  account: '', password: '', name: '', nickname: '', phone: '', tel: '', email: '',
   gender: null, enabled: true, forceTotp: false, totpEnabled: false, sensitiveMasked: false,
   secondaryOrgs: [], roleIds: [], roleExpiries: {},
   orgId: null, positionId: null, directorId: null, avatar: null,
@@ -115,6 +116,7 @@ export function detailToForm(d: UserDetail): UserForm {
     name: d.name,
     nickname: d.nickname ?? '',
     phone: d.phone ?? '',
+    tel: d.tel ?? '',
     email: d.email ?? '',
     gender: d.gender ?? null,
     enabled: d.enabled,
@@ -147,6 +149,7 @@ export function toAddInput(f: UserForm): AddUserInput {
     name: f.name,
     nickname: f.nickname || null,
     phone: f.phone || null,
+    tel: f.tel.trim() || null,
     email: f.email || null,
     gender: f.gender,
     avatar: f.avatar,
@@ -161,12 +164,13 @@ export function toAddInput(f: UserForm): AddUserInput {
   }
 }
 
-/** 更新入参(全量替换):所有可写字段一并回送,缺一个就被后端置空;脱敏只读态显式传 preserveSensitiveFields=true 保留原联系方式。 */
+/** 脱敏只读态省略座机，显式传 preserveSensitiveFields=true 保留原联系方式。 */
 export function toUpdateInput(f: UserForm): UpdateUserInput {
   return {
     name: f.name,
     nickname: f.nickname || null,
     phone: f.sensitiveMasked ? null : f.phone || null,
+    tel: f.sensitiveMasked ? undefined : f.tel.trim() || null,
     email: f.sensitiveMasked ? null : f.email || null,
     gender: f.gender,
     avatar: f.avatar,

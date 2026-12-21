@@ -6120,7 +6120,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 按需查看单个用户的敏感字段明文（手机号、邮箱）；独立权限码门控并强制记入操作日志。 */
+        /** 按需查看单个用户的敏感字段明文（手机号、座机、邮箱）；独立权限码门控并强制记入操作日志。 */
         get: {
             parameters: {
                 query?: never;
@@ -9636,6 +9636,7 @@ export interface components {
             name?: string;
             nickname?: null | string;
             phone?: null | string;
+            tel?: null | string;
             email?: null | string;
             gender?: null | string;
             avatar?: null | string;
@@ -15073,6 +15074,8 @@ export interface components {
             name?: string;
             nickname?: null | string;
             phone?: null | string;
+            /** @description 座机号码。省略保留原值，显式 null 清空。 */
+            tel?: null | string;
             email?: null | string;
             gender?: null | string;
             avatar?: null | string;
@@ -15085,7 +15088,7 @@ export interface components {
             enabled?: boolean;
             /** @description 管理员显式强制 TOTP(只能加严;关断不解除超管/高敏自动强制)。 */
             forceTotp?: boolean;
-            /** @description 为 true 时保留库中原有手机号与邮箱不变（供前端脱敏只读表单防竞态误覆盖）。 */
+            /** @description 为 true 时保留库中原有联系方式（供前端脱敏只读表单防竞态误覆盖）。 */
             preserveSensitiveFields?: boolean;
             roleIds?: (number | string)[];
             /** @description 可选带有效期角色分配列表；提供时优先于 IReadOnlyCollection&lt;long&gt; UpdateUserInput.RoleIds 生效。 */
@@ -15095,10 +15098,12 @@ export interface components {
         };
         /** @description 用户详情:列表字段 + 当前所属角色 Id 集合(编辑表单回显用) */
         UserDetail: {
+            /** @description 座机号码，缺少查看敏感信息权限时脱敏。 */
+            tel?: null | string;
             roleIds?: (number | string)[];
             /** @description 当前生效的角色分配明细（含可选临时授权到期时间 `ExpiresAt`）。 */
             roleAssignments?: components["schemas"]["UserRoleAssignment"][];
-            /** @description 当前详情中的手机号/邮箱是否已脱敏（调用方缺少查看敏感信息权限时为 true）。 */
+            /** @description 当前详情中的联系方式是否已脱敏（调用方缺少查看敏感信息权限时为 true）。 */
             sensitiveMasked?: boolean;
             /** Format: int64 */
             id: number | string;
@@ -15248,6 +15253,7 @@ export interface components {
             /** Format: int64 */
             id: number | string;
             phone?: null | string;
+            tel?: null | string;
             email?: null | string;
         };
         WfActorStatus: number;

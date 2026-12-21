@@ -34,6 +34,7 @@ public class SensitiveDataMaskerTests
     [InlineData("newPassword", "np1")]
     [InlineData("access_token", "at1")]
     [InlineData("clientSecret", "cs1")]
+    [InlineData("Tel", "010-12345678")]
     public void Masks_naming_variants(string key, string value)
     {
         var r = SensitiveDataMasker.Mask(new Dictionary<string, object?> { [key] = value, ["userName"] = "alice" });
