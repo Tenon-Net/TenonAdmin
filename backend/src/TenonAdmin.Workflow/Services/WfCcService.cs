@@ -71,27 +71,10 @@ public class WfCcService(
     }
 
     /// <summary>按定义收窄实例 Id;未指定定义返回 null(不过滤)。</summary>
-    protected virtual async Task<List<long>?> ResolveInstanceIdsByDefinitionAsync(
+    protected virtual Task<List<long>?> ResolveInstanceIdsByDefinitionAsync(
         long? definitionId,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (definitionId is not > 0)
-            return null;
-
-        var versionIds = await versions.AsQueryable()
-            .Where(v => v.DefinitionId == definitionId.Value && v.Version >= 1)
-            .Select(v => v.Id)
-            .ToListAsync();
-        if (versionIds.Count == 0)
-            return [];
-
-        return await instances.AsQueryable()
-            .ClearFilter<IOrgScoped>()
-            .Where(i => versionIds.Contains(i.DefinitionVersionId))
-            .Select(i => i.Id)
-            .ToListAsync();
-    }
+        CancellationToken cancellationToken) =>
+        WfDefinitionQueryHelper.ResolveInstanceIdsByDefinitionAsync(versions, instances, definitionId, cancellationToken);
 
     protected virtual async Task<PagedList<WfCcItemOutput>> MapPageAsync(
         PagedList<WfCc> page,
