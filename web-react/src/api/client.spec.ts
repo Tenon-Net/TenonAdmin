@@ -385,4 +385,28 @@ describe('④ Level3 cookie 会话:credentials + CSRF + 无 body refresh', () =>
   it('AUTH_CSRF_HEADER 常量与后端双提交头一致', () => {
     expect(AUTH_CSRF_HEADER).toBe('X-Tenon-CSRF')
   })
+
+  it('签发 MCP 令牌需要再次认证时，携带 CSRF 原样重放一次', async () => {
+    document.cookie = 'tenon_csrf=csrf-mcp'
+    const grant = { id: '90071992547409933' }
+    await setup((_, index) => index === 0
+      ? json({ code: 40024 }, 403)
+      : json({ code: 0, data: { token: 'test-mcp-token', grant } }))
+    const { registerReauthHandler } = await import('./reauthGate')
+    const { mcpApi } = await import('./mcp')
+    const reauth = vi.fn().mockResolvedValue(true)
+    registerReauthHandler(reauth)
+    const input = { clientName: 'Qoder CN', tools: ['inspect_user_permissions'] }
+
+    await expect(mcpApi.issue(input)).resolves.toEqual({ token: 'test-mcp-token', grant })
+    expect(reauth).toHaveBeenCalledTimes(1)
+    expect(calls).toEqual(Array.from({ length: 2 }, () => ({
+      url: 'http://api.test/api/v1/personal/mcp',
+      method: 'POST',
+      body: JSON.stringify(input),
+      auth: 'Bearer OLD',
+      csrf: 'csrf-mcp',
+      credentials: 'include',
+    })))
+  })
 })

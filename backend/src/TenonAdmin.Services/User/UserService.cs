@@ -40,6 +40,35 @@ public class UserService(
     ISensitiveFieldMasker? sensitiveMasker = null,
     IPermissionProvider? permissionProvider = null) : IUserService
 {
+    private readonly IEnumerable<IUserAccessRevocationHandler> accessRevocationHandlers = [];
+
+    /// <summary>注入扩展授权撤销处理器，保留原构造函数供消费者继续使用。</summary>
+    public UserService(
+        IEnumerable<IUserAccessRevocationHandler> accessRevocationHandlers,
+        IRepository<SysUser> users,
+        IRepository<SysOrg> orgs,
+        IRepository<SysPosition> positions,
+        IPasswordHasher hasher,
+        IRbacService rbac,
+        ISessionService sessions,
+        ILoginLockService loginLock,
+        ISecurityPolicyProvider policy,
+        AdminSecurityOptions security,
+        IPasswordHistoryService? passwordHistory = null,
+        ISysUserExternalService? externalBindings = null,
+        TimeProvider? time = null,
+        AdminExcelOptions? excel = null,
+        IAvatarUrlValidator? avatarValidator = null,
+        IDataScopeContext? dataScope = null,
+        ICurrentUser? currentUser = null,
+        ISensitiveFieldMasker? sensitiveMasker = null,
+        IPermissionProvider? permissionProvider = null) : this(
+            users, orgs, positions, hasher, rbac, sessions, loginLock, policy, security, passwordHistory,
+            externalBindings, time, excel, avatarValidator, dataScope, currentUser, sensitiveMasker, permissionProvider)
+    {
+        this.accessRevocationHandlers = accessRevocationHandlers;
+    }
+
     /// <summary>查看用户明文联系方式所需权限码。</summary>
     public const string REVEAL_SENSITIVE_PERMISSION = "GET:/api/v1/sys/user/{id}/sensitive";
 
@@ -502,8 +531,7 @@ public class UserService(
                     .ExecuteCommandAsync();
             // ApplyUserRolesAsync 内部调用 SetUserRolesAsync/SetUserRoleAssignmentsAsync，会在最外层事务提交后统一失效权限与数据范围缓存。
             await ApplyUserRolesAsync(id, input.RoleIds, input.RoleAssignments, isNewUser: false);
-            // 经通用更新面停用 → 也要下线其会话(否则原访问令牌到期前仍可用;刷新已被 RefreshAsync 挡)
-            if (!input.Enabled) await sessions.RevokeAllForUserAsync(id);
+            if (!input.Enabled) await RevokeUserAccessAsync(id);
         });
     }
 
@@ -521,7 +549,7 @@ public class UserService(
         {
             // 软删不清角色/外部绑定:关联保留,恢复即可用;真正清理在回收站 Purge(QA23)
             await users.DeleteAsync(id);
-            await sessions.RevokeAllForUserAsync(id);   // 删除用户即下线其全部会话(原令牌不再可用)
+            await RevokeUserAccessAsync(id);
         });
     }
 
@@ -544,7 +572,7 @@ public class UserService(
             foreach (var u in targets)
             {
                 await users.DeleteAsync(u.Id);
-                await sessions.RevokeAllForUserAsync(u.Id);
+                await RevokeUserAccessAsync(u.Id);
             }
         });
     }
@@ -575,7 +603,7 @@ public class UserService(
             // 清缓存/实时通知/解除登录锁定均作为尽力提交后副作用独立执行，无论独立调用还是嵌套在外层事务中均交付明文新口令。
             await users.Db.RunWithBestEffortAfterCommitAsync(async () =>
             {
-                await sessions.RevokeAllForUserAsync(id);
+                await RevokeUserAccessAsync(id);
                 // 顺带解除登录失败锁定(登记在同一事务提交后回调中，即使缓存清理或实时通知失败也会独立执行)：
                 // 锁定判定在账密校验之前(锁定期正确口令也进不来),不清计数则管理员重置后用户仍登不上。
                 await users.Db.RunAfterCommitAsync(() => loginLock.ResetAsync(user.Account));
@@ -601,9 +629,16 @@ public class UserService(
         await InTransactionAsync(async () =>
         {
             await users.UpdateAsync(user);
-            // 停用即同事务下线其全部会话(提交后清理缓存并广播强退)→ 原访问令牌下次请求即 401;启用则不动会话
-            if (!enabled) await sessions.RevokeAllForUserAsync(id);
+            if (!enabled) await RevokeUserAccessAsync(id);
         });
+    }
+
+    /// <summary>在停用、删除用户或管理员重置密码的同一事务中撤销会话与扩展授权。</summary>
+    protected virtual async Task RevokeUserAccessAsync(long userId)
+    {
+        await sessions.RevokeAllForUserAsync(userId);
+        foreach (var handler in accessRevocationHandlers)
+            await handler.RevokeAsync(userId);
     }
 
     /// <summary>

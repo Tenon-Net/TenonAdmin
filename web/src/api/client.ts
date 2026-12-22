@@ -1,6 +1,7 @@
 import createClient, { type Middleware } from 'openapi-fetch'
 import type { paths } from './schema'
 import type { IntegrationPaths } from './integrationSchema'
+import type { McpPaths } from './mcpSchema'
 import { useUserStore } from '@/stores/user'
 import { REAUTH_REQUIRED_CODE, REAUTH_RETRY_HEADER, requestReauth } from './reauthGate'
 
@@ -50,7 +51,7 @@ function attachCsrf(headers: Headers) {
 
 // credentials:'include'——Cookie 会话(Session:CookieMode)静默刷新/登出依赖 HttpOnly refresh Cookie;
 // 同源默认也会带 Cookie,显式 include 覆盖 VITE_API_BASE 跨源场景(需后端 CORS AllowCredentials)。
-type ClientPaths = paths & Omit<IntegrationPaths, keyof paths>
+type ClientPaths = paths & Omit<IntegrationPaths & McpPaths, keyof paths>
 export const client = createClient<ClientPaths>({ baseUrl, credentials: 'include' })
 // 刷新专用客户端:不挂刷新中间件,避免刷新自身 401 触发递归。
 const bare = createClient<paths>({ baseUrl, credentials: 'include' })

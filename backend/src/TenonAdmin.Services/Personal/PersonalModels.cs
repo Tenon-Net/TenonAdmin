@@ -26,6 +26,10 @@ public record UserProfile
     public string? Avatar { get; init; }
 
     public required bool IsSuperAdmin { get; init; }
+
+    /// <summary>仅在宿主装配 MCP 卫星包时由模块标记，未安装时保持原有响应形状。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool McpEnabled { get; init; }
 }
 
 /// <summary>

@@ -61,6 +61,16 @@
 | 普通调用 vs 可靠投递 | `OutboundAdapterBase` 用于事务外同步调第三方，不自动重试；`DeliveryAdapterBase` + `IDeliveryOutbox.EnqueueAsync` 在业务同一事务内入队，租约领取后异步投递并按对方幂等/查询能力恢复。 |
 | 结果未知（Unknown / 待核对） | 请求已发出但超时、断连或耗时越过租约安全窗口，无法断定对方是否已执行（建连前/认证前超时归为「未发出」而非结果未知）。严禁盲目当失败重发，须按去重/查询能力对账或交人工核对。 |
 
+## MCP 用户委托
+
+> 边界决策见 [ADR 0009](docs/adr/0009-mcp-user-delegation.md)，接入、工具与会话规则见 [MCP 卫星包](docs/mcp-design.md)。
+
+| 术语 | 定义 |
+|---|---|
+| MCP 客户端授权 | 用户允许某个 AI 客户端在约定期限和工具范围内代表本人操作的记录。每份授权可单独撤销，调用主体始终是该用户。 |
+| 独立授权 | 生命周期独立于网页会话的 MCP 客户端授权，仍受账号状态、当前权限、数据范围和授权期限约束。 |
+| 会话绑定授权 | 关联批准时那一次后台登录会话的 MCP 客户端授权。该会话失效时授权随之失效，重新登录不会恢复旧授权。 |
+
 ## 可选应用安全
 
 > 产品定位见 [ADR 0006](docs/adr/0006-general-admin-optional-security.md)：通用后台内核 + **可选**安全能力；**不是**等保合规产品。历史评估边界见 [ADR 0005](docs/adr/0005-mlps-kernel-assessment-boundary.md)。定稿键名见 [security-optional-config.md](docs/agents/security-optional-config.md)。

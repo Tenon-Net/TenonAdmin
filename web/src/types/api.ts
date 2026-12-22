@@ -57,6 +57,8 @@ export interface UserProfile {
   /** 头像(文件签名直链 ViewUrl,直接进 img) */
   avatar?: string | null
   isSuperAdmin: boolean
+  /** 宿主启用 MCP 时才显示授权管理入口。 */
+  mcpEnabled?: boolean
 }
 
 /** 我的会话项(后端 MySessionItem;个人视角,isCurrent 标记本次请求所用会话)。 */

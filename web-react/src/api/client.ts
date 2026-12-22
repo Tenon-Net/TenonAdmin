@@ -1,5 +1,6 @@
 import createClient, { type Middleware } from 'openapi-fetch'
 import type { paths } from './schema'
+import type { McpPaths } from './mcpSchema'
 import { useUserStore, isCookieSession } from '@/stores/user'
 import { REAUTH_REQUIRED_CODE, REAUTH_RETRY_HEADER, requestReauth } from './reauthGate'
 
@@ -14,7 +15,8 @@ const rawTransport = globalThis.fetch
  * credentials:include —— Cookie 会话(Session:CookieMode)依赖 HttpOnly refresh + 可读 CSRF Cookie。
  * body 模式同源默认也无副作用;跨源时宿主须配 CORS AllowedOrigins(与部署文档一致)。
  */
-const client = createClient<paths>({ baseUrl, fetch: rawTransport, credentials: 'include' })
+type ClientPaths = paths & Omit<McpPaths, keyof paths>
+const client = createClient<ClientPaths>({ baseUrl, fetch: rawTransport, credentials: 'include' })
 const bare = createClient<paths>({ baseUrl, fetch: rawTransport, credentials: 'include' })
 const replayable = new WeakMap<Request, Request>()
 let refreshing: Promise<boolean> | null = null
