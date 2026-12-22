@@ -6,8 +6,13 @@ using TenonAdmin.Core;
 
 namespace TenonAdmin.Auth.WeChat;
 
+/// <summary>
+/// 微信开放平台登录装配（可选卫星包入口）。在 <c>AddTenonAdmin()</c> 之前调用，将微信外部登录 provider
+/// 并入 <see cref="IExternalAuthProvider"/> 集合。
+/// </summary>
 public static class WeChatSetup
 {
+    /// <summary>按配置启用微信登录：读取 <c>TenonAdmin:ExternalAuth:WeChat</c> 节；未配 AppId 时空操作。</summary>
     public static IServiceCollection AddTenonAdminWeChatAuth(this IServiceCollection services, IConfiguration configuration)
     {
         var options = configuration.GetSection("TenonAdmin:ExternalAuth:WeChat").Get<WeChatAuthOptions>();
@@ -16,6 +21,7 @@ public static class WeChatSetup
         return services.AddTenonAdminWeChatAuth(options);
     }
 
+    /// <summary>使用显式配置启用微信登录。</summary>
     public static IServiceCollection AddTenonAdminWeChatAuth(this IServiceCollection services, WeChatAuthOptions options)
     {
         if (string.IsNullOrWhiteSpace(options.AppId) || string.IsNullOrWhiteSpace(options.AppSecret))

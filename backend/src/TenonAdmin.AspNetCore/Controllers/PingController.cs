@@ -9,14 +9,17 @@ namespace TenonAdmin.AspNetCore;
 /// </summary>
 [ApiController]
 [Route("api/v1")]
-public class PingController : ControllerBase
+public class PingController(TimeProvider? timeProvider = null) : ControllerBase
 {
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+
+    /// <summary>返回当前认证用户的连通性探针响应。</summary>
     [HttpGet("ping")]
     [RolePermission]
     public Result<object> Ping() => Result<object>.Ok(new
     {
         pong = true,
         account = User.Identity?.Name,
-        at = DateTimeOffset.Now,
+        at = _time.GetLocalNow(),
     });
 }

@@ -264,35 +264,7 @@ public static class TenonAdminSetup
         services.AddHostedService<SecurityStartupDiagnosticHostedService>();
 
         // ── 内置 OpenAPI 文档(§13.6 契约源)+ 健康检查(§12:/health 存活 + /health/ready 依赖就绪)──
-        services.AddOpenApi(options =>
-        {
-            options.AddSchemaTransformer((schema, context, _) =>
-            {
-                var type = context.JsonTypeInfo.Type;
-                if ((Nullable.GetUnderlyingType(type) ?? type) == typeof(long))
-                {
-                    // 自定义 converter 的输出有两种形态，契约须与 MVC/SignalR 的实际编码一致。
-                    schema.Type = JsonSchemaType.Integer | JsonSchemaType.String;
-                    if (Nullable.GetUnderlyingType(type) != null)
-                        schema.Type |= JsonSchemaType.Null;
-                    schema.Format = "int64";
-                }
-                else if (type == typeof(JsonElement))
-                {
-                    schema.Type = null;
-                    schema.AdditionalPropertiesAllowed = true;
-                    schema.AdditionalProperties = null;
-                }
-                else if (type == typeof(Dictionary<string, JsonElement>)
-                         || type == typeof(IReadOnlyDictionary<string, JsonElement>))
-                {
-                    schema.Type = JsonSchemaType.Object;
-                    schema.AdditionalPropertiesAllowed = true;
-                    schema.AdditionalProperties = new OpenApiSchema();
-                }
-                return Task.CompletedTask;
-            });
-        });          // 产出 /openapi/v1.json;内置控制器显式 Result<T> → 契约含信封(裸返回端点见 ResultEnvelopeFilter 契约提示)
+        services.AddOpenApi(options => options.AddTenonSchemaTransformer());          // 产出 /openapi/v1.json;内置控制器显式 Result<T> → 契约含信封(裸返回端点见 ResultEnvelopeFilter 契约提示)
         services.AddHealthChecks()
             .AddCheck<DatabaseHealthCheck>("db", tags: ["ready"])
             .AddCheck<CacheHealthCheck>("cache", tags: ["ready"])

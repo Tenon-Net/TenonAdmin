@@ -1,6 +1,6 @@
-using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
+using TenonAdmin.AspNetCore;
 
 namespace TenonAdmin.Integration;
 
@@ -38,32 +38,7 @@ internal static class OpenApiDocumentSetup
                     DescribeOperation(operation);
                     return Task.CompletedTask;
                 });
-                o.AddSchemaTransformer((schema, context, _) =>
-                {
-                    var type = context.JsonTypeInfo.Type;
-                    if ((Nullable.GetUnderlyingType(type) ?? type) == typeof(long))
-                    {
-                        // 与内核 JavaScriptSafeInt64Converter 一致:超过 JS 安全整数上限的雪花 Id 按十进制字符串输出
-                        schema.Type = JsonSchemaType.Integer | JsonSchemaType.String;
-                        if (Nullable.GetUnderlyingType(type) != null)
-                            schema.Type |= JsonSchemaType.Null;
-                        schema.Format = "int64";
-                    }
-                    else if (type == typeof(JsonElement))
-                    {
-                        schema.Type = null;
-                        schema.AdditionalPropertiesAllowed = true;
-                        schema.AdditionalProperties = null;
-                    }
-                    else if (type == typeof(Dictionary<string, JsonElement>)
-                             || type == typeof(IReadOnlyDictionary<string, JsonElement>))
-                    {
-                        schema.Type = JsonSchemaType.Object;
-                        schema.AdditionalPropertiesAllowed = true;
-                        schema.AdditionalProperties = new OpenApiSchema();
-                    }
-                    return Task.CompletedTask;
-                });
+                o.AddTenonSchemaTransformer();
             });
         }
     }

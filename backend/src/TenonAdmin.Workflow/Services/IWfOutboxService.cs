@@ -23,6 +23,7 @@ public record WfOutboxPageInput : PageInputBase
     public string? MessageType { get; init; }
 }
 
+/// <summary>工作流外部投递（Outbox）记录展示项。</summary>
 public record WfOutboxOutput
 {
     public long Id { get; init; }
