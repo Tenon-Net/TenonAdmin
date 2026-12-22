@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { NButton, NEmpty, NTag, NTooltip } from 'naive-ui'
+import { NButton, NEmpty, NTag } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '@/components/AppIcon.vue'
+import RelationModuleGrantBody from './RelationModuleGrantBody.vue'
+import RelationUserPills from './RelationUserPills.vue'
 import {
   DataScopeType,
   type ApiId,
@@ -255,18 +257,6 @@ function toggleAllRoleMods() {
   }
 }
 
-function menuRoleTooltip(menuId: ApiId): string {
-  const roles = userMenuSourceRoles.value.get(idKey(menuId)) ?? []
-  if (roles.length > 1) {
-    return t('permissionInsight.graph.sharedByRoles', { roles: roles.join('、') })
-  }
-  return t('permissionInsight.graph.soleRoleTip')
-}
-
-function sharedCount(menuId: ApiId): number {
-  return (userMenuSourceRoles.value.get(idKey(menuId)) ?? []).length
-}
-
 function goUser(id: ApiId) {
   if (props.canInspectUser) emit('selectUser', id)
 }
@@ -394,62 +384,11 @@ function goMenu(id: ApiId) {
                         </span>
                       </div>
 
-                      <div v-if="mod.directButtons.length > 0" class="pill-wrap">
-                        <n-tooltip v-for="btn in mod.directButtons" :key="idKey(btn.id)" trigger="hover">
-                          <template #trigger>
-                            <button
-                              type="button"
-                              class="leaf-pill"
-                              :class="{ disabled: !btn.enabled }"
-                              @click="goMenu(btn.id)"
-                            >
-                              <span>{{ btn.title }}</span>
-                              <span v-if="!btn.enabled" class="disabled-tag">{{ t('permissionInsight.graph.disabled') }}</span>
-                              <span v-if="sharedCount(btn.id) > 1" class="shared-mark">×{{ sharedCount(btn.id) }}</span>
-                            </button>
-                          </template>
-                          <div>
-                            <div class="mono-tip">{{ btn.permission || btn.title }}</div>
-                            <div>{{ menuRoleTooltip(btn.id) }}</div>
-                          </div>
-                        </n-tooltip>
-                      </div>
-
-                      <div v-for="page in mod.pages" :key="idKey(page.menu.id)" class="leaf-page-row">
-                        <button
-                          type="button"
-                          class="leaf-page-btn"
-                          :class="{ disabled: !page.menu.enabled }"
-                          @click="goMenu(page.menu.id)"
-                        >
-                          <AppIcon v-if="page.menu.icon" :icon="page.menu.icon" :size="14" />
-                          <span>{{ page.menu.title }}</span>
-                          <n-tag v-if="!page.menu.enabled" size="tiny" type="error" :bordered="false">
-                            {{ t('permissionInsight.graph.disabled') }}
-                          </n-tag>
-                          <span v-if="sharedCount(page.menu.id) > 1" class="shared-mark">×{{ sharedCount(page.menu.id) }}</span>
-                        </button>
-                        <div v-if="page.buttons.length > 0" class="pill-wrap">
-                          <n-tooltip v-for="btn in page.buttons" :key="idKey(btn.id)" trigger="hover">
-                            <template #trigger>
-                              <button
-                                type="button"
-                                class="leaf-pill"
-                                :class="{ sensitive: btn.isHighSensitivity, disabled: !btn.enabled }"
-                                @click="goMenu(btn.id)"
-                              >
-                                <span>{{ btn.title }}</span>
-                                <span v-if="!btn.enabled" class="disabled-tag">{{ t('permissionInsight.graph.disabled') }}</span>
-                                <span v-if="sharedCount(btn.id) > 1" class="shared-mark">×{{ sharedCount(btn.id) }}</span>
-                              </button>
-                            </template>
-                            <div>
-                              <div class="mono-tip">{{ btn.permission || btn.title }}</div>
-                              <div>{{ menuRoleTooltip(btn.id) }}</div>
-                            </div>
-                          </n-tooltip>
-                        </div>
-                      </div>
+                      <RelationModuleGrantBody
+                        :module="mod"
+                        :source-roles-by-menu="userMenuSourceRoles"
+                        @select-menu="goMenu"
+                      />
                     </div>
                   </div>
                 </div>
@@ -495,20 +434,7 @@ function goMenu(id: ApiId) {
               <div v-if="roleTrace.holders.length === 0" class="empty-inline">
                 {{ t('permissionInsight.graph.noHoldersNode') }}
               </div>
-              <div v-else class="pill-wrap">
-                <button
-                  v-for="u in roleTrace.holders"
-                  :key="idKey(u.id)"
-                  type="button"
-                  class="user-pill"
-                  :class="{ disabled: !u.enabled }"
-                  @click="goUser(u.id)"
-                >
-                  <AppIcon icon="ph:user-circle-duotone" :size="14" />
-                  <span>{{ u.name }}</span>
-                  <span class="pill-account">{{ u.account }}</span>
-                </button>
-              </div>
+              <RelationUserPills v-else :users="roleTrace.holders" @select-user="goUser" />
               <div v-if="roleHolderTruncation.truncated" class="footnote-inline">
                 {{
                   t('permissionInsight.graph.truncatedHoldersNote', {
@@ -534,49 +460,11 @@ function goMenu(id: ApiId) {
                 </span>
               </button>
 
-              <template v-if="isExpanded(`rmod:${mod.moduleKey}`)">
-                <div v-if="mod.directButtons.length > 0" class="pill-wrap">
-                  <button
-                    v-for="btn in mod.directButtons"
-                    :key="idKey(btn.id)"
-                    type="button"
-                    class="leaf-pill"
-                    :class="{ disabled: !btn.enabled }"
-                    @click="goMenu(btn.id)"
-                  >
-                    <span>{{ btn.title }}</span>
-                    <span v-if="!btn.enabled" class="disabled-tag">{{ t('permissionInsight.graph.disabled') }}</span>
-                  </button>
-                </div>
-
-                <div v-for="page in mod.pages" :key="idKey(page.menu.id)" class="leaf-page-row">
-                  <button
-                    type="button"
-                    class="leaf-page-btn"
-                    :class="{ disabled: !page.menu.enabled }"
-                    @click="goMenu(page.menu.id)"
-                  >
-                    <AppIcon v-if="page.menu.icon" :icon="page.menu.icon" :size="14" />
-                    <span>{{ page.menu.title }}</span>
-                    <n-tag v-if="!page.menu.enabled" size="tiny" type="error" :bordered="false">
-                      {{ t('permissionInsight.graph.disabled') }}
-                    </n-tag>
-                  </button>
-                  <div v-if="page.buttons.length > 0" class="pill-wrap">
-                    <button
-                      v-for="btn in page.buttons"
-                      :key="idKey(btn.id)"
-                      type="button"
-                      class="leaf-pill"
-                      :class="{ sensitive: btn.isHighSensitivity, disabled: !btn.enabled }"
-                      @click="goMenu(btn.id)"
-                    >
-                      <span>{{ btn.title }}</span>
-                      <span v-if="!btn.enabled" class="disabled-tag">{{ t('permissionInsight.graph.disabled') }}</span>
-                    </button>
-                  </div>
-                </div>
-              </template>
+              <RelationModuleGrantBody
+                v-if="isExpanded(`rmod:${mod.moduleKey}`)"
+                :module="mod"
+                @select-menu="goMenu"
+              />
             </div>
           </div>
         </div>
@@ -630,20 +518,7 @@ function goMenu(id: ApiId) {
                   <div v-if="role.holders.length === 0" class="node-box empty-node">
                     {{ t('permissionInsight.graph.noHoldersNode') }}
                   </div>
-                  <div v-else class="holder-group-box">
-                    <button
-                      v-for="u in role.holders"
-                      :key="idKey(u.id)"
-                      type="button"
-                      class="user-pill"
-                      :class="{ disabled: !u.enabled }"
-                      @click="goUser(u.id)"
-                    >
-                      <AppIcon icon="ph:user-circle-duotone" :size="14" />
-                      <span>{{ u.name }}</span>
-                      <span class="pill-account">{{ u.account }}</span>
-                    </button>
-                  </div>
+                  <RelationUserPills v-else :users="role.holders" boxed @select-user="goUser" />
                 </div>
               </div>
             </div>
@@ -919,103 +794,6 @@ function goMenu(id: ApiId) {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
-}
-
-.leaf-page-row {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding-top: 6px;
-  border-top: 1px solid var(--color-border);
-}
-
-.leaf-page-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  border: none;
-  background: transparent;
-  padding: 0;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-primary);
-  cursor: pointer;
-}
-
-.leaf-page-btn:hover {
-  color: var(--color-primary);
-}
-
-.leaf-page-btn.disabled {
-  opacity: 0.65;
-}
-
-.pill-wrap,
-.holder-group-box {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.holder-group-box {
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-elevated);
-  max-width: 480px;
-}
-
-.leaf-pill,
-.user-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background: var(--color-fill);
-  color: var(--color-text-primary);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-  transition: border-color var(--motion-duration-feedback) var(--motion-ease-standard),
-    color var(--motion-duration-feedback) var(--motion-ease-standard);
-}
-
-.leaf-pill:hover,
-.user-pill:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-  background: var(--color-primary-light);
-}
-
-.leaf-pill.sensitive {
-  border-color: var(--color-danger);
-}
-
-.leaf-pill.disabled,
-.user-pill.disabled {
-  border-style: dashed;
-  opacity: 0.6;
-}
-
-.disabled-tag {
-  font-size: 10px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-}
-
-.pill-account {
-  font-family: var(--font-family-mono);
-  color: var(--color-text-tertiary);
-}
-
-.shared-mark {
-  font-size: 10px;
-  font-family: var(--font-family-mono);
-  color: var(--color-primary);
 }
 
 .mono-tip {

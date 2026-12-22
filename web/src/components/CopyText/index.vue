@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, shallowRef } from 'vue'
 import { NButton, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '@/components/AppIcon.vue'
+import { copyToClipboard } from '@/utils/clipboard'
 
 const props = withDefaults(
   defineProps<{
@@ -71,37 +72,10 @@ function clearResetTimer() {
   }
 }
 
-async function copyFallback(text: string): Promise<boolean> {
-  if (typeof document === 'undefined') return false
-  const ta = document.createElement('textarea')
-  ta.value = text
-  ta.setAttribute('readonly', '')
-  ta.style.position = 'fixed'
-  ta.style.opacity = '0'
-  document.body.appendChild(ta)
-  ta.select()
-  try {
-    return document.execCommand('copy')
-  } catch {
-    return false
-  } finally {
-    document.body.removeChild(ta)
-  }
-}
-
 async function handleCopy() {
   const target = textToCopy.value
   if (!target) return
-  let ok = false
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(target)
-      ok = true
-    }
-  } catch {
-    ok = false
-  }
-  if (!ok) ok = await copyFallback(target)
+  const ok = await copyToClipboard(target)
 
   if (!ok) {
     message?.error(t('common.copyFailed'))

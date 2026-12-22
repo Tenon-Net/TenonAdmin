@@ -19,7 +19,10 @@ const activeTab = shallowRef<RecycleType>('user')
 const tableRefs = ref<Record<string, ProTableInst<RecycleBinItem>>>({})
 
 function setTableRef(type: string) {
-  return (el: any) => { if (el) tableRefs.value[type] = el }
+  return (el: unknown) => {
+    if (el && typeof el === 'object' && 'refresh' in el)
+      tableRefs.value[type] = el as ProTableInst<RecycleBinItem>
+  }
 }
 
 function refreshTab(type: string) {

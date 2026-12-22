@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NAutoComplete, NBadge, NButton, NEmpty, NSpin, NTab, NTabs, NTag, useMessage } from 'naive-ui'
+import { NEmpty, NSpin, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import AppIcon from '@/components/AppIcon.vue'
 import { rbacInsightApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { translateError } from '@/utils/error'
 import {
-  DataScopeType,
   type InsightUserItem,
   type MenuPermissionTrace,
   type PermissionInsightOverview,
@@ -18,7 +16,6 @@ import {
 import {
   buildEnabledActionMenuSet,
   buildQuickSearchOptions,
-  countEffectiveRoleMenus,
   countHealthIssues,
   formatFocusQuery,
   idKey,
@@ -27,6 +24,8 @@ import {
   type InsightFocus,
   type InsightFocusKind,
 } from './insightModel'
+import InsightPaneHeader from './components/InsightPaneHeader.vue'
+import InsightToolbar from './components/InsightToolbar.vue'
 import TargetSidebar from './components/TargetSidebar.vue'
 import RelationTree from './components/RelationTree.vue'
 import PermissionDetailList from './components/PermissionDetailList.vue'
@@ -399,15 +398,6 @@ watch(
 const healthIssueCount = computed(() => countHealthIssues(overview.value.health))
 const enabledActionMenuIds = computed(() => buildEnabledActionMenuSet(overview.value.menus))
 
-function scopeLabel(scopeType?: DataScopeType | null): string {
-  if (scopeType === DataScopeType.All) return t('role.scope.all')
-  if (scopeType === DataScopeType.Org) return t('role.scope.org')
-  if (scopeType === DataScopeType.OrgAndChildren) return t('role.scope.orgAndChildren')
-  if (scopeType === DataScopeType.Self) return t('role.scope.self')
-  if (scopeType === DataScopeType.Custom) return t('role.scope.custom')
-  return t('role.scope.unconfigured')
-}
-
 function openDetailForModule(moduleKey: string) {
   detailModuleFilter.value = moduleKey
   rightView.value = 'detail'
@@ -426,64 +416,22 @@ function onDrawerFilterUsers(filter: 'overlap' | 'noRole') {
     <n-empty v-if="!hasAnyMode" :description="t('permissionInsight.noPermHint')" style="padding: 80px 0" />
 
     <template v-else>
-      <!-- 顶部一行工具栏 -->
-      <header class="top-toolbar">
-        <div class="mode-switch" role="group">
-          <n-button
-            v-if="canUserMode"
-            size="small"
-            :type="mode === 'user' ? 'primary' : 'default'"
-            :secondary="mode !== 'user'"
-            @click="switchMode('user')"
-          >
-            {{ t('permissionInsight.modes.user') }}
-          </n-button>
-          <n-button
-            v-if="canRoleMode"
-            size="small"
-            :type="mode === 'role' ? 'primary' : 'default'"
-            :secondary="mode !== 'role'"
-            @click="switchMode('role')"
-          >
-            {{ t('permissionInsight.modes.role') }}
-          </n-button>
-          <n-button
-            v-if="canMenuMode"
-            size="small"
-            :type="mode === 'menu' ? 'primary' : 'default'"
-            :secondary="mode !== 'menu'"
-            @click="switchMode('menu')"
-          >
-            {{ t('permissionInsight.modes.menu') }}
-          </n-button>
-        </div>
-
-        <div class="toolbar-search">
-          <n-auto-complete
-            v-model:value="quickQuery"
-            size="small"
-            :options="quickOptions"
-            :placeholder="t('permissionInsight.searchPlaceholder')"
-            clearable
-            @select="onQuickSelect"
-          >
-            <template #prefix><AppIcon icon="ph:magnifying-glass" :size="14" /></template>
-          </n-auto-complete>
-        </div>
-
-        <div class="toolbar-actions">
-          <n-button v-if="history.length > 0" size="small" secondary @click="goBack">
-            <template #icon><AppIcon icon="ph:arrows-left-right-duotone" :size="14" /></template>
-            {{ t('permissionInsight.back') }}
-          </n-button>
-          <n-badge v-if="canOverview" :value="healthIssueCount" :max="99" :show="healthIssueCount > 0">
-            <n-button size="small" secondary :loading="overviewLoading" @click="healthDrawerOpen = true">
-              <template #icon><AppIcon icon="ph:warning-octagon-duotone" :size="14" /></template>
-              {{ t('permissionInsight.healthCheck') }}
-            </n-button>
-          </n-badge>
-        </div>
-      </header>
+      <InsightToolbar
+        v-model:quick-query="quickQuery"
+        :mode="mode"
+        :can-user-mode="canUserMode"
+        :can-role-mode="canRoleMode"
+        :can-menu-mode="canMenuMode"
+        :can-overview="canOverview"
+        :overview-loading="overviewLoading"
+        :health-issue-count="healthIssueCount"
+        :can-go-back="history.length > 0"
+        :quick-options="quickOptions"
+        @switch-mode="switchMode"
+        @quick-select="onQuickSelect"
+        @go-back="goBack"
+        @open-health="healthDrawerOpen = true"
+      />
 
       <!-- 左右两栏主体 -->
       <div class="main-split">
@@ -508,64 +456,16 @@ function onDrawerFilterUsers(filter: 'overlap' | 'noRole') {
         />
 
         <section class="detail-pane">
-          <div v-if="focus" class="pane-head">
-            <div class="pane-identity">
-              <template v-if="focus.kind === 'user' && userTrace">
-                <span class="pane-title">{{ userTrace.user.name }}</span>
-                <span class="pane-sub">{{ userTrace.user.account }}</span>
-                <span v-if="userTrace.user.orgName" class="pane-sub">· {{ userTrace.user.orgName }}</span>
-                <n-tag v-if="userTrace.user.isSuperAdmin" size="tiny" type="warning" :bordered="false">
-                  {{ t('user.superAdmin') }}
-                </n-tag>
-                <n-tag v-if="!userTrace.user.enabled" size="tiny" type="error" :bordered="false">
-                  {{ t('permissionInsight.graph.disabled') }}
-                </n-tag>
-                <n-tag size="tiny" :bordered="false">
-                  {{ t('permissionInsight.sidebar.permsCount', { count: userTrace.effectiveMenuIds.length }) }}
-                </n-tag>
-              </template>
-
-              <template v-else-if="focus.kind === 'role' && roleTrace">
-                <span class="pane-title">{{ roleTrace.role.name }}</span>
-                <span class="pane-sub">{{ roleTrace.role.code }}</span>
-                <n-tag size="tiny" type="info" :bordered="false">{{ scopeLabel(roleTrace.role.scopeType) }}</n-tag>
-                <n-tag v-if="!roleTrace.role.enabled" size="tiny" type="error" :bordered="false">
-                  {{ t('permissionInsight.graph.disabled') }}
-                </n-tag>
-                <n-tag size="tiny" :bordered="false">
-                  {{ t('permissionInsight.sidebar.holdersCount', { count: roleTrace.totalHolderCount }) }}
-                </n-tag>
-                <n-tag size="tiny" :bordered="false">
-                  {{ t('permissionInsight.sidebar.permsCount', { count: countEffectiveRoleMenus(roleTrace.role.menuIds, enabledActionMenuIds) }) }}
-                </n-tag>
-              </template>
-
-              <template v-else-if="focus.kind === 'menu' && menuTrace">
-                <span class="pane-title">{{ menuTrace.menu.title }}</span>
-                <span v-if="menuTrace.breadcrumb.length > 0" class="pane-sub">
-                  {{ menuTrace.breadcrumb.join(' / ') }}
-                </span>
-                <n-tag v-if="!menuTrace.menu.enabled" size="tiny" type="error" :bordered="false">
-                  {{ t('permissionInsight.graph.disabled') }}
-                </n-tag>
-                <n-tag v-if="menuTrace.menu.isHighSensitivity" size="tiny" type="error" :bordered="false">
-                  {{ t('permissionInsight.graph.highSens') }}
-                </n-tag>
-              </template>
-            </div>
-
-            <n-tabs
-              v-if="canOverview && (focus.kind === 'user' || focus.kind === 'role')"
-              v-model:value="rightView"
-              type="segment"
-              size="small"
-              class="view-tabs"
-            >
-              <n-tab name="graph">{{ t('permissionInsight.tabs.graph') }}</n-tab>
-              <n-tab name="detail">{{ t('permissionInsight.tabs.detail') }}</n-tab>
-              <n-tab name="dataScope">{{ t('permissionInsight.tabs.dataScope') }}</n-tab>
-            </n-tabs>
-          </div>
+          <InsightPaneHeader
+            v-if="focus"
+            v-model:right-view="rightView"
+            :focus="focus"
+            :can-overview="canOverview"
+            :enabled-action-menu-ids="enabledActionMenuIds"
+            :user-trace="userTrace"
+            :role-trace="roleTrace"
+            :menu-trace="menuTrace"
+          />
 
           <div class="pane-body">
             <n-spin :show="traceLoading">
@@ -629,35 +529,6 @@ function onDrawerFilterUsers(filter: 'overlap' | 'noRole') {
   min-height: 560px;
 }
 
-.top-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  background: var(--color-bg-container);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-
-.mode-switch {
-  display: inline-flex;
-  gap: 6px;
-}
-
-.toolbar-search {
-  flex: 1;
-  min-width: 220px;
-  max-width: 420px;
-}
-
-.toolbar-actions {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .main-split {
   flex: 1;
   min-height: 0;
@@ -675,40 +546,6 @@ function onDrawerFilterUsers(filter: 'overlap' | 'noRole') {
   overflow: hidden;
   min-width: 0;
   min-height: 0;
-}
-
-.pane-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.pane-identity {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.pane-title {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-primary);
-}
-
-.pane-sub {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-
-.view-tabs {
-  width: 260px;
-  flex-shrink: 0;
 }
 
 .pane-body {

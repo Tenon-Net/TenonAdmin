@@ -35,7 +35,11 @@ async function pick(id: ApiId) {
 
 async function handleLogout() {
   await beginVoluntaryLogout()
-  try { await authApi.logout() } catch {}
+  try {
+    await authApi.logout()
+  } catch {
+    // 登出接口失败（如令牌已失效/网络断开）时仍继续清理本地会话态。
+  }
   resetRouter()
   auth.reset()
   user.clear()

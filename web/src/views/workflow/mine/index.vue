@@ -11,7 +11,11 @@ import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pr
 import { wfInstanceApi } from '@/api'
 import { translateError } from '@/utils/error'
 import type { WfInstanceListItem } from '@/types/workflow'
-import { displayedInstanceStatusKey, displayedInstanceStatusTagType } from '@/workflow/statusLabels'
+import {
+  displayedInstanceStatusKey,
+  displayedInstanceStatusTagType,
+  workflowInstanceStatusOptions,
+} from '@/workflow/statusLabels'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -85,13 +89,7 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
     title: () => t('common.status'),
     width: 110,
     search: true,
-    options: [
-      { label: () => t('workflow.status.running'), value: 1 },
-      { label: () => t('workflow.status.approved'), value: 2 },
-      { label: () => t('workflow.status.rejected'), value: 3 },
-      { label: () => t('workflow.status.cancelled'), value: 4 },
-      { label: () => t('workflow.status.terminated'), value: 5 },
-    ],
+    options: workflowInstanceStatusOptions(t),
     render: (r) =>
       h(NTag, { size: 'small', type: statusType(r), bordered: false }, () => statusLabel(r)),
   },
