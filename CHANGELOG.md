@@ -16,6 +16,28 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 <!-- #region releases -->
 ## Unreleased
 
+## 0.9.0 - 2026-12-22
+
+### Added
+
+- **可选卫星包 `TenonAdmin.Mcp`**：提供按用户委托授权的 MCP 服务端（`AddTenonAdminMcp` 配合 `AddTenonAdmin` 回调中显式调用 `o.UseMcp()` 启用，`TenonAdmin` 元包不包含此包，安装并显式开启后才会建表 `mcp_grant`/`mcp_audit` 与挂载端点）。
+  - 支持个人访问令牌（`TokenHours`/`BoundHours`）与外部 OAuth 受保护资源校验（RFC 9728 `/.well-known/oauth-protected-resource/mcp`），通过 `/mcp` 提供 Streamable HTTP、工具列表变更通知与逐调用审计（仅记录元数据，不落盘原始输入、输出或凭据）；默认不开启内置诊断，显式设置 `EnableDiagnostics` 后提供 6 个只读诊断工具（`get_current_user`、`inspect_user_permissions`、`inspect_role_permissions`、`trace_menu_permissions`、`query_exception_logs`、`query_operation_logs`），以及错误码 `McpErrors.InvalidArguments`（`51001`）。
+  - 新增本人授权管理接口（`/api/v1/personal/mcp`）与受机构数据范围及再认证保护的管理员撤销接口（`/api/v1/sys/mcp/{userId}`）；`UserProfile` 新增默认省略的 `McpEnabled` 标记（仅在启用 MCP 的宿主中由 `McpProfileFilter` 置 `true`），同步在 Vue（`web/`）与 React（`web-react/`）个人中心接入 MCP 授权管理界面（含 Playwright E2E 与组件测试）。
+  - 新增扩展接口 `IUserAccessRevocationHandler`（用户停用、删除或管理员重置密码时在同一事务内撤销扩展授权，`UserService` 保留原主构造函数兼容并新增注入处理器列表的重载）、`ISessionService.IsActiveWithoutTouchAsync`（只读校验会话归属与有效性且不刷新网页活动时间；自定义实现未覆写时默认拒绝依赖会话的授权），并将 `JavaScriptSafeInt64Converter` 公开为 `public`。
+- **用户联系座机与备注字段**（`#92`）：`SysUser` 新增两项可空演进列 `Tel`（最长 32 字符，标记 `IsOnlyIgnoreUpdate = true` 避免常规资料更新误覆盖并发写入，并纳入 `SensitiveDataMasker` 脱敏及 `GET /api/v1/sys/user/{id}/sensitive` 按需揭敏）与 `Remark`（最长 256 字符，接入用户列表/详情与 `UserExportProfile` 默认未勾选导出列）。新增错误码 `ErrorCode.UserTelTooLong`（`42032`）与 `ErrorCode.UserRemarkTooLong`（`42033`）；`UpdateUserInput` 通过 `HasTel`/`HasRemark` 支持省略保留原值、显式 `null` 清空。同步更新 Vue / React 双端表单、类型、中英文文案与 OpenAPI `schema.d.ts`。
+- **可配置的雪花 ID 纪元**（`#93`）：`AdminIdOptions` 新增可选 `DateTimeOffset? Epoch`（对应 `TenonAdmin:Id:Epoch`，默认 `null` 时保持 `2020-02-20T02:20:02Z` 不变）。`SnowflakeIdGenerator` 公开 `DefaultEpoch` 与 UTC 归一化的 `Epoch` 属性，保留原有构造器、`ForAssignment` 与 `CurrentFloor` 签名不变并新增带 `epoch` 重载；DI 装配（API 宿主与独立 Worker）保留 `WorkerIdAssignment`（`WorkerIdLeaseGuard` 与 `JobTime.ResolveWorkerId` 继续生效），显式配置无效纪元时在领槽/启租约前快速失败；`DatabaseInitializer` 启动期校验种子地板同步读取当前发号器/配置纪元，运行时 `NextId()` 拦截 `<= 0` 与超出 41 位毫秒容量上限（约 69.7 年）的时间戳。
+
+### Fixed
+
+- `TenonAdmin.Mcp`：开启 `RequireSession` 时启动期按审计批次永久撤销仍在有效期内的存量独立授权，并将「可撤回」与「当前可用」状态解耦，允许用户在个人中心撤回暂不可用的授权。
+- `TenonAdmin.Mcp`：日志诊断工具改为在原始时间窗口内分页匹配路由模板后再应用条数上限，避免同前缀的无关路由挤占匹配结果。
+- 双前端 MCP 概览页改为统一从生成契约读取 `oAuthEnabled`（兼容未装配 MCP 的宿主回退类型）。
+
+### Docs
+
+- 重写三语根 README（`README.zh-CN.md`、`README.md`、`README.ja.md`）：精炼主副标题与核心卖点标题，切换为动态 NuGet 版本徽章，并补齐兼职机构、TOTP / Cookie+CSRF、S3 扩展等现行能力说明。
+- 新增 `docs/mcp-design.md` 与 `docs/adr/0009-mcp-user-delegation.md`，补充中英文文档站 `TenonAdmin:Id:Epoch` 说明及风险警示，并更新 `AGENTS.md` / `CONTEXT.md`。
+
 ## 0.8.9 - 2026-12-18
 
 ### Fixed
