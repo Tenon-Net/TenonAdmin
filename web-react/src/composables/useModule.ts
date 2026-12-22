@@ -1,3 +1,7 @@
+/**
+ * 应用模块初始化与切换工具集：
+ * 负责登录后并发拉取模块列表/权限码/用户档案、写入 auth store，并在切换应用时清理旧页签。
+ */
 import { useAuthStore, homePath } from '@/stores/auth'
 import { useUserStore } from '@/stores/user'
 import { useTabsStore } from '@/stores/tabs'

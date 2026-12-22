@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Mous
 import { App, Button } from 'antd'
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
+import { copyToClipboard } from '@/utils/clipboard'
 
 export interface CopyTextProps {
   /** 展示文本 */
@@ -20,24 +21,6 @@ export interface CopyTextProps {
   tooltip?: string
   onCopied?: (text: string) => void
   onError?: () => void
-}
-
-async function copyViaTextarea(text: string): Promise<boolean> {
-  if (typeof document === 'undefined') return false
-  const ta = document.createElement('textarea')
-  ta.value = text
-  ta.setAttribute('readonly', '')
-  ta.style.position = 'fixed'
-  ta.style.opacity = '0'
-  document.body.appendChild(ta)
-  ta.select()
-  try {
-    return document.execCommand('copy')
-  } catch {
-    return false
-  } finally {
-    document.body.removeChild(ta)
-  }
 }
 
 const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
@@ -85,16 +68,7 @@ export function CopyText({
     e.stopPropagation()
     if (!textToCopy) return
 
-    let ok = false
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(textToCopy)
-        ok = true
-      }
-    } catch {
-      ok = false
-    }
-    if (!ok) ok = await copyViaTextarea(textToCopy)
+    const ok = await copyToClipboard(textToCopy)
     if (disposedRef.current) return
 
     if (!ok) {
