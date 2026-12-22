@@ -8,12 +8,12 @@
 
 <h1 align="center">TenonAdmin</h1>
 
-<p align="center"><strong>三行代码，为 ASP.NET Core 项目接入后台管理框架。</strong></p>
+<p align="center"><strong>三行代码，为 ASP.NET Core 接入后台管理框架。</strong></p>
 
-<p align="center">NuGet 安装 · 业务独立开发 · Vue / React 双前端</p>
+<p align="center">NuGet 安装 · 免 Fork 扩展 · Vue 3 / React 19 双前端</p>
 
 <p align="center">
-  <a href="https://www.nuget.org/packages/TenonAdmin"><img src="https://img.shields.io/badge/NuGet-0.7.0-004880?logo=nuget&logoColor=white" alt="NuGet 0.7.0"></a>
+  <a href="https://www.nuget.org/packages/TenonAdmin"><img src="https://img.shields.io/nuget/v/TenonAdmin?logo=nuget&logoColor=white&color=004880" alt="NuGet"></a>
   <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10">
   <img src="https://img.shields.io/badge/ASP.NET_Core-512BD4?logo=dotnet&logoColor=white" alt="ASP.NET Core">
   <img src="https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs&logoColor=white" alt="Vue 3">
@@ -35,9 +35,9 @@
 
 ## 介绍
 
-TenonAdmin 是一个面向 ASP.NET Core 的后台管理框架，提供用户、角色、菜单、组织、数据权限等常用功能，配套 Vue 和 React 两套管理界面。适合用来开发企业内部系统、运营后台，也可以接入已有的 .NET 项目。
+传统开源后台大多需要克隆整套框架源码，直接在里面改表、写业务。项目演进半年后，业务代码与底层框架深度耦合，上游发布安全补丁或新特性也很难再合并进来。
 
-通过 NuGet 安装 `TenonAdmin` 后，在 `Program.cs` 中完成核心接入：
+TenonAdmin（榫卯）将用户、角色、组织、菜单、路由鉴权与数据权限封装为 NuGet 包，配套 Vue 3 与 React 19 两套独立前端模板。在你的 ASP.NET Core 项目中安装包后，`Program.cs` 只需三行核心代码即可启动：
 
 ```csharp
 builder.Services.AddTenonAdmin(builder.Configuration);
@@ -45,63 +45,61 @@ var app = builder.Build();
 app.MapTenonAdmin();
 ```
 
-框架负责注册登录认证、角色权限、数据权限和管理 API。默认使用 SQLite，首次启动会创建数据库、表和初始账号，不需要先搭建数据库服务。完整启动代码和前端运行步骤见[快速开始](#快速开始)。
+默认使用本地 SQLite，首次启动自动建库、建表、初始化菜单并创建超级管理员账号，无需提前部署数据库服务（完整启动代码与前端运行命令见[快速开始](#快速开始)）。
 
-客户、订单等业务实体、接口和页面写在自己的项目中。需要调整登录流程、文件存储或权限规则时，可以通过扩展接口定制；后端框架通过 NuGet 更新，业务代码与框架源码分开维护。
+客户、订单等业务实体与接口全部保留在你自己的解决方案中。内置行为需要定制时，通过依赖注入替换接口或覆写 `virtual` 方法；框架升级直接更新 NuGet 版本。无论是新建企业内部系统、运营后台，还是为既有 .NET 服务补齐管理端，都可以直接接入。
 
 ## 主要特点
 
-### 在自己的项目中开发业务，也能调整框架行为
+### NuGet 交付，免 Fork 替换内置能力
 
-开发客户管理模块时，可以复用已有的账号、角色、菜单和文件管理，在应用项目中编写客户实体、业务接口和管理页面。业务代码不必直接写进框架源码，项目中的其他业务逻辑也可以继续保留。
+开发客户管理等业务模块时，账号、组织树、字典与文件服务直接复用框架内置能力，你的项目只维护业务实体、接口与页面。遇到需要定制的环节（例如将文件切换至对象存储，或在登录成功后补充业务校验），在 `AddTenonAdmin()` 之前注册同接口实现，或继承内置服务覆写对应的 `virtual` 方法即可，无需为了改动局部逻辑复制整套源码（常见扩展方式见[服务替换与扩展](skills/replace-service.md)）：
 
-遇到内置实现不适合的地方，例如文件需要存到对象存储，或登录成功后需要补充业务信息，可以替换相应服务，或继承内置服务，只修改需要调整的步骤。框架提供对应的接口和可覆写方法，不需要为了改一个处理步骤而复制整套实现。
+```csharp
+// 在 AddTenonAdmin 之前注册同接口实现，内置默认实现自动退让
+builder.Services.AddScoped<IFileStorage, MyOssFileStorage>();
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
 
-后端框架的修复和新功能通过 NuGet 版本提供。升级时查看更新日志，按需调整扩展代码和前端接口，具体示例见[服务替换与扩展](skills/replace-service.md)。
+内核修复与功能演进通过 NuGet 版本分发；升级时对照[更新日志](CHANGELOG.md)，核对自定义扩展点与前端接口调用即可。
 
-### 控制能做什么，也控制能看到哪些数据
+### 路由即权限码，内置多组织数据权限
 
-角色权限决定用户能访问哪些菜单、按钮和接口，数据权限决定他能查询哪些业务记录。例如，同一张客户列表，可以让部门负责人查看本部门的数据，让上级负责人查看部门及下级的数据，也可以为跨部门协作指定可访问的组织。
+接口与按钮鉴权无需额外维护一套权限字符串。规范化路由本身（如 `PUT:/api/v1/crm/customer/{id}`）就是权限码，菜单配置、前端按钮与后端权限过滤器共用同一真源，接口调整时不会留下脱节的映射表。
 
-业务实体接入框架的数据范围约定后，使用框架支持的查询方式，就能按当前用户的角色应用过滤规则。客户查询仍然写在业务服务中，权限范围由框架统一处理；原生 SQL 和自定义数据访问需要另行落实权限检查。
+数据权限负责解决「同一接口谁能看哪些数据」：同一张客户列表，销售仅看本人跟进记录，部门主管看本部门，上级负责人看本部门及下级组织，跨部门协作可按组织勾选授权。业务实体继承 `DataEntity` 后，走框架仓储的查询自动按当前角色拼入过滤条件；若绕过仓储执行原生 SQL 或使用自定义数据访问，则需自行补齐权限校验。独立示例仓库的[多组织数据权限演示](https://github.com/Tenon-Net/tenon-example/blob/dev/docs/showcase-multi-org-data-scope.md)展示了不同岗位账号的隔离效果。
 
-仓库的独立示例项目用客户列表演示了不同账号看到不同数据的效果，参见[多组织数据权限示例](https://github.com/Tenon-Net/tenon-example/blob/dev/docs/showcase-multi-org-data-scope.md)。
+### Vue 3 与 React 19 双前端独立交付
 
-### Vue 和 React，按团队习惯选择
+`web/` 基于 Vue 3 + Naive UI，`web-react/` 基于 React 19 + Ant Design 6。两套模板对接同一套后端接口契约，彼此零代码共享。团队按技术栈二选一即可，无需承担双栈共用的抽象与维护成本。
 
-Vue 版本使用 Vue 3 和 Naive UI，React 版本使用 React 19 和 Ant Design 6。两套前端连接同一套后端 API，开发业务时选择其中一套即可。
+高频后台组件（高级表格、字典下拉、组织与人员选择器、分片上传、权限包装组件等，详见 [Vue 组件文档](web/COMPONENTS.md)与 [React 组件文档](web-react/COMPONENTS.md)）均已封装就绪，新模块的筛选、分页、编辑弹窗与按钮权限可直接沿用既有模式。后端接口变更后，运行 `npm run gen:api` 即可从 OpenAPI 重新生成 TypeScript 类型，将字段失配拦截在编译期。
 
-新增页面可以复用表格、表单、字典选择、组织与用户选择、文件上传和权限组件。例如，客户列表的筛选、分页、编辑弹窗和按钮权限，可以沿用现有页面与组件的组织方式，不必每个模块重新搭一遍。
+### 核心轻量，工作流与系统集成按需插拔
 
-API 类型可以从后端 OpenAPI 生成，接口变更后同步更新。两套前端各自维护依赖和组件，详细用法分别放在 [Vue 组件文档](web/COMPONENTS.md)和 [React 组件文档](web-react/COMPONENTS.md)中。
+并非所有后台都需要审批流或开放平台，因此核心四包仅依赖 `SqlSugarCore` 与 `Microsoft.*`，保持默认依赖面足够克制。
 
-### 按业务需要接入审批流程
+需要审批能力时，按相同版本号安装 [`TenonAdmin.Workflow`](https://tenon.52moyu.net/zh/guide/workflow)：通过可视化设计器配置审批人、条件与并行分支、抄送及节点级字段读写权限，支持发起、待办、退回、撤回、转办、委托、加减签与超时监控，Vue 与 React 均已内置对应界面（其中的 AI 评估仅记录参考意见，不会自动审批或推进流程）。需要对外签发应用凭据、授权开放接口，或在业务事务内实现带重试与人工兜底的可靠投递时，可按需接入 [`TenonAdmin.Integration`](https://tenon.52moyu.net/zh/guide/integration)。
 
-审批工作流通过可选包提供。可以在流程设计器中配置审批人、条件分支、并行分支和抄送，给表单字段设置各节点的查看与编辑权限。流程发布后，用户可以发起申请、处理待办，并查看审批进度和办理记录。
+### 内置开发 Skills，让 AI 按工程规范生成代码
 
-审批端提供退回、撤销、转办、委托和加减签等操作，流程管理员可以查看运行状态、超时和重试记录。工作流使用同一套后端 API，Vue 和 React 均提供对应界面。
+让 AI 编程助手直接在不熟悉的代码库中生成模块，容易选错实体基类、遗漏数据范围过滤，或对 64 位雪花 ID 调用 `Number()` 导致前端精度丢失。仓库在 [`skills/`](skills/README.md) 目录下沉淀了新增模块、定义实体、后端 CRUD、Vue/React 页面、导入导出与服务替换的步骤说明及验证命令。
 
-使用时需要安装并注册 `TenonAdmin.Workflow`，并与 `TenonAdmin` 保持相同版本。其中的 AI 评估用于记录参考结果，不会自动同意、拒绝或推进审批。接入步骤与配置说明见[审批工作流文档](https://tenon.52moyu.net/zh/guide/workflow)。
+使用 Claude Code、Codex 或 Cursor 时，可先指定阅读对应文档再编写代码：
 
-### 给 AI 编程助手提供项目开发约定
+> 参考 `skills/new-module.md`，新增产品管理模块，包含产品名称、编码、分类和启用状态，支持按分类筛选和 Excel 导入导出，并接入菜单与按钮权限。
 
-仓库提供新增模块、实体、接口、前端页面、服务扩展和导入导出等开发 Skills，包含实现步骤、参考代码与检查要求。使用 AI 编程助手时，可以让它先读取相关说明，再按项目的实体、服务、权限和组件约定编写代码。
-
-例如，可以这样描述一个业务需求：
-
-> 参考 `skills/new-module.md`，新增产品管理模块，包含产品名称、编码、分类和启用状态，支持分类筛选、导入导出，并接入菜单和按钮权限。
-
-这些 Skills 是开发说明和参考模板，不是独立的代码生成器。生成后仍需核对业务规则、权限和测试结果，入口见[开发 Skills](skills/README.md)。
+这些 Skills 是人机共用的工程操作手册与参考模板，不能替代人工审查；代码生成后仍需核对业务规则、权限边界与测试结果。
 
 ## 快速开始
 
-后端需要 .NET 10 SDK，前端建议使用 Node.js 22.12 或更高版本。首次体验可以运行仓库示例；准备接入业务时，使用下方的独立项目接入方式。
+后端需要 **.NET 10 SDK**，前端建议使用 **Node.js 22.12 或更高版本**。快速体验可直接运行仓库示例；接入自有业务项目请看第 2 节。
 
-> 前端模板应与后端版本配套，扩展包与 `TenonAdmin` 使用相同版本。升级前请查看[更新日志](CHANGELOG.md)。
+> 前端模板需与后端版本配套，工作流、Excel 等可选扩展包须与 `TenonAdmin` 主包保持相同版本号。跨版本升级前请先查阅[更新日志](CHANGELOG.md)。
 
-### 先运行完整示例
+### 1. 运行仓库完整示例
 
-克隆 `dev` 分支并启动后端：
+克隆 `dev` 分支并在仓库根目录启动示例后端：
 
 ```bash
 git clone --branch dev --single-branch https://github.com/Tenon-Net/TenonAdmin.git
@@ -109,13 +107,13 @@ cd TenonAdmin
 dotnet run --project backend/samples/MinimalHost
 ```
 
-后端运行在 `http://localhost:5100`。示例默认使用 SQLite，首次初始化时自动建表，并创建 `superAdmin` 账号。
+后端默认监听 `http://localhost:5100`，使用本地 SQLite 自动建表并初始化 `superAdmin` 账号。
 
-控制台会打印初始随机密码，**只在首次创建账号时显示**。保存这串密码，用于后面的登录。
+控制台会输出初始随机密码，**仅在首次创建账号时打印一次**，请复制保存用于登录。
 
-另开一个终端，从仓库根目录选择一套前端启动。
+另开一个终端，在仓库根目录任选一套前端启动（共用同一个后端进程）：
 
-**Vue：**
+**Vue（`web/`）：**
 
 ```bash
 cd web
@@ -123,9 +121,9 @@ npm install
 npm run dev
 ```
 
-打开 `http://localhost:5173`，使用 `superAdmin` 和控制台中的密码登录。
+打开 `http://localhost:5173`，使用 `superAdmin` 与控制台输出的密码登录。
 
-**React：**
+**React（`web-react/`）：**
 
 ```bash
 cd web-react
@@ -133,11 +131,11 @@ npm install
 npm run dev
 ```
 
-打开 `http://localhost:5174`，使用同一账号登录。两套前端任选其一，后端只需启动一次。登录后请及时修改初始密码。
+打开 `http://localhost:5174`，使用同一账号登录。首次登录后请及时修改初始密码。
 
-### 接入自己的 ASP.NET Core 项目
+### 2. 接入自己的 ASP.NET Core 项目
 
-在项目目录中安装后端包：
+在后端项目目录中安装主包：
 
 ```bash
 dotnet add package TenonAdmin
@@ -150,7 +148,7 @@ using TenonAdmin.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// TenonAdmin 的核心接入
+// 注册框架服务并挂载管理端 API
 builder.Services.AddTenonAdmin(builder.Configuration);
 var app = builder.Build();
 app.MapTenonAdmin();
@@ -158,33 +156,31 @@ app.MapTenonAdmin();
 app.Run();
 ```
 
-`AddTenonAdmin` 注册框架服务，`MapTenonAdmin` 接入管理 API。已有项目应将这两处调用合并到原来的启动流程中，保留自己的配置、服务和业务路由。
+接入已有项目时，将 `AddTenonAdmin` 与 `MapTenonAdmin` 并入现有启动流程即可，原有的配置、服务注册与业务路由保持不变。
 
-管理界面使用配套的 Vue 或 React 模板，按所选后端版本接入。默认数据库为 SQLite；改用 MySQL、SQL Server 或 PostgreSQL 时，通过数据库配置指定类型和连接地址。
-
-数据库设置、新建项目模板以及接入已有应用的步骤见[接入指南](https://tenon.52moyu.net/zh/guide/getting-started)。Excel、外部登录、Redis、工作流和 `TenonAdmin.Integration` 等扩展按需安装，并按各自文档完成注册和配置。系统集成包不在 `TenonAdmin` 元包中，应用凭据、开放接口、出站调用与可靠投递的启用步骤见[系统集成](https://tenon.52moyu.net/zh/guide/integration)。
+管理界面选用对应版本的 Vue 或 React 模板。默认数据库为 SQLite；切换至 MySQL、SQL Server 或 PostgreSQL 只需在配置中指定数据库类型与连接串，项目模板与详细配置见[接入指南](https://tenon.52moyu.net/zh/guide/getting-started)。Excel 导入导出、第三方登录、Redis、工作流及 `TenonAdmin.Integration` 等扩展包按需安装注册；其中系统集成包不在 `TenonAdmin` 元包内，启用应用凭据、开放接口、出站日志与可靠投递请参照[系统集成文档](https://tenon.52moyu.net/zh/guide/integration)。
 
 ## 功能一览
 
-| 分类 | 主要功能 |
+| 分类 | 主要能力 |
 | --- | --- |
-| 用户与组织 | 用户、角色、组织树、岗位，在线会话与强制下线 |
-| 权限管理 | 菜单、按钮、接口权限；全部、所属组织、所属组织及下级、本人和自定义组织数据范围 |
-| 登录与安全 | 账号密码、验证码、登录锁定、请求限流；按配置启用多因素认证，按需接入短信和外部登录 |
-| 日常管理 | 多应用门户、字典、配置、通知公告、消息推送、操作日志与回收站 |
-| 文件管理 | 上传下载、签名访问、分片上传、断点续传与秒传 |
-| Excel 导入导出（可选包） | 导入模板、数据预览、单元格校验、查重、错误报告与导出列选择 |
-| 定时任务 | 定时、固定间隔和单次执行；代码、HTTP 和 SQL 任务，运行日志、超时、失败重试与告警；SQL 执行需要配置开启 |
-| 审批工作流（可选包） | 流程设计、动态表单、节点字段权限、审批办理、超时处理与运行记录 |
-| 系统集成（可选包） | 应用凭据与 API Key、开放接口和数据范围授权、出站调用记录，以及支持重试和人工处理的可靠投递 |
-| 前端支持 | Vue 与 React 两套模板，中英文、明暗主题、布局设置、业务组件与 OpenAPI 类型生成 |
-| 数据与部署 | SQLite、MySQL、SQL Server、PostgreSQL，多数据库连接、独立任务进程、Docker、健康检查与 Redis 缓存扩展 |
+| 用户与组织 | 用户、角色、组织树、岗位、兼职机构，在线会话查看与强制下线 |
+| 权限与数据范围 | 菜单、按钮、接口路由级鉴权；全部、本组织、本组织及下级、仅本人、自定义组织五种数据范围 |
+| 登录与安全 | 账密登录、图形验证码、失败锁定、请求限流；可按配置启用 TOTP 双因素认证、Cookie+CSRF 会话，按需接入短信与企业微信/钉钉/飞书/GitHub/微信登录 |
+| 日常运营管理 | 多应用门户、数据字典、系统配置、通知公告、实时消息推送、操作/登录/异常日志与数据回收站 |
+| 文件管理 | 上传下载、签名直链访问、分片上传、断点续传与同文件秒传，可选 S3 兼容对象存储扩展 |
+| Excel 导入导出（可选包） | 导入模板生成、数据预览、单元格级校验、业务键查重、错误报告下载与导出列选择 |
+| 定时任务 | Cron、固定间隔与单次触发；支持 C# 代码、HTTP 调用与 SQL 任务（SQL 任务需在配置中显式开启），含执行日志、超时、重试与失败告警 |
+| 审批工作流（可选包） | 可视化流程设计、动态表单、节点字段读写权限、审批流转与加减签/转办/委托、超时处理与运行监控 |
+| 系统集成（可选包） | 外部应用凭据与 API Key、开放接口与数据范围授权、出站调用记录，以及支持自动重试和人工处理的事务内可靠投递 |
+| 前端工程 | Vue 3 与 React 19 两套独立模板，中英文切换、明暗主题、布局定制、业务组件与 OpenAPI 类型自动生成 |
+| 数据层与部署 | SQLite、MySQL、SQL Server、PostgreSQL，多数据库连接、独立 Worker 任务进程、Docker 多副本、健康检查与 Redis 缓存扩展 |
 
-生产环境配置和多副本部署见[部署指南](docs/deployment.md)。工作流向外部系统投递消息时，需要接入实际发送实现，具体要求见[工作流文档](https://tenon.52moyu.net/zh/guide/workflow)。
+生产环境安全基线与多副本扩容配置见[部署指南](docs/deployment.md)。工作流向外部系统推送消息时需接入实际传输实现，详见[审批工作流文档](https://tenon.52moyu.net/zh/guide/workflow)。
 
 ## 界面预览
 
-点击图片查看原图。
+点击缩略图查看原图。
 
 <!-- 每行两张，使用仓库中的等比缩略图；新增截图时继续追加 <tr>，并同步原图与缩略图。 -->
 <table>
@@ -250,53 +246,53 @@ app.Run();
   </tr>
 </table>
 
-两张截图对应当前 `TenonAdmin.Integration` 模块：左侧是接入应用管理及其凭据、权限入口，右侧是可靠投递任务与尝试记录。安装可选包并跑通完整链路的步骤见[系统集成](https://tenon.52moyu.net/zh/guide/integration)。
+最后两张截图来自可选包 `TenonAdmin.Integration`：左侧为外部接入应用的凭据与接口授权管理，右侧为可靠投递任务队列与重试记录。启用步骤见[系统集成](https://tenon.52moyu.net/zh/guide/integration)。
 
 ## 文档与业务示例
 
-[tenon-example](https://github.com/Tenon-Net/tenon-example) 是一个独立业务项目：后端通过 NuGet 使用 TenonAdmin，前端基于管理端模板，业务部分包含 CRM 模块。需要了解框架之外的业务代码怎么组织，可以从这个项目开始。
+独立仓库 [tenon-example](https://github.com/Tenon-Net/tenon-example) 演示了真实业务项目的组织方式：后端通过 NuGet 引用 TenonAdmin，前端基于管理端模板开发了完整的 CRM 模块，可直接参考其工程分层与扩展写法。
 
-[在线演示](https://tenonadmin.52moyu.net/login) 使用该项目独立部署，功能随示例项目版本更新；体验当前 `dev` 分支时，以本地运行的仓库示例为准。
+[在线演示](https://tenonadmin.52moyu.net/login)基于该示例仓库独立部署，功能版本与示例项目同步；如需体验本仓库 `dev` 分支尚未发版的改动，请在本地运行 `MinimalHost`。
 
-| 要做的事 | 文档 |
+| 任务 | 文档入口 |
 | --- | --- |
-| 接入框架与配置数据库 | [快速开始](https://tenon.52moyu.net/zh/guide/getting-started) |
-| 新增业务模块 | [模块开发说明](skills/new-module.md) · [全部开发 Skills](skills/README.md) |
-| 开发前端页面 | [Vue 组件](web/COMPONENTS.md) · [React 组件](web-react/COMPONENTS.md) |
-| 调整内置服务 | [服务替换与扩展](skills/replace-service.md) |
-| 添加导入导出和审批 | [Excel 导入导出](skills/wire-import-export.md) · [审批工作流](https://tenon.52moyu.net/zh/guide/workflow) |
-| 了解后端结构 | [架构说明](https://tenon.52moyu.net/zh/backend/architecture) |
-| 部署与升级 | [部署指南](docs/deployment.md) · [更新日志](CHANGELOG.md) |
+| 装包接入、配置数据库与使用项目模板 | [快速开始](https://tenon.52moyu.net/zh/guide/getting-started) |
+| 从零新增业务模块 | [模块开发说明](skills/new-module.md) · [全部开发 Skills](skills/README.md) |
+| 查阅前端组件与页面写法 | [Vue 组件文档](web/COMPONENTS.md) · [React 组件文档](web-react/COMPONENTS.md) |
+| 替换或扩展内置服务 | [服务替换与扩展](skills/replace-service.md) |
+| 接入 Excel 导入导出与审批流 | [Excel 导入导出](skills/wire-import-export.md) · [审批工作流](https://tenon.52moyu.net/zh/guide/workflow) |
+| 了解后端分层、鉴权管道与数据层 | [后端架构说明](https://tenon.52moyu.net/zh/backend/architecture) |
+| 生产配置、多副本部署与版本升级 | [部署指南](docs/deployment.md) · [更新日志](CHANGELOG.md) |
 
 <details>
-<summary>仓库目录</summary>
+<summary>仓库目录结构</summary>
 
 ```text
 TenonAdmin/
 ├── backend/
-│   ├── src/          后端 NuGet 包源码
-│   ├── samples/      示例宿主与独立任务进程
-│   └── tests/        后端测试
-├── web/              Vue 管理端
-├── web-react/        React 管理端
-├── templates/        后端项目模板
-├── skills/           开发说明与参考代码
-├── site/             文档站点
-└── docs/             架构、部署和开发参考
+│   ├── src/          后端各 NuGet 包源码
+│   ├── samples/      本地示例宿主与独立 Worker 宿主
+│   └── tests/        后端单元与集成测试
+├── web/              Vue 3 + Naive UI 管理端模板
+├── web-react/        React 19 + Ant Design 6 管理端模板
+├── templates/        dotnet new 后端项目模板
+├── skills/           开发操作手册与参考代码（人机共用）
+├── site/             VitePress 文档站源码
+└── docs/             架构决策、部署手册与升级说明
 ```
 
 </details>
 
 ## 参与贡献
 
-开发在 `dev` 分支进行。发现问题请提交 [Issue](https://github.com/Tenon-Net/TenonAdmin/issues)，附上使用版本、复现步骤和相关日志；代码改动向 `dev` 提交 PR。
+日常开发在 `dev` 分支进行。反馈缺陷或设计建议请提交 [Issue](https://github.com/Tenon-Net/TenonAdmin/issues)，并附上版本号、复现步骤与相关日志；代码改动请向 `dev` 分支发起 PR。
 
 ## 版权与许可证
 
 Copyright © Tenon-Net
 
-本项目采用 [Apache License 2.0](LICENSE)，允许商业使用、修改和分发。
+本项目基于 [Apache License 2.0](LICENSE) 开源，允许商业使用、修改和再分发。
 
-分发本项目或其衍生作品时，请附带许可证副本，在修改过的文件中标明改动，并在分发的源码中保留适用的版权、专利、商标及归属声明。涉及 NOTICE 文件的归属声明时，按许可证第 4 条处理。
+分发本项目或衍生作品时，请附带许可证副本、在修改过的文件中注明改动，并在分发的源码中保留适用的版权、专利、商标及归属声明；涉及 `NOTICE` 文件时按许可证第 4 条处理。
 
-第三方组件和素材遵循各自的许可证。
+第三方组件与素材各自遵循其原有许可证。

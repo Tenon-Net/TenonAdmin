@@ -1,4 +1,4 @@
-<!-- 本文件与中文基准版 README.zh-CN.md 保持同步。 -->
+<!-- Synced with the Chinese baseline README.zh-CN.md. -->
 
 English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
@@ -8,12 +8,12 @@ English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
 <h1 align="center">TenonAdmin</h1>
 
-<p align="center"><strong>Three lines of code to add an admin framework to your ASP.NET Core project.</strong></p>
+<p align="center"><strong>Three lines of code to add an admin framework to ASP.NET Core.</strong></p>
 
-<p align="center">Install with NuGet · Keep business code in your application · Vue / React frontends</p>
+<p align="center">Install via NuGet · Customize without forking · Vue 3 / React 19 frontends</p>
 
 <p align="center">
-  <a href="https://www.nuget.org/packages/TenonAdmin"><img src="https://img.shields.io/badge/NuGet-0.7.0-004880?logo=nuget&logoColor=white" alt="NuGet 0.7.0"></a>
+  <a href="https://www.nuget.org/packages/TenonAdmin"><img src="https://img.shields.io/nuget/v/TenonAdmin?logo=nuget&logoColor=white&color=004880" alt="NuGet"></a>
   <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10">
   <img src="https://img.shields.io/badge/ASP.NET_Core-512BD4?logo=dotnet&logoColor=white" alt="ASP.NET Core">
   <img src="https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs&logoColor=white" alt="Vue 3">
@@ -35,9 +35,9 @@ English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
 ## Introduction
 
-TenonAdmin is an admin framework for ASP.NET Core. It provides common features such as users, roles, menus, organizations, and data permissions, with Vue and React admin interfaces. Use it to build internal business systems and operations dashboards, or add administration features to an existing .NET project.
+Most open-source admin templates ask you to clone the entire repository and modify tables and business code directly inside the framework source. Half a year into development, business logic and framework internals become tightly coupled, making upstream security patches and new features impractical to merge.
 
-Install `TenonAdmin` through NuGet, then add the core integration in `Program.cs`:
+TenonAdmin packages users, roles, organizations, menus, route-based authorization, and row-level data scope as NuGet libraries, paired with standalone Vue 3 and React 19 admin templates. Install the package into your ASP.NET Core project and boot with three lines in `Program.cs`:
 
 ```csharp
 builder.Services.AddTenonAdmin(builder.Configuration);
@@ -45,63 +45,61 @@ var app = builder.Build();
 app.MapTenonAdmin();
 ```
 
-The framework registers authentication, role permissions, data permissions, and administration APIs. It uses SQLite by default and creates the database, tables, and initial account on first startup, so there is no database server to set up first. See [Quick start](#quick-start) for the complete startup code and frontend commands.
+By default it runs on local SQLite, automatically creating the database, tables, initial menus, and a super-admin account on first startup without requiring a separate database server (see [Quick start](#quick-start) for the complete startup file and frontend commands).
 
-Keep business entities, endpoints, and pages for customers, orders, and other modules in your own project. Extension interfaces let you customize login, file storage, and permission rules. Backend framework updates arrive through NuGet, while your business code stays separate from the framework source.
+Business entities and endpoints such as customers and orders stay inside your own solution. When built-in behavior needs customization, swap the backing interface via dependency injection or override a `virtual` method; framework upgrades arrive through NuGet versions. It fits both greenfield internal systems and existing .NET services that need an administration console.
 
 ## Key features
 
-### Build business features in your project and adapt the framework
+### Delivered via NuGet, customizable without forking
 
-When building a customer management module, reuse the existing accounts, roles, menus, and file management. Write customer entities, business endpoints, and admin pages in your application project. There is no need to put business code inside the framework source, and you can keep the application's existing business logic.
+When building a module like customer management, your project reuses the built-in accounts, organization tree, dictionaries, and file services while maintaining only its own entities, endpoints, and pages. Where custom logic is needed (for example switching file uploads to object storage or adding post-login checks), register your implementation before `AddTenonAdmin()` or inherit the built-in service and override the target `virtual` method—without copying an entire class just to change one step (see [Service replacement and extension](skills/replace-service.md)):
 
-When a built-in implementation does not fit, such as when files need to go to object storage or login responses need extra business information, replace the relevant service or inherit the built-in service and override the step you need. Interfaces and overridable methods let you make that change without copying the entire implementation.
+```csharp
+// Register before AddTenonAdmin(); built-in TryAdd defaults step aside automatically
+builder.Services.AddScoped<IFileStorage, MyOssFileStorage>();
+builder.Services.AddTenonAdmin(builder.Configuration);
+```
 
-Backend fixes and new features are delivered as NuGet versions. Check the changelog when upgrading and adjust extensions and frontend API calls where needed. See [Service replacement and extension](skills/replace-service.md) for examples.
+Kernel fixes and feature updates are distributed as NuGet releases; check the [changelog](CHANGELOG.md) when upgrading to review custom overrides and frontend API calls.
 
-### Control actions and the records users can access
+### Route-based permissions and multi-org data scope
 
-Role permissions determine which menus, buttons, and endpoints a user can access. Data permissions determine which business records they can query. The same customer list can show a department manager their department's data, give a higher-level manager access to subordinate departments, or allow selected organizations to work together.
+Endpoint and button authorization require no separate table of custom permission strings. Normalized routes themselves (such as `PUT:/api/v1/crm/customer/{id}`) serve as permission codes shared across menu definitions, frontend action buttons, and backend authorization filters, preventing stale mappings when routes evolve.
 
-Once a business entity follows the framework's data-scope conventions, supported queries apply filters based on the current user's roles. The customer query stays in the business service; the framework handles its data scope. Raw SQL and custom data-access paths need their own permission checks.
+Data scope addresses row-level visibility on shared endpoints: on the same customer list, sales reps see only their own records, department leads see their department, directors see their department and sub-departments, and cross-team roles can select specific organizations. Once a business entity inherits `DataEntity`, repository queries apply role-based filters automatically; raw SQL or custom data-access paths outside the repository must enforce scope checks explicitly. The [multi-org data-scope showcase](https://github.com/Tenon-Net/tenon-example/blob/dev/docs/showcase-multi-org-data-scope.md) demonstrates how different roles view the same dataset.
 
-The independent example application uses a customer list to show how different accounts receive different records. See the [multi-organization data permissions example](https://github.com/Tenon-Net/tenon-example/blob/dev/docs/showcase-multi-org-data-scope.md).
+### Independent Vue 3 and React 19 frontends
 
-### Choose Vue or React to suit your team
+`web/` is built on Vue 3 + Naive UI, and `web-react/` is built on React 19 + Ant Design 6. Both target the same backend API contract while sharing zero cross-framework code. Pick the stack your team uses without carrying the abstraction or maintenance cost of a dual-framework codebase.
 
-The Vue version uses Vue 3 and Naive UI. The React version uses React 19 and Ant Design 6. Both connect to the same backend APIs, so you only need one frontend for your business application.
+Common admin components (pro tables, dictionary selects, org and user pickers, chunked upload, and permission wrappers—documented in [Vue components](web/COMPONENTS.md) and [React components](web-react/COMPONENTS.md)) are ready out of the box so filtering, pagination, modals, and button permissions follow consistent patterns. When backend endpoints change, `npm run gen:api` regenerates TypeScript types from OpenAPI so contract mismatches surface at compile time.
 
-New pages can reuse tables, forms, dictionary selectors, organization and user selectors, file uploads, and permission components. For example, filtering, pagination, an edit dialog, and button permissions on a customer list can follow existing pages and components rather than being rebuilt for each module.
+### Lean core, pluggable workflows and integrations
 
-API types can be generated from the backend's OpenAPI document and refreshed when endpoints change. Each frontend maintains its own dependencies and components. See the [Vue component documentation](web/COMPONENTS.md) and [React component documentation](web-react/COMPONENTS.md).
+Not every back office requires an approval engine or an open API gateway, so the four core packages depend solely on `SqlSugarCore` and `Microsoft.*` to keep the default dependency surface minimal.
 
-### Add approval workflows where your business needs them
+When approval flows are needed, install [`TenonAdmin.Workflow`](https://tenon.52moyu.net/guide/workflow) at the matching version: configure approvers, conditional and parallel branches, CCs, and per-node field read/write permissions in the visual designer, with submit, inbox, return, withdraw, transfer, delegation, add/remove-signer actions, timeout tracking, and built-in Vue/React views (built-in AI evaluation records reference notes only and never auto-approves or advances steps). For external app credentials, scoped open APIs, or transactional reliable delivery with retries and manual resolution, add [`TenonAdmin.Integration`](https://tenon.52moyu.net/guide/integration).
 
-Approval workflows are provided through an optional package. Use the process designer to set approvers, conditional branches, parallel branches, and carbon copies, and control which form fields can be viewed or edited at each step. Once a process is published, users can submit requests, handle pending approvals, and view progress and approval records.
+### Built-in development Skills for AI coding assistants
 
-The approval interface supports return, withdrawal, transfer, delegation, and adding or removing approvers. Process administrators can inspect runtime status, timeouts, and retry records. Vue and React both provide workflow interfaces against the same backend APIs.
+Generating modules with an AI assistant in an unfamiliar codebase often leads to wrong entity base classes, missing data-scope filters, or `Number()` conversions that truncate 64-bit Snowflake IDs on the frontend. The [`skills/`](skills/README.md) directory provides step-by-step instructions, reference patterns, and verification commands for modules, entities, backend CRUD, Vue/React views, import/export, and service overrides.
 
-Install and register `TenonAdmin.Workflow` at the same version as `TenonAdmin`. AI evaluation records results for reference; it does not automatically approve, reject, or advance a workflow. See the [workflow documentation](https://tenon.52moyu.net/guide/workflow) for integration and configuration.
+Point Claude Code, Codex, or Cursor at the relevant guide before generating code:
 
-### Give AI coding assistants the project's development conventions
+> Follow `skills/new-module.md` to add a product management module with product name, code, category, and enabled status, including category filtering, Excel import/export, and menu/button permissions.
 
-The repository includes development Skills for modules, entities, endpoints, frontend pages, service extensions, and import/export. They contain implementation steps, reference code, and validation requirements. Ask your AI coding assistant to read the relevant instructions before writing code so it can follow the project's entity, service, permission, and component conventions.
-
-For example:
-
-> Follow `skills/new-module.md` to add a product management module with a name, code, category, and enabled status. Include category filtering, import/export, and menu and button permissions.
-
-These Skills are development instructions and reference templates, not a standalone code generator. Review business rules, permissions, and test results after generation. Start with [Development Skills](skills/README.md).
+These Skills serve as shared engineering guides and reference templates rather than an unattended code generator; review business rules, permission boundaries, and tests before shipping.
 
 ## Quick start
 
-The backend requires the .NET 10 SDK. Node.js 22.12 or later is recommended for the frontend. Run the repository sample for a first look, then follow the independent-project steps below when adding your own business features.
+The backend requires the **.NET 10 SDK**, and the frontend recommends **Node.js 22.12 or later**. Run the repository sample below for an immediate walkthrough, or see section 2 to integrate into your own project.
 
-> Use a frontend template that matches the backend version, and keep extension packages at the same version as `TenonAdmin`. Read the [changelog](CHANGELOG.md) before upgrading.
+> Match your frontend template to the backend version, and keep optional extension packages on the exact same version as `TenonAdmin`. Review the [changelog](CHANGELOG.md) before upgrading across versions.
 
-### Run the complete sample
+### 1. Run the repository sample
 
-Clone the `dev` branch and start the backend:
+Clone the `dev` branch and start the sample backend from the repository root:
 
 ```bash
 git clone --branch dev --single-branch https://github.com/Tenon-Net/TenonAdmin.git
@@ -109,13 +107,13 @@ cd TenonAdmin
 dotnet run --project backend/samples/MinimalHost
 ```
 
-The backend runs at `http://localhost:5100`. The sample uses SQLite by default and creates its tables and the `superAdmin` account during initial setup.
+The backend listens at `http://localhost:5100`, creates a local SQLite database and tables, and initializes the `superAdmin` account.
 
-The console prints the initial random password **only when the account is first created**. Save it for sign-in.
+The console prints a random initial password **only once when the account is first created**—copy it for sign-in.
 
-Open another terminal and start one frontend from the repository root.
+Open a second terminal at the repository root and start either frontend (both connect to the same running backend process):
 
-**Vue:**
+**Vue (`web/`):**
 
 ```bash
 cd web
@@ -123,9 +121,9 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` and sign in as `superAdmin` with the password from the console.
+Open `http://localhost:5173` and sign in with `superAdmin` and the console password.
 
-**React:**
+**React (`web-react/`):**
 
 ```bash
 cd web-react
@@ -133,11 +131,11 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5174` and sign in with the same account. Choose either frontend; the backend only needs to run once. Change the initial password after signing in.
+Open `http://localhost:5174` and sign in with the same account. Change the initial password promptly after your first login.
 
-### Add TenonAdmin to your ASP.NET Core project
+### 2. Add to your own ASP.NET Core project
 
-Install the backend package from your project directory:
+Install the main package in your backend project directory:
 
 ```bash
 dotnet add package TenonAdmin
@@ -150,7 +148,7 @@ using TenonAdmin.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// TenonAdmin 的核心接入
+// Register framework services and mount administration endpoints
 builder.Services.AddTenonAdmin(builder.Configuration);
 var app = builder.Build();
 app.MapTenonAdmin();
@@ -158,35 +156,33 @@ app.MapTenonAdmin();
 app.Run();
 ```
 
-`AddTenonAdmin` registers framework services, and `MapTenonAdmin` adds the administration APIs. In an existing project, merge these two calls into your startup flow and keep your configuration, services, and business routes.
+For an existing project, merge `AddTenonAdmin` and `MapTenonAdmin` into your current startup pipeline while preserving your configuration, service registrations, and business routes.
 
-Use the matching Vue or React template for the admin interface. SQLite is the default database. To use MySQL, SQL Server, or PostgreSQL, set the database type and connection string in configuration.
-
-See the [getting started guide](https://tenon.52moyu.net/guide/getting-started) for database settings, the project template, and integration with existing applications. Install Excel, external login, Redis, workflow, and `TenonAdmin.Integration` extensions as needed, then register and configure them according to their documentation. The Integration package is separate from the `TenonAdmin` meta-package; follow [System Integration](https://tenon.52moyu.net/guide/integration) to enable its application credentials, open APIs, outbound calls, and reliable delivery.
+Use the matching version of the Vue or React template for the admin UI. SQLite is the default database; switch to MySQL, SQL Server, or PostgreSQL by setting the database provider and connection string in configuration—see the [getting started guide](https://tenon.52moyu.net/guide/getting-started) for project templates and detailed configuration. Optional packages for Excel import/export, external login, Redis, workflows, and `TenonAdmin.Integration` can be added as needed; `TenonAdmin.Integration` is separate from the `TenonAdmin` meta-package, so follow [System Integration](https://tenon.52moyu.net/guide/integration) to enable app credentials, open endpoints, outbound logs, and reliable delivery.
 
 ## Feature overview
 
-| Category | Main features |
+| Category | Key capabilities |
 | --- | --- |
-| Users and organizations | Users, roles, organization tree, positions, online sessions, and forced sign-out |
-| Permissions | Menu, button, and endpoint permissions; all data, current organization, current organization and descendants, current user, and selected organizations as data scopes |
-| Login and security | Account and password, captcha, login lockout, and rate limiting; configurable multi-factor authentication, with SMS and external login integrations as needed |
-| Administration | Multi-application portal, dictionaries, configuration, announcements, push messages, operation logs, and recycle bin |
-| File management | Upload and download, signed access, chunked and resumable uploads, and instant upload for existing files |
-| Excel import/export (optional package) | Import templates, data inspection, cell validation, duplicate detection, error reports, and export column selection |
-| Scheduled jobs | Scheduled, fixed-interval, and one-time execution; code, HTTP, and SQL jobs, with logs, timeouts, retries, and failure alerts; SQL execution must be enabled in configuration |
-| Approval workflows (optional package) | Process design, dynamic forms, field permissions per step, approval handling, timeout handling, and runtime records |
-| System integration (optional package) | Application credentials and API keys, open endpoint and data-scope grants, outbound call records, and reliable delivery with retries and manual resolution |
-| Frontend support | Vue and React templates, Chinese and English, light and dark themes, layout settings, business components, and OpenAPI type generation |
-| Data and deployment | SQLite, MySQL, SQL Server, PostgreSQL, multiple database connections, a standalone Worker, Docker, health checks, and a Redis cache extension |
+| Users & organizations | Users, roles, org tree, positions, secondary orgs, active session inspection, and forced sign-out |
+| Permissions & data scope | Menu, button, and route-level API authorization; five data scopes (all, current org, org + descendants, self only, custom orgs) |
+| Sign-in & security | Password auth, CAPTCHA, login lockout, rate limiting; configurable TOTP 2FA and Cookie+CSRF sessions, plus optional SMS and WeCom/DingTalk/Feishu/GitHub/WeChat login |
+| Operations & governance | Multi-app portal, dictionaries, system config, announcements, real-time notifications, operation/login/exception logs, and recycle bin |
+| File management | Upload/download, signed direct URLs, chunked & resumable uploads, instant deduplicated upload, and optional S3-compatible storage |
+| Excel import/export (optional package) | Template generation, data preview, cell-level validation, duplicate detection, error reports, and selectable export columns |
+| Scheduled jobs | Cron, fixed-interval, and one-time triggers; C# code, HTTP, and SQL jobs (SQL jobs require explicit configuration opt-in), with logs, timeouts, retries, and failure alerts |
+| Approval workflows (optional package) | Visual flow designer, dynamic forms, per-node field read/write rules, approval routing & add-signer/transfer/delegate, timeouts, and runtime monitoring |
+| System integration (optional package) | External app credentials & API keys, open-API and data-scope grants, outbound call records, and transactional reliable delivery with retries and manual resolution |
+| Frontend engineering | Independent Vue 3 and React 19 templates, Chinese/English i18n, light/dark themes, layout settings, domain components, and OpenAPI TypeScript generation |
+| Data & deployment | SQLite, MySQL, SQL Server, PostgreSQL, multi-database connections, standalone Worker process, multi-replica Docker, health checks, and Redis cache extension |
 
-See the [deployment guide](docs/deployment.md) for production configuration and multiple replicas. Sending workflow messages to external systems requires a real transport implementation; details are in the [workflow documentation](https://tenon.52moyu.net/guide/workflow).
+Production security baselines and multi-replica scaling are covered in the [deployment guide](docs/deployment.md). Dispatching workflow messages to external systems requires registering a concrete outbound transport implementation; see the [workflow documentation](https://tenon.52moyu.net/guide/workflow).
 
 ## Screenshots
 
-Click an image to view it at full size.
+Click any thumbnail to view the full-size image.
 
-<!-- 每行两张，使用仓库中的等比缩略图；新增截图时继续追加 <tr>，并同步原图与缩略图。 -->
+<!-- Two per row using proportional thumbnails stored in the repo; keep full-size images and thumbnails in sync when adding rows. -->
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
@@ -250,23 +246,23 @@ Click an image to view it at full size.
   </tr>
 </table>
 
-These screenshots show the current `TenonAdmin.Integration` module: integration application management and its credential and permission entry points on the left, and reliable-delivery tasks and attempt records on the right. Follow [System Integration](https://tenon.52moyu.net/guide/integration) to install the optional package and run the complete flow.
+The bottom row comes from the optional `TenonAdmin.Integration` package: external app credentials and API grants on the left, reliable-delivery task queues and retry records on the right. Enablement steps are in [System Integration](https://tenon.52moyu.net/guide/integration).
 
 ## Documentation and business example
 
-[tenon-example](https://github.com/Tenon-Net/tenon-example) is an independent business application. Its backend uses TenonAdmin through NuGet, its frontend is based on an admin template, and its business code includes a CRM module. Start here to see how to organize application code outside the framework.
+The standalone [tenon-example](https://github.com/Tenon-Net/tenon-example) repository demonstrates how a real application organizes business code outside the framework: its backend references TenonAdmin via NuGet and its frontend builds a full CRM module on top of the admin template.
 
-The [live demo](https://tenonadmin.52moyu.net/login) is a separate deployment of that application and follows its version. Run the repository sample locally to try the current `dev` branch.
+The [live demo](https://tenonadmin.52moyu.net/login) deploys a released version of `tenon-example` and follows its release cycle; to test unreleased changes on this repository's `dev` branch, run `MinimalHost` locally.
 
 | Task | Documentation |
 | --- | --- |
-| Add the framework and configure a database | [Getting started](https://tenon.52moyu.net/guide/getting-started) |
-| Add a business module | [Module development](skills/new-module.md) · [All development Skills](skills/README.md) |
-| Build frontend pages | [Vue components](web/COMPONENTS.md) · [React components](web-react/COMPONENTS.md) |
-| Customize built-in services | [Service replacement and extension](skills/replace-service.md) |
-| Add import/export and approvals | [Excel import/export](skills/wire-import-export.md) · [Approval workflows](https://tenon.52moyu.net/guide/workflow) |
-| Understand the backend structure | [Architecture](https://tenon.52moyu.net/backend/architecture) |
-| Deploy and upgrade | [Deployment guide](docs/deployment.md) · [Changelog](CHANGELOG.md) |
+| Install packages, configure databases, and use project templates | [Getting started](https://tenon.52moyu.net/guide/getting-started) |
+| Add a new business module from scratch | [Module guide](skills/new-module.md) · [All development Skills](skills/README.md) |
+| Look up frontend components and page patterns | [Vue components](web/COMPONENTS.md) · [React components](web-react/COMPONENTS.md) |
+| Replace or extend built-in services | [Service replacement and extension](skills/replace-service.md) |
+| Wire up Excel import/export and approval flows | [Excel import/export](skills/wire-import-export.md) · [Approval workflows](https://tenon.52moyu.net/guide/workflow) |
+| Understand backend layering, auth pipeline, and data layer | [Backend architecture](https://tenon.52moyu.net/backend/architecture) |
+| Production settings, multi-replica deployment, and upgrades | [Deployment guide](docs/deployment.md) · [Changelog](CHANGELOG.md) |
 
 <details>
 <summary>Repository layout</summary>
@@ -274,29 +270,29 @@ The [live demo](https://tenonadmin.52moyu.net/login) is a separate deployment of
 ```text
 TenonAdmin/
 ├── backend/
-│   ├── src/          Backend NuGet package source
-│   ├── samples/      Sample hosts and standalone Worker
-│   └── tests/        Backend tests
-├── web/              Vue admin interface
-├── web-react/        React admin interface
-├── templates/        Backend project template
-├── skills/           Development instructions and reference code
-├── site/             Documentation site
-└── docs/             Architecture, deployment, and development references
+│   ├── src/          Source for backend NuGet packages
+│   ├── samples/      Local sample host and standalone Worker host
+│   └── tests/        Backend unit and integration tests
+├── web/              Vue 3 + Naive UI admin template
+├── web-react/        React 19 + Ant Design 6 admin template
+├── templates/        dotnet new backend project templates
+├── skills/           Engineering guides and reference code (human & AI)
+├── site/             VitePress documentation site source
+└── docs/             ADRs, deployment guides, and upgrade notes
 ```
 
 </details>
 
 ## Contributing
 
-Development takes place on `dev`. Report problems through [Issues](https://github.com/Tenon-Net/TenonAdmin/issues), including the version, steps to reproduce, and relevant logs. Submit code changes as pull requests to `dev`.
+Active development takes place on `dev`. Submit bug reports or design proposals via [Issues](https://github.com/Tenon-Net/TenonAdmin/issues) with the package version, reproduction steps, and relevant logs; open pull requests against `dev`.
 
 ## Copyright and license
 
 Copyright © Tenon-Net
 
-This project is licensed under the [Apache License 2.0](LICENSE), which permits commercial use, modification, and distribution.
+Licensed under the [Apache License 2.0](LICENSE), permitting commercial use, modification, and distribution.
 
-When distributing this project or a derivative work, include a copy of the license, mark changed files, and retain applicable copyright, patent, trademark, and attribution notices in distributed source code. Follow Section 4 of the license for attribution notices from a NOTICE file.
+When distributing this project or derivative works, include a copy of the license, mark modified files, and retain applicable copyright, patent, trademark, and attribution notices in distributed source code (handling any `NOTICE` file per Section 4 of the license).
 
 Third-party components and assets remain subject to their respective licenses.
