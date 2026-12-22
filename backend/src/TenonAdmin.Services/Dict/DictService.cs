@@ -261,7 +261,7 @@ public class DictService(
         if (type is null || !type.Enabled) return null;
 
         return await items.AsQueryable()
-            .Where(i => i.DictTypeCode == typeCode && i.Enabled)
+            .Where(i => i.DictTypeCode == typeCode && i.Enabled == true)
             .OrderBy(i => i.Sort)
             .OrderBy(i => i.Id)
             .ToListAsync();

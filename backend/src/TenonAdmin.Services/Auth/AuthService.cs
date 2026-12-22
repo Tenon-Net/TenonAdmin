@@ -265,7 +265,7 @@ public class AuthService(
         // 防枚举(§14):未命中"恰一个启用用户"(不存在/重复/停用)也走同闸门、同冷却、同出参,只是不发码。
         // 重复手机号因此静默不可用免密登录——防枚举优先,消费方需在录入侧保证手机号唯一。
         var phone = input.Phone.Trim();
-        var matches = await users.AsQueryable().Where(u => u.Phone == phone && u.Enabled).Take(2).ToListAsync();
+        var matches = await users.AsQueryable().Where(u => u.Phone == phone && u.Enabled == true).Take(2).ToListAsync();
         return matches.Count == 1
             ? await smsOtp.IssueAsync(ISmsOtpService.PURPOSE_LOGIN, phone, phone)
             : await smsOtp.PretendIssueAsync(phone);
@@ -294,7 +294,7 @@ public class AuthService(
                 throw new AdminException(ErrorCode.SmsCodeExpired);
             }
 
-            var matches = await users.AsQueryable().Where(u => u.Phone == phone && u.Enabled).Take(2).ToListAsync();
+            var matches = await users.AsQueryable().Where(u => u.Phone == phone && u.Enabled == true).Take(2).ToListAsync();
             AdminException.ThrowIf(matches.Count != 1, ErrorCode.SmsCodeExpired);   // 发码后用户被停用/删除的窗口期防御
             var user = matches[0];
 

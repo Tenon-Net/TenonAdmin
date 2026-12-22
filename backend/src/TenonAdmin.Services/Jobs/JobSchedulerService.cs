@@ -383,7 +383,7 @@ public class JobSchedulerService(
     {
         var affected = await db.Updateable<SysJob>()
             .SetColumns(j => new SysJob { NextRunTime = next, LastRunTime = now, NumberOfRuns = j.NumberOfRuns + 1 })
-            .Where(j => j.Id == job.Id && j.NextRunTime == expected && j.Status == JobStatus.Ready && !j.IsDelete)
+            .Where(j => j.Id == job.Id && j.NextRunTime == expected && j.Status == JobStatus.Ready && j.IsDelete == false)
             .ExecuteCommandAsync();
         return affected == 1;
     }

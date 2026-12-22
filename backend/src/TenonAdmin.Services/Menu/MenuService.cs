@@ -72,7 +72,7 @@ public class MenuService(
     /// <summary>聚合查库计算用户可访问模块(仅缓存未命中时执行)。</summary>
     protected virtual async Task<List<ModuleItem>> ComputeMyModulesAsync(long userId, bool isSuperAdmin)
     {
-        var allModules = await modules.AsQueryable().Where(m => m.Enabled).OrderBy(m => m.Sort).OrderBy(m => m.Id).ToListAsync();
+        var allModules = await modules.AsQueryable().Where(m => m.Enabled == true).OrderBy(m => m.Sort).OrderBy(m => m.Id).ToListAsync();
         if (isSuperAdmin) return allModules.Select(ToItem).ToList();
 
         var roleIds = await ResolveEnabledRoleIdsAsync(userId);
@@ -82,7 +82,7 @@ public class MenuService(
 
         // 只用启用菜单反推模块访问权:与 RbacPermissionProvider 的生效权限口径一致。
         // 若角色仍关联已停用菜单,它不应继续让用户在门户看到该模块(Permission 本身也不会授出)。
-        var byId = (await menus.AsQueryable().Where(m => m.Enabled).ToListAsync()).ToDictionary(m => m.Id);
+        var byId = (await menus.AsQueryable().Where(m => m.Enabled == true).ToListAsync()).ToDictionary(m => m.Id);
         var accessibleModuleIds = grantedMenuIds
             .Select(id => RootModuleId(id, byId))
             .Where(mid => mid is not null)
@@ -135,7 +135,7 @@ public class MenuService(
     /// <summary>聚合查库计算用户在某模块下的菜单树(仅缓存未命中时执行)。</summary>
     protected virtual async Task<List<MenuNode>> ComputeMyMenuTreeAsync(long userId, bool isSuperAdmin, long moduleId)
     {
-        var allMenus = await menus.AsQueryable().Where(m => m.Enabled).OrderBy(m => m.Sort).OrderBy(m => m.Id).ToListAsync();
+        var allMenus = await menus.AsQueryable().Where(m => m.Enabled == true).OrderBy(m => m.Sort).OrderBy(m => m.Id).ToListAsync();
         var byId = allMenus.ToDictionary(m => m.Id);
 
         // 该模块下的节点 = 其根目录 ModuleId == moduleId

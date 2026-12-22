@@ -336,7 +336,7 @@ public class JobExecutor(
                     // 空拍/仅异常模式:执行期仍靠未闭合行维持跨节点 SerialSkip 与接收 KillRequested;
                     // 正常结束且未收到终止请求时直接移除临时行,避免高频轮询每天写入数万条无业务价值的成功记录。
                     var removed = await db.Deleteable<SysJobLog>()
-                        .Where(l => l.Id == log.Id && !l.KillRequested)
+                        .Where(l => l.Id == log.Id && l.KillRequested == false)
                         .ExecuteCommandAsync();
                     if (removed == 1)
                     {
