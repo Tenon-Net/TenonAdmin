@@ -4175,6 +4175,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** 返回当前认证用户的连通性探针响应。 */
         get: {
             parameters: {
                 query?: never;
@@ -16145,6 +16146,7 @@ export interface components {
             /** Format: int64 */
             forkId?: number | string;
             armId?: string;
+            armName?: null | string;
             /** Format: int64 */
             parentTokenId?: number | string;
             /** Format: int64 */

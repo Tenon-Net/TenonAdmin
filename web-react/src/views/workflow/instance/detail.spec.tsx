@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App as AntdApp } from 'antd'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import '@/locales'
 import { ApiError } from '@/api'
 import { createApprovalNode, createDefaultModel } from '@/workflow/model'
@@ -694,6 +694,25 @@ describe('WfInstanceDetailPage 动词', () => {
 
   it('回放非空并行分叉与各臂当前节点、状态和原因', async () => {
     mount(detailOf({
+      model: {
+        version: 1,
+        root: {
+          id: 'start',
+          type: 'start',
+          name: '开始',
+          next: {
+            id: 'pa1',
+            type: 'parallel',
+            name: '并行会签',
+            parallelArms: [
+              { id: 'finance', name: '模型财务', next: null },
+              { id: 'legal', name: '法务审批', next: null },
+              { id: 'ops', name: '', next: null },
+            ],
+            next: null,
+          },
+        },
+      },
       parallelForks: [{
         forkId: 10,
         nodeId: 'pa1',
@@ -701,17 +720,24 @@ describe('WfInstanceDetailPage 动词', () => {
         pendingArmCount: 1,
         status: 1,
         arms: [
-          { forkId: 10, armId: 'finance', childTokenId: 21, status: 1, currentNodeId: 'ap-fin', currentNodeName: '财务审批' },
+          { forkId: 10, armId: 'finance', armName: '财务会签', childTokenId: 21, status: 1, currentNodeId: 'ap-fin', currentNodeName: '财务审批' },
           { forkId: 10, armId: 'legal', childTokenId: 22, status: 3, reason: '条件不满足' },
+          { forkId: 10, armId: 'ops', childTokenId: 23, status: 2 },
         ],
       }],
     }))
 
-    expect(await screen.findByText('并行会签')).toBeTruthy()
-    expect(screen.getByText(/财务审批.*#21/)).toBeTruthy()
-    expect(screen.getByText('条件不满足')).toBeTruthy()
-    expect(screen.getByText('finance')).toBeTruthy()
-    expect(screen.getByText('legal')).toBeTruthy()
+    const heading = await screen.findByText('并行分支')
+    const card = within(heading.closest('.ant-card') as HTMLElement)
+    expect(card.getByText('并行会签')).toBeTruthy()
+    expect(card.getByText(/财务审批.*#21/)).toBeTruthy()
+    expect(card.getByText('条件不满足')).toBeTruthy()
+    expect(card.getByText('财务会签')).toBeTruthy()
+    expect(card.queryByText('finance')).toBeNull()
+    expect(card.queryByText('模型财务')).toBeNull()
+    expect(card.getByText('法务审批')).toBeTruthy()
+    expect(card.queryByText('legal')).toBeNull()
+    expect(card.getByText('ops')).toBeTruthy()
   })
 
   it('退回等待重提态下非发起人管理员仅可见终止，并展示强制退回原因提示', async () => {

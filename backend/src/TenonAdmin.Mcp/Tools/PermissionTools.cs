@@ -154,7 +154,7 @@ internal sealed class InspectUserPermissionsTool(IPermissionInsightService insig
             return [];
 
         // 多个已启用的菜单可能绑定同一权限码。用户由其中任意一项获权即满足该权限。
-        var matches = await menus.AsQueryable().Where(menu => menu.Permission == permission && menu.Enabled).ToListAsync();
+        var matches = await menus.AsQueryable().Where(menu => menu.Permission == permission && menu.Enabled == true).ToListAsync();
         return matches.Where(menu => string.Equals(menu.Permission, permission, StringComparison.Ordinal))
             .OrderBy(menu => menu.Id).ToArray();
     }

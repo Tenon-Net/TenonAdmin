@@ -107,6 +107,16 @@ public class WorkflowReplaceabilityTests
         Assert.IsType<FakeDefinitionService>(scope.ServiceProvider.GetRequiredService<IWfDefinitionService>());
     }
 
+    /// <summary>变异:WorkflowSetup 里 IWfPublishedDefinitionReader 的 TryAdd 改 Add → 本条红。</summary>
+    [Fact]
+    public async Task PreRegisteredPublishedDefinitionReader_ShouldWinOverBuiltIn()
+    {
+        await using var sp = BuildProvider(s => s.AddScoped<IWfPublishedDefinitionReader, FakePublishedDefinitionReader>());
+        await using var scope = sp.CreateAsyncScope();
+        Assert.IsType<FakePublishedDefinitionReader>(
+            scope.ServiceProvider.GetRequiredService<IWfPublishedDefinitionReader>());
+    }
+
     /// <summary>变异:WorkflowSetup 里 IWfTaskService 的 TryAdd 改 Add → 本条红。</summary>
     [Fact]
     public async Task PreRegisteredTaskService_ShouldWinOverBuiltIn()
@@ -422,6 +432,17 @@ public class WorkflowReplaceabilityTests
         public Task<IReadOnlyList<WfDefinitionVersionOutput>> ListVersionsAsync(
             long definitionId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+    }
+
+    private sealed class FakePublishedDefinitionReader : IWfPublishedDefinitionReader
+    {
+        public Task<WfPublishedDefinitionOutput?> GetPublishedAsync(
+            long definitionId, CancellationToken cancellationToken = default)
+            => Task.FromResult<WfPublishedDefinitionOutput?>(null);
+
+        public Task<WfPublishedDefinitionOutput?> GetPublishedByNameAsync(
+            string name, CancellationToken cancellationToken = default)
+            => Task.FromResult<WfPublishedDefinitionOutput?>(null);
     }
 
     private sealed class FakeTaskService : IWfTaskService

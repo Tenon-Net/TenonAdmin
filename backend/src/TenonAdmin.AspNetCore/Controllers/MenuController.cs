@@ -39,8 +39,7 @@ public class MenuController(IMenuService menuService) : ControllerBase
         Result<IReadOnlyList<PermissionRouteItem>>.Ok(
             endpoints.Endpoints
                 .OfType<RouteEndpoint>()
-                .Where(e => e.Metadata.GetMetadata<RolePermissionAttribute>() is not null ||
-                    e.Metadata.GetMetadata<RolePermissionFallbackAttribute>() is not null)
+                .Where(RolePermissionAttribute.IsGrantableEndpoint)
                 .SelectMany(e => (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [])
                     .Select(m => new PermissionRouteItem
                     {

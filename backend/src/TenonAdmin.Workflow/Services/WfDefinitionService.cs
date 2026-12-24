@@ -16,7 +16,7 @@ public class WfDefinitionService(
     IRepository<WfDefinitionVersion> versions,
     IEnumerable<IApproverProvider> approverProviders,
     TimeProvider timeProvider,
-    ICurrentUser? currentUser = null) : IWfDefinitionService
+    ICurrentUser? currentUser = null) : IWfDefinitionService, IWfPublishedDefinitionReader
 {
     /// <summary>未发布工作副本版本号;已发布快照从 1 起递增。</summary>
     public const int DraftVersion = 0;
@@ -275,6 +275,121 @@ public class WfDefinitionService(
             PublishTime = v.PublishTime,
             PublishUserId = v.PublishUserId,
         }).ToList();
+    }
+
+    /// <inheritdoc />
+    public virtual async Task<WfPublishedDefinitionOutput?> GetPublishedAsync(
+        long definitionId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (definitionId <= 0)
+            return null;
+
+        // 优先走默认 IOrgScoped + 软删过滤；仅在未命中时补充放行全局共享（CreateOrgId == null）或调用方本机构定义，严防跨机构越权读取。
+        var def = await definitions.AsQueryable()
+            .Where(d => d.Id == definitionId
+                        && d.Status == WfDefinitionStatus.Published
+                        && d.CurrentVersion >= 1)
+            .FirstAsync();
+        if (def is null)
+        {
+            var callerOrgId = currentUser?.OrgId is > 0 ? currentUser.OrgId : null;
+            var fallback = definitions.AsQueryable()
+                .ClearFilter<IOrgScoped>()
+                .Where(d => d.Id == definitionId
+                            && d.Status == WfDefinitionStatus.Published
+                            && d.CurrentVersion >= 1);
+            fallback = callerOrgId is { } orgId
+                ? fallback.Where(d => d.CreateOrgId == null || d.CreateOrgId == orgId)
+                : fallback.Where(d => d.CreateOrgId == null);
+            def = await fallback.FirstAsync();
+        }
+        return def is null ? null : await MapPublishedAsync(def, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public virtual async Task<WfPublishedDefinitionOutput?> GetPublishedByNameAsync(
+        string name,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var trimmed = name?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return null;
+
+        var inScope = await definitions.AsQueryable()
+            .Where(d => d.Name == trimmed
+                        && d.Status == WfDefinitionStatus.Published
+                        && d.CurrentVersion >= 1)
+            .ToListAsync();
+
+        var callerOrgId = currentUser?.OrgId is > 0 ? currentUser.OrgId : null;
+        var extraQuery = definitions.AsQueryable()
+            .ClearFilter<IOrgScoped>()
+            .Where(d => d.Name == trimmed
+                        && d.Status == WfDefinitionStatus.Published
+                        && d.CurrentVersion >= 1);
+        extraQuery = callerOrgId is { } orgId
+            ? extraQuery.Where(d => d.CreateOrgId == null || d.CreateOrgId == orgId)
+            : extraQuery.Where(d => d.CreateOrgId == null);
+        var extra = await extraQuery.ToListAsync();
+
+        var matches = inScope.Concat(extra).DistinctBy(d => d.Id).ToList();
+        if (matches.Count == 0)
+            return null;
+
+        WfDefinition target;
+        if (matches.Count == 1)
+        {
+            target = matches[0];
+        }
+        else if (callerOrgId is { } currentOrgId
+                 && matches.Where(d => d.CreateOrgId == currentOrgId).ToList() is [var orgMatch])
+        {
+            target = orgMatch;
+        }
+        else if (matches.Where(d => d.CreateOrgId == null).ToList() is [var sharedMatch])
+        {
+            target = sharedMatch;
+        }
+        else
+        {
+            throw WorkflowErrorCode.Exception(WorkflowErrorCode.DefinitionNameAmbiguous,
+                new Dictionary<string, object?> { ["name"] = trimmed });
+        }
+
+        return await MapPublishedAsync(target, cancellationToken);
+    }
+
+    /// <summary>加载定义当前已发布版本快照并投影为业务只读对象；版本或模型缺失时返回 <see langword="null"/>。</summary>
+    protected virtual async Task<WfPublishedDefinitionOutput?> MapPublishedAsync(
+        WfDefinition def,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var version = await versions.AsQueryable()
+            .Where(v => v.DefinitionId == def.Id && v.Version == def.CurrentVersion)
+            .FirstAsync();
+        if (version is null)
+            return null;
+
+        var model = WfModelJson.Deserialize(version.ModelJson);
+        if (model is null)
+            return null;
+
+        return new WfPublishedDefinitionOutput
+        {
+            DefinitionId = def.Id,
+            DefinitionVersionId = version.Id,
+            Name = def.Name,
+            Icon = def.Icon,
+            GroupName = def.GroupName,
+            Version = version.Version,
+            FormComponent = model.FormComponent,
+            CreateOrgId = def.CreateOrgId,
+            Model = model,
+        };
     }
 
     /// <summary>

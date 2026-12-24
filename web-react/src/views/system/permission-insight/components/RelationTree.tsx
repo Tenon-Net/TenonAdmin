@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Empty, Tag, Tooltip } from 'antd'
+import { Button, Empty, Tag } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { AppIcon } from '@/components/AppIcon'
+import { RelationModuleGrantBody } from './RelationModuleGrantBody'
+import { RelationUserPills } from './RelationUserPills'
 import {
   DataScopeType,
   type ApiId,
@@ -195,14 +197,6 @@ export function RelationTree({
     [menuTrace],
   )
 
-  const menuRoleTooltip = (menuId: ApiId) => {
-    const roles = userMenuSourceRoles.get(idKey(menuId)) ?? []
-    if (roles.length > 1) return t('permissionInsight.graph.sharedByRoles', { roles: roles.join('、') })
-    return t('permissionInsight.graph.soleRoleTip')
-  }
-
-  const sharedCount = (menuId: ApiId) => (userMenuSourceRoles.get(idKey(menuId)) ?? []).length
-
   if (!focus) {
     return (
       <div className="pi-empty-pad">
@@ -361,89 +355,12 @@ export function RelationTree({
                                     </span>
                                   </div>
 
-                                  {mod.directButtons.length > 0 && (
-                                    <div className="pi-pill-wrap">
-                                      {mod.directButtons.map((btn) => (
-                                        <Tooltip
-                                          key={idKey(btn.id)}
-                                          title={
-                                            <div>
-                                              <div className="pi-mono">{btn.permission || btn.title}</div>
-                                              <div>{menuRoleTooltip(btn.id)}</div>
-                                            </div>
-                                          }
-                                        >
-                                          <button
-                                            type="button"
-                                            className={`pi-leaf-pill${!btn.enabled ? ' disabled' : ''}`}
-                                            onClick={() => canInspectMenu && onSelectMenu(btn.id)}
-                                          >
-                                            <span>{btn.title}</span>
-                                            {!btn.enabled && (
-                                              <span className="pi-disabled-tag">
-                                                {t('permissionInsight.graph.disabled')}
-                                              </span>
-                                            )}
-                                            {sharedCount(btn.id) > 1 && (
-                                              <span className="pi-shared-mark">×{sharedCount(btn.id)}</span>
-                                            )}
-                                          </button>
-                                        </Tooltip>
-                                      ))}
-                                    </div>
-                                  )}
-
-                                  {mod.pages.map((page) => (
-                                    <div key={idKey(page.menu.id)} className="pi-leaf-page-row">
-                                      <button
-                                        type="button"
-                                        className={`pi-leaf-page-btn${!page.menu.enabled ? ' disabled' : ''}`}
-                                        onClick={() => canInspectMenu && onSelectMenu(page.menu.id)}
-                                      >
-                                        {page.menu.icon && <AppIcon icon={page.menu.icon} size={14} />}
-                                        <span>{page.menu.title}</span>
-                                        {!page.menu.enabled && (
-                                          <Tag variant="filled" color="error" style={{ marginInlineEnd: 0 }}>
-                                            {t('permissionInsight.graph.disabled')}
-                                          </Tag>
-                                        )}
-                                        {sharedCount(page.menu.id) > 1 && (
-                                          <span className="pi-shared-mark">×{sharedCount(page.menu.id)}</span>
-                                        )}
-                                      </button>
-                                      {page.buttons.length > 0 && (
-                                        <div className="pi-pill-wrap">
-                                          {page.buttons.map((btn) => (
-                                            <Tooltip
-                                              key={idKey(btn.id)}
-                                              title={
-                                                <div>
-                                                  <div className="pi-mono">{btn.permission || btn.title}</div>
-                                                  <div>{menuRoleTooltip(btn.id)}</div>
-                                                </div>
-                                              }
-                                            >
-                                              <button
-                                                type="button"
-                                                className={`pi-leaf-pill${btn.isHighSensitivity ? ' sensitive' : ''}${!btn.enabled ? ' disabled' : ''}`}
-                                                onClick={() => canInspectMenu && onSelectMenu(btn.id)}
-                                              >
-                                                <span>{btn.title}</span>
-                                                {!btn.enabled && (
-                                                  <span className="pi-disabled-tag">
-                                                    {t('permissionInsight.graph.disabled')}
-                                                  </span>
-                                                )}
-                                                {sharedCount(btn.id) > 1 && (
-                                                  <span className="pi-shared-mark">×{sharedCount(btn.id)}</span>
-                                                )}
-                                              </button>
-                                            </Tooltip>
-                                          ))}
-                                        </div>
-                                      )}
-                                    </div>
-                                  ))}
+                                  <RelationModuleGrantBody
+                                    module={mod}
+                                    canInspectMenu={canInspectMenu}
+                                    onSelectMenu={onSelectMenu}
+                                    sourceRolesByMenu={userMenuSourceRoles}
+                                  />
                                 </div>
                               </div>
                             ))
@@ -514,20 +431,11 @@ export function RelationTree({
                 {roleTrace.holders.length === 0 ? (
                   <div className="pi-empty-inline">{t('permissionInsight.graph.noHoldersNode')}</div>
                 ) : (
-                  <div className="pi-pill-wrap">
-                    {roleTrace.holders.map((u) => (
-                      <button
-                        key={idKey(u.id)}
-                        type="button"
-                        className={`pi-user-pill${!u.enabled ? ' disabled' : ''}`}
-                        onClick={() => canInspectUser && onSelectUser(u.id)}
-                      >
-                        <AppIcon icon="ph:user-circle-duotone" size={14} />
-                        <span>{u.name}</span>
-                        <span className="pi-pill-account">{u.account}</span>
-                      </button>
-                    ))}
-                  </div>
+                  <RelationUserPills
+                    users={roleTrace.holders}
+                    canInspectUser={canInspectUser}
+                    onSelectUser={onSelectUser}
+                  />
                 )}
                 {roleHolderTruncation.truncated && (
                   <div className="pi-footnote-inline">
@@ -563,60 +471,11 @@ export function RelationTree({
                       </button>
 
                       {open && (
-                        <>
-                          {mod.directButtons.length > 0 && (
-                            <div className="pi-pill-wrap">
-                              {mod.directButtons.map((btn) => (
-                                <button
-                                  key={idKey(btn.id)}
-                                  type="button"
-                                  className={`pi-leaf-pill${!btn.enabled ? ' disabled' : ''}`}
-                                  onClick={() => canInspectMenu && onSelectMenu(btn.id)}
-                                >
-                                  <span>{btn.title}</span>
-                                  {!btn.enabled && (
-                                    <span className="pi-disabled-tag">{t('permissionInsight.graph.disabled')}</span>
-                                  )}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-
-                          {mod.pages.map((page) => (
-                            <div key={idKey(page.menu.id)} className="pi-leaf-page-row">
-                              <button
-                                type="button"
-                                className={`pi-leaf-page-btn${!page.menu.enabled ? ' disabled' : ''}`}
-                                onClick={() => canInspectMenu && onSelectMenu(page.menu.id)}
-                              >
-                                {page.menu.icon && <AppIcon icon={page.menu.icon} size={14} />}
-                                <span>{page.menu.title}</span>
-                                {!page.menu.enabled && (
-                                  <Tag variant="filled" color="error" style={{ marginInlineEnd: 0 }}>
-                                    {t('permissionInsight.graph.disabled')}
-                                  </Tag>
-                                )}
-                              </button>
-                              {page.buttons.length > 0 && (
-                                <div className="pi-pill-wrap">
-                                  {page.buttons.map((btn) => (
-                                    <button
-                                      key={idKey(btn.id)}
-                                      type="button"
-                                      className={`pi-leaf-pill${btn.isHighSensitivity ? ' sensitive' : ''}${!btn.enabled ? ' disabled' : ''}`}
-                                      onClick={() => canInspectMenu && onSelectMenu(btn.id)}
-                                    >
-                                      <span>{btn.title}</span>
-                                      {!btn.enabled && (
-                                        <span className="pi-disabled-tag">{t('permissionInsight.graph.disabled')}</span>
-                                      )}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </>
+                        <RelationModuleGrantBody
+                          module={mod}
+                          canInspectMenu={canInspectMenu}
+                          onSelectMenu={onSelectMenu}
+                        />
                       )}
                     </div>
                   </div>
@@ -687,20 +546,12 @@ export function RelationTree({
                             {t('permissionInsight.graph.noHoldersNode')}
                           </div>
                         ) : (
-                          <div className="pi-holder-group-box">
-                            {role.holders.map((u) => (
-                              <button
-                                key={idKey(u.id)}
-                                type="button"
-                                className={`pi-user-pill${!u.enabled ? ' disabled' : ''}`}
-                                onClick={() => canInspectUser && onSelectUser(u.id)}
-                              >
-                                <AppIcon icon="ph:user-circle-duotone" size={14} />
-                                <span>{u.name}</span>
-                                <span className="pi-pill-account">{u.account}</span>
-                              </button>
-                            ))}
-                          </div>
+                          <RelationUserPills
+                            users={role.holders}
+                            canInspectUser={canInspectUser}
+                            onSelectUser={onSelectUser}
+                            boxed
+                          />
                         )}
                       </div>
                     </div>

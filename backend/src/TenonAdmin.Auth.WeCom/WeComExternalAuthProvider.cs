@@ -16,6 +16,7 @@ public class WeComExternalAuthProvider : IExternalAuthProvider
     private readonly WeComAuthOptions _options;
     private readonly HttpClient _http;
     private readonly ILogger<WeComExternalAuthProvider> _logger;
+    private readonly TimeProvider _time;
 
     // 企业 access_token 有额度且有效期 2h,不能每次登录都换 → 实例内缓存(每 DI 单例一份)
     private readonly SemaphoreSlim _tokenLock = new(1, 1);
@@ -25,11 +26,13 @@ public class WeComExternalAuthProvider : IExternalAuthProvider
     public WeComExternalAuthProvider(
         WeComAuthOptions options,
         HttpClient http,
-        ILogger<WeComExternalAuthProvider> logger)
+        ILogger<WeComExternalAuthProvider> logger,
+        TimeProvider? timeProvider = null)
     {
         _options = options;
         _http = http;
         _logger = logger;
+        _time = timeProvider ?? TimeProvider.System;
     }
 
     /// <inheritdoc />
@@ -101,11 +104,11 @@ public class WeComExternalAuthProvider : IExternalAuthProvider
     /// <summary>取企业 access_token(实例内缓存,提前 5 分钟过期刷新)。</summary>
     protected virtual async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
-        if (_cachedToken is not null && DateTimeOffset.UtcNow < _tokenExpiry) return _cachedToken;
+        if (_cachedToken is not null && _time.GetUtcNow() < _tokenExpiry) return _cachedToken;
         await _tokenLock.WaitAsync(cancellationToken);
         try
         {
-            if (_cachedToken is not null && DateTimeOffset.UtcNow < _tokenExpiry) return _cachedToken;
+            if (_cachedToken is not null && _time.GetUtcNow() < _tokenExpiry) return _cachedToken;
             // corpsecret 走 query 是企业微信 gettoken 的 GET API 契约;日志禁止完整 URL
             var url = $"https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid={Uri.EscapeDataString(_options.CorpId)}&corpsecret={Uri.EscapeDataString(_options.CorpSecret)}";
             using var doc = await GetJsonAsync(url, cancellationToken);
@@ -113,7 +116,7 @@ public class WeComExternalAuthProvider : IExternalAuthProvider
             EnsureOk(root, "gettoken");
             _cachedToken = root.GetProperty("access_token").GetString();
             var expiresIn = root.TryGetProperty("expires_in", out var e) ? e.GetInt32() : 7200;
-            _tokenExpiry = DateTimeOffset.UtcNow.AddSeconds(Math.Max(60, expiresIn - 300));
+            _tokenExpiry = _time.GetUtcNow().AddSeconds(Math.Max(60, expiresIn - 300));
             return _cachedToken!;
         }
         finally

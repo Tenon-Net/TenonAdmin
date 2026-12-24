@@ -75,3 +75,17 @@ public record WfDefinitionVersionOutput
     public DateTime? PublishTime { get; init; }
     public long? PublishUserId { get; init; }
 }
+
+/// <summary>面向业务发起方的已发布流程定义只读投影。</summary>
+public record WfPublishedDefinitionOutput
+{
+    public long DefinitionId { get; init; }
+    public long DefinitionVersionId { get; init; }
+    public string Name { get; init; } = "";
+    public string? Icon { get; init; }
+    public string? GroupName { get; init; }
+    public int Version { get; init; }
+    public string? FormComponent { get; init; }
+    public long? CreateOrgId { get; init; }
+    public WfModel Model { get; init; } = new();
+}

@@ -1427,6 +1427,7 @@ export default {
       48053: 'This workflow cannot be started from the approval center',
       48054: 'This workflow does not allow transfers',
       48055: 'This workflow does not allow delegation',
+      48056: 'Multiple published workflows share this name; specify a definition ID instead',
       49001: 'The integration credential is invalid or no longer active',
       49002: 'The integration app is not granted this endpoint',
       49003: 'The integration app has no binding for the data scope this endpoint declares',

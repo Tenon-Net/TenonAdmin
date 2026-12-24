@@ -18,7 +18,11 @@ import { useAuthStore } from '@/stores/auth'
 import { translateError } from '@/utils/error'
 import type { WfInstanceListItem, WfOutboxItem } from '@/types/workflow'
 import { normalizeWfId, wfInstanceDetailPath, type WfId } from '@/workflow/id'
-import { displayedInstanceStatusKey, displayedInstanceStatusTagType } from '@/workflow/statusLabels'
+import {
+  displayedInstanceStatusKey,
+  displayedInstanceStatusTagType,
+  workflowInstanceStatusOptions,
+} from '@/workflow/statusLabels'
 import WfAdminActionModal, { type WfAdminInterventionKind } from './WfAdminActionModal.vue'
 
 const { t } = useI18n()
@@ -202,13 +206,7 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
     title: () => t('common.status'),
     width: 110,
     search: true,
-    options: [
-      { label: () => t('workflow.status.running'), value: 1 },
-      { label: () => t('workflow.status.approved'), value: 2 },
-      { label: () => t('workflow.status.rejected'), value: 3 },
-      { label: () => t('workflow.status.cancelled'), value: 4 },
-      { label: () => t('workflow.status.terminated'), value: 5 },
-    ],
+    options: workflowInstanceStatusOptions(t),
     render: (r) =>
       h(NTag, { size: 'small', type: statusType(r), bordered: false }, () => statusLabel(r)),
   },

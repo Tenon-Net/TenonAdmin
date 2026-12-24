@@ -115,6 +115,7 @@ public record WfRuntimeAssigneeOutput
     public IReadOnlyList<string>? DisplayNames { get; init; }
 }
 
+/// <summary>运行期条件分支臂节点快照。</summary>
 public record WfRuntimeBranchArmOutput
 {
     public string Id { get; init; } = "";
@@ -123,6 +124,7 @@ public record WfRuntimeBranchArmOutput
     public WfRuntimeNodeOutput? Next { get; init; }
 }
 
+/// <summary>运行期并行分支臂节点快照。</summary>
 public record WfRuntimeParallelArmOutput
 {
     public string Id { get; init; } = "";
@@ -525,6 +527,7 @@ public record WfParallelArmOutput
 {
     public long ForkId { get; init; }
     public string ArmId { get; init; } = "";
+    public string? ArmName { get; init; }
     public long ParentTokenId { get; init; }
     public long? ChildTokenId { get; init; }
     public WfParallelArmStatus Status { get; init; }

@@ -13,12 +13,9 @@ import {
   NDescriptions,
   NDescriptionsItem,
   NDropdown,
-  NEmpty,
   NModal,
   NResult,
   NTag,
-  NTimeline,
-  NTimelineItem,
   useMessage,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
@@ -35,8 +32,6 @@ import type {
   WfHisTask,
   WfInstanceDetail,
   WfInstanceStatus,
-  WfParallelArm,
-  WfParallelFork,
   WfPastTask,
   WfTaskAction,
   WfTodoItem,
@@ -49,7 +44,6 @@ import {
   displayedInstanceStatusTagType,
   formatWorkflowDateTime,
   taskActionKey,
-  taskActionTagType,
 } from '@/workflow/statusLabels'
 import { canResubmitInstance } from '@/workflow/resubmit'
 import { mergeWfFormPermissions, observerHiddenFields } from '@/workflow/formRuntime'
@@ -58,6 +52,9 @@ import { ACTOR_STATUS, approvalRounds, countersignProgress, participantGroups, p
 import WfFormMount from '../components/WfFormMount.vue'
 import WfNodeTree from '../definition/components/WfNodeTree.vue'
 import WfApprovalProgress from './components/WfApprovalProgress.vue'
+import WfEventTimelineCard from './components/WfEventTimelineCard.vue'
+import WfInstanceTimelineCard from './components/WfInstanceTimelineCard.vue'
+import WfParallelForksCard from './components/WfParallelForksCard.vue'
 import WfTaskActionModal from './components/WfTaskActionModal.vue'
 import WfAdminActionModal, { type WfAdminInterventionKind } from '../monitor/WfAdminActionModal.vue'
 import type { WfInstanceActionKind } from './components/actionTypes'
@@ -65,7 +62,7 @@ import type { WfInstanceActionKind } from './components/actionTypes'
 const props = defineProps<{ id?: number | string }>()
 const emit = defineEmits<{ back: [] }>()
 
-const { t, te } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
@@ -396,61 +393,7 @@ function actionLabel(a: WfTaskAction | undefined): string {
   return t(`workflow.action.${taskActionKey(a)}`, String(a ?? ''))
 }
 
-const actionTagType = taskActionTagType
 const formatTime = formatWorkflowDateTime
-
-function parallelForkStatusLabel(status: WfParallelFork['status']): string {
-  const key: Record<number, string> = { 1: 'waiting', 2: 'joined', 3: 'cancelled' }
-  return t(`workflow.detail.parallel.${key[Number(status)] ?? 'unknown'}`)
-}
-
-function parallelArmStatusLabel(status: WfParallelArm['status']): string {
-  const key: Record<number, string> = { 1: 'active', 2: 'completed', 3: 'cancelled' }
-  return t(`workflow.detail.parallel.${key[Number(status)] ?? 'unknown'}`)
-}
-
-function parallelForkTagType(status: WfParallelFork['status']): 'default' | 'success' | 'warning' | 'info' {
-  if (Number(status) === 2) return 'success'
-  if (Number(status) === 3) return 'warning'
-  return 'info'
-}
-
-function parallelArmTagType(status: WfParallelArm['status']): 'default' | 'success' | 'warning' | 'info' {
-  if (Number(status) === 2) return 'success'
-  if (Number(status) === 3) return 'warning'
-  return 'info'
-}
-
-function commentCaption(action: WfTaskAction | undefined): string {
-  if (action === 4) return t('workflow.detail.returnReason')
-  if (action === 2) return t('workflow.detail.rejectReason')
-  if (action === 12 || action === 13 || action === 14) return t('workflow.detail.adminReason')
-  return t('workflow.detail.commentLabel')
-}
-
-function historyEventLabel(item: WfHistoryItem): string {
-  const key: Record<number, string> = {
-    1: 'instanceStarted',
-    2: 'instanceCompleted',
-    3: 'nodeEnter',
-    4: 'nodeLeave',
-    7: 'taskCreated',
-    8: 'taskCompleted',
-    12: 'resubmitted',
-    13: 'rejectRouted',
-    14: 'taskReturned',
-    17: 'parallelFork',
-    18: 'parallelArmCompleted',
-    19: 'parallelJoined',
-    20: 'parallelCancelled',
-    21: 'nobodyHandled',
-    22: 'adminForceTransferred',
-    23: 'adminSkipped',
-  }
-  return t(`workflow.detail.historyEvent.${key[Number(item.eventType)] ?? 'unknown'}`, {
-    type: item.eventType ?? '—',
-  })
-}
 
 function nodeTitle(nodeId?: string | null, nodeName?: string | null) {
   const named = nodeName?.trim()
@@ -467,37 +410,12 @@ function userFallback(id?: number | string | null, name?: string | null) {
   return t('workflow.detail.userFallback', { id })
 }
 
-function nobodySummary(item: WfHisTask): string {
-  const [action, reason] = String(item.comment ?? '').split('|')
-  const node = item.nodeName || item.nodeId || ''
-  const reasonKey = `workflow.detail.nobody.reason.${reason}`
-  const reasonText = reason && te(reasonKey) ? t(reasonKey) : t('workflow.detail.nobody.reason.noResolvedUsers')
-  const target = transferText(item) || t('workflow.detail.approvalProgress.system')
-  const actionText = action === 'autoPass'
-    ? t('workflow.detail.nobody.action.autoPass')
-    : action === 'transfer'
-      ? t('workflow.detail.nobody.action.transfer', { name: target })
-      : t('workflow.detail.nobody.action.block')
-  return t('workflow.detail.nobody.summary', { node, reason: reasonText, action: actionText })
-}
-
 function operatorText(item: WfHisTask) {
   if (Number(item.action) === 11) return t('workflow.detail.approvalProgress.system')
   const operator = userFallback(item.userId, item.operatorName)
   return item.isAutomatic
     ? t('workflow.detail.approvalProgress.automaticActor', { name: operator })
     : operator
-}
-
-function transferText(item: WfHisTask) {
-  if (item.transferToUserId == null) return ''
-  const named = (item as WfHisTask & { transferToUserName?: string | null }).transferToUserName
-  return userFallback(item.transferToUserId, named)
-}
-
-function signTargetText(item: WfHisTask) {
-  if (item.targetUserId == null) return ''
-  return userFallback(item.targetUserId)
 }
 
 type VarPair = { key: string; value: string }
@@ -576,14 +494,6 @@ function onBack() {
 
 function openAction(kind: WfInstanceActionKind) {
   actionModal.value?.open(kind)
-}
-
-function timelineType(item: WfHisTask): 'default' | 'success' | 'error' | 'info' | 'warning' {
-  const a = item.action
-  if (a === 1) return 'success'
-  if (a === 2) return 'error'
-  if (a === 3) return 'warning'
-  return 'info'
 }
 </script>
 
@@ -698,36 +608,7 @@ function timelineType(item: WfHisTask): 'default' | 'success' | 'error' | 'info'
         </div>
       </n-card>
 
-      <n-card
-        v-if="detail.parallelForks?.length"
-        size="small"
-        :bordered="false"
-        :title="t('workflow.detail.parallel.title')"
-        style="margin-top: 12px"
-      >
-        <div v-for="fork in detail.parallelForks" :key="fork.forkId" class="wf-fork">
-          <div class="wf-fork-heading">
-            <strong>{{ fork.nodeName || fork.nodeId || `#${fork.forkId}` }}</strong>
-            <n-tag size="small" :type="parallelForkTagType(fork.status)" :bordered="false">
-              {{ parallelForkStatusLabel(fork.status) }}
-            </n-tag>
-            <span class="wf-meta">
-              {{ t('workflow.detail.parallel.join', { count: fork.pendingArmCount ?? 0 }) }}
-            </span>
-          </div>
-          <div v-for="arm in fork.arms" :key="`${fork.forkId}-${arm.armId}`" class="wf-arm">
-            <span class="wf-arm-name">{{ arm.armId }}</span>
-            <n-tag size="small" :type="parallelArmTagType(arm.status)" :bordered="false">
-              {{ parallelArmStatusLabel(arm.status) }}
-            </n-tag>
-            <span v-if="arm.currentNodeId" class="wf-meta">
-              {{ arm.currentNodeName || arm.currentNodeId }}
-            </span>
-            <span v-else class="wf-meta">{{ t('workflow.detail.parallel.emptyArm') }}</span>
-            <span v-if="arm.reason" class="wf-meta">{{ arm.reason }}</span>
-          </div>
-        </div>
-      </n-card>
+      <WfParallelForksCard v-if="detail.parallelForks?.length" :forks="detail.parallelForks" :model="replayModel" />
 
       <n-card
         v-if="formMountPath || formSchema"
@@ -751,61 +632,15 @@ function timelineType(item: WfHisTask): 'default' | 'success' | 'error' | 'info'
         />
       </n-card>
 
-      <n-card size="small" :bordered="false" :title="t('workflow.detail.timeline')" style="margin-top: 12px">
-        <n-timeline v-if="detail.hisTasks?.length">
-          <n-timeline-item
-            v-for="item in detail.hisTasks"
-            :key="item.id"
-            :type="timelineType(item)"
-            :title="nodeTitle(item.nodeId, item.nodeName)"
-            :time="formatTime(item.createTime)"
-          >
-            <div class="wf-rec">
-              <div class="wf-rec-meta">
-                <span v-if="operatorText(item)" class="wf-rec-who">{{ operatorText(item) }}</span>
-                <n-tag size="small" :type="actionTagType(item.action)" :bordered="false">
-                  {{ actionLabel(item.action) }}
-                </n-tag>
-              </div>
-              <blockquote v-if="Number(item.action) === 11" class="wf-comment">
-                {{ nobodySummary(item) }}
-              </blockquote>
-              <blockquote v-else-if="item.comment" class="wf-comment">
-                <span class="wf-comment-label">{{ commentCaption(item.action) }}</span>
-                {{ item.comment }}
-              </blockquote>
-              <div v-if="Number(item.action) !== 11 && transferText(item)" class="wf-meta">
-                {{ t('workflow.detail.transferTo', { name: transferText(item) }) }}
-              </div>
-              <div v-if="signTargetText(item)" class="wf-meta">
-                {{ t('workflow.detail.signTarget', { name: signTargetText(item) }) }}
-              </div>
-            </div>
-          </n-timeline-item>
-        </n-timeline>
-        <n-empty v-else :description="t('workflow.detail.noHistory')" size="small" />
-      </n-card>
+      <WfInstanceTimelineCard
+        :his-tasks="detail.hisTasks ?? []"
+        :resolve-node-title="nodeTitle"
+      />
 
-      <n-card size="small" :bordered="false" style="margin-top: 12px">
-        <details class="wf-event-details">
-          <summary>{{ t('workflow.detail.eventTimeline') }}</summary>
-          <n-timeline v-if="history.length" style="margin-top: 12px">
-            <n-timeline-item
-              v-for="item in history"
-              :key="item.id"
-              :title="historyEventLabel(item)"
-              :time="formatTime(item.createTime)"
-            >
-              <div class="wf-meta">
-                #{{ item.sequence || '—' }} · {{ t('workflow.detail.parallel.token') }} #{{ item.tokenId ?? '—' }}
-                · NodeVisit #{{ item.nodeVisitId ?? '—' }}
-                <span v-if="item.nodeId"> · {{ nodeTitle(item.nodeId) }}</span>
-              </div>
-            </n-timeline-item>
-          </n-timeline>
-          <n-empty v-else :description="t('workflow.detail.noEventHistory')" size="small" />
-        </details>
-      </n-card>
+      <WfEventTimelineCard
+        :history="history"
+        :resolve-node-title="nodeTitle"
+      />
     </template>
 
     <n-modal
@@ -869,69 +704,8 @@ function timelineType(item: WfHisTask): 'default' | 'success' | 'error' | 'info'
   color: var(--color-text-primary);
   word-break: break-all;
 }
-.wf-rec-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.wf-rec-who {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-}
-.wf-comment {
-  margin: 8px 0 0;
-  padding: 8px 10px;
-  border-left: 3px solid var(--color-border-strong);
-  background: var(--color-fill);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-}
-.wf-comment-label {
-  display: block;
-  margin-bottom: 4px;
-  color: var(--color-text-tertiary);
-  font-size: var(--font-size-xs);
-}
-.wf-meta {
-  margin-top: 6px;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
 .wf-replay {
   overflow: auto;
-}
-.wf-fork {
-  display: grid;
-  gap: 8px;
-}
-.wf-arm {
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--color-fill);
-  font-size: var(--font-size-sm);
-}
-.wf-fork + .wf-fork {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--color-border);
-}
-.wf-fork-heading,
-.wf-arm {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.wf-arm-name {
-  min-width: 96px;
-  color: var(--color-text-primary);
-}
-.wf-event-details > summary {
-  cursor: pointer;
-  color: var(--color-text-secondary);
-  font-weight: 600;
 }
 @media (max-width: 640px) {
   :deep(.n-descriptions-table-row) {

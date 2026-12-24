@@ -166,6 +166,47 @@ public class WfParallelRuntimeTests
     }
 
     [Fact]
+    public async Task Instance_detail_projects_trimmed_parallel_arm_names_and_null_when_blank()
+    {
+        using var factory = new WorkflowAppFactory();
+        _ = factory.CreateClient();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ISqlSugarClient>();
+        var engine = scope.ServiceProvider.GetRequiredService<IWorkflowEngine>();
+        var service = scope.ServiceProvider.GetRequiredService<IWfInstanceService>();
+        var model = new WfModel
+        {
+            Root = new WfNode
+            {
+                Id = "start",
+                Type = WfNodeType.Start,
+                Next = new WfNode
+                {
+                    Id = "parallel",
+                    Type = WfNodeType.Parallel,
+                    ParallelArms =
+                    [
+                        new WfParallelArmDefinition { Id = "arm_mixing_mgr", Name = "  搅拌主管审批  ", Next = ApprovalNode("approval-mixing") },
+                        new WfParallelArmDefinition { Id = "arm_unnamed", Name = "   ", Next = ApprovalNode("approval-unnamed") },
+                    ],
+                },
+            },
+        };
+        var version = await InsertVersionAsync(db, model);
+        var started = await engine.ExecuteAsync(new StartInstanceCmd
+        {
+            DefinitionVersionId = version.Id,
+            StarterUserId = 1,
+            StarterOrgId = 1,
+        });
+
+        var detail = await service.GetAsync(started.InstanceId, 1);
+        var fork = Assert.Single(detail.ParallelForks);
+        Assert.Equal("搅拌主管审批", Assert.Single(fork.Arms, arm => arm.ArmId == "arm_mixing_mgr").ArmName);
+        Assert.Null(Assert.Single(fork.Arms, arm => arm.ArmId == "arm_unnamed").ArmName);
+    }
+
+    [Fact]
     public async Task Concurrent_arm_completion_retries_the_loser_and_joins_once()
     {
         using var factory = new WorkflowAppFactory();

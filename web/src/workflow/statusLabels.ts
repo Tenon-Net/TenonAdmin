@@ -73,3 +73,14 @@ export function approvalProgressActionTagType(action: WfTaskAction | undefined):
 export function formatWorkflowDateTime(value?: string | null, precision: 'minute' | 'second' = 'second'): string {
   return value ? value.replace('T', ' ').slice(0, precision === 'minute' ? 16 : 19) : '—'
 }
+
+/** 流程实例列表共用的状态筛选选项（「我发起的」与「流程监控」复用）。 */
+export function workflowInstanceStatusOptions(t: (key: string) => string) {
+  return [
+    { label: () => t('workflow.status.running'), value: 1 },
+    { label: () => t('workflow.status.approved'), value: 2 },
+    { label: () => t('workflow.status.rejected'), value: 3 },
+    { label: () => t('workflow.status.cancelled'), value: 4 },
+    { label: () => t('workflow.status.terminated'), value: 5 },
+  ]
+}

@@ -8,25 +8,37 @@ namespace TenonAdmin.Mcp;
 
 /// <summary>只接受本次审批的客户端标签和工具清单，用户与会话来自后台认证。</summary>
 public sealed record McpIssueInput(string ClientName, string[] Tools);
+
+/// <summary>可向 MCP 客户端授予的工具元数据。</summary>
 public sealed record McpToolInfo(string Name, string Description, bool RequiresSession);
+
+/// <summary>已签发的 MCP 授权记录摘要。</summary>
 public sealed record McpGrantInfo(long Id, string ClientName, string[] Tools, bool SessionBound, DateTime ExpiresAt,
     DateTime? LastUsedAt, DateTime CreatedAt, string Kind, bool Active)
 {
     /// <summary>未撤销且未到期的授权均可主动撤销，包含因当前策略或会话检查而暂不可用的授权。</summary>
     public bool Revocable { get; init; } = Active;
 }
+
+/// <summary>新签发的 MCP 授权凭据及其元数据（明文令牌仅在签发当次返回）。</summary>
 public sealed record McpIssuedGrant(string Token, McpGrantInfo Grant);
+
+/// <summary>当前用户的 MCP 授权概览（可用工具、已签发授权与策略参数）。</summary>
 public sealed record McpOverview(McpToolInfo[] Tools, McpGrantInfo[] Grants, bool RequireSession,
     int TokenHours, int BoundHours, string ResourceUrl, bool OAuthEnabled);
 
 /// <summary>后台管理与授权服务器的用户批准入口。</summary>
 public interface IMcpGrantService
 {
+    /// <summary>查询当前用户的 MCP 工具清单、授权记录及服务端策略概览。</summary>
     Task<McpOverview> OverviewAsync(string resourceUrl, CancellationToken ct);
+    /// <summary>在当前用户会话内直接签发个人访问令牌式 MCP 授权。</summary>
     Task<McpIssuedGrant> IssueAsync(McpIssueInput input, CancellationToken ct);
     /// <summary>授权服务器在验证客户端和用户同意后调用，返回的授权 ID 用于访问令牌的 mcp_grant_id。</summary>
     Task<McpGrantInfo> ApproveOAuthAsync(string clientId, McpIssueInput input, CancellationToken ct);
+    /// <summary>列出指定用户当前的 MCP 授权记录。</summary>
     Task<McpGrantInfo[]> ListAsync(long userId);
+    /// <summary>撤销指定用户的单条（传入 <paramref name="id"/>）或全部 MCP 授权。</summary>
     Task RevokeAsync(long userId, long? id);
 }
 

@@ -44,7 +44,8 @@ public static class WeComSetup
             return new WeComExternalAuthProvider(
                 sp.GetRequiredService<WeComAuthOptions>(),
                 http,
-                sp.GetRequiredService<ILogger<WeComExternalAuthProvider>>());
+                sp.GetRequiredService<ILogger<WeComExternalAuthProvider>>(),
+                sp.GetService<TimeProvider>());
         }));
         return services;
     }

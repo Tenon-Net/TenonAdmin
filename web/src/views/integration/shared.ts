@@ -1,5 +1,6 @@
 // 第三方接入管理页共用:按钮权限码(= 后端规范化路由,路由参数名小写)、时间格式化、枚举文案、深链参数、状态语义色。
 import type { LocationQuery } from 'vue-router'
+import { copyToClipboard } from '@/utils/clipboard'
 import {
   CredentialStatus,
   DeliveryActions,
@@ -49,32 +50,7 @@ export const ATTENTION_STATUSES = [
 ] as const
 
 /** 剪贴板写入(优先 Clipboard API,非 HTTPS 或无权限时回退隐藏 textarea + execCommand)。 */
-export async function copyText(text: string): Promise<boolean> {
-  if (!text) return false
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch {
-    // 非安全上下文或权限被拒时走降级分支
-  }
-  if (typeof document === 'undefined') return false
-  const ta = document.createElement('textarea')
-  ta.value = text
-  ta.setAttribute('readonly', '')
-  ta.style.position = 'fixed'
-  ta.style.opacity = '0'
-  document.body.appendChild(ta)
-  ta.select()
-  try {
-    return document.execCommand('copy')
-  } catch {
-    return false
-  } finally {
-    document.body.removeChild(ta)
-  }
-}
+export const copyText = copyToClipboard
 
 /** 计算授权列表的排序快照(保留原始权限含 stale,确保直接点保存可清理失效授权)。 */
 export function snapshotPermissionList(permissions: readonly string[]): string {

@@ -48,12 +48,14 @@ public record WfDelegationRuleInput
     public string? RequestId { get; init; }
 }
 
+/// <summary>工作流委托规则分页查询入参。</summary>
 public record WfDelegationRulePageInput : PageInputBase
 {
     public long? OriginalUserId { get; init; }
     public bool? Enabled { get; init; }
 }
 
+/// <summary>工作流委托规则展示项。</summary>
 public record WfDelegationRuleOutput
 {
     public long Id { get; init; }

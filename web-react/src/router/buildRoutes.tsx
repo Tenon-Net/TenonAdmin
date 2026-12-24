@@ -4,6 +4,9 @@ import { menuToRouteDescriptors, type RouteDescriptor } from './menuRoutes'
 import IframeView from '@/views/embed/iframe'
 import type { MenuNode } from '@/types/menu'
 import { MissingRoute } from './MissingRoute'
+import { viewGlob, type ViewGlob, type ViewModule } from './viewGlob'
+
+export type { ViewGlob }
 
 /**
  * 描述符 → react-router `RouteObject`。决策(哪些节点、建成什么)在 `menuRoutes.ts`,这里只做机械落地:
@@ -33,22 +36,8 @@ export interface RouteHandle {
 // 这几类若留在 glob 里,既会同时被静态 + 动态 import 而**永远无法 code-split**(build 告警的来源),
 // 又会让管理员在下拉里选到一个坏页(embed/iframe 无 src、_placeholder 占位、login/module 是壳)。
 // **加静态路由页时都要同步排进来**,否则这个冲突会复发。
-type ViewModule = { default: ComponentType }
-export type ViewGlob = Record<string, () => Promise<ViewModule>>
 const lazyComponents = new WeakMap<() => Promise<ViewModule>, LazyExoticComponent<ComponentType>>()
-const views = import.meta.glob<ViewModule>([
-  '/src/views/**/*.tsx',
-  '!/src/views/**/*.spec.tsx',
-  '!/src/views/**/components/**',
-  '!/src/views/login/**',
-  '!/src/views/module/**',
-  '!/src/views/oauth/**',
-  '!/src/views/error/**',
-  '!/src/views/embed/**',
-  '!/src/views/personal/**',
-  '!/src/views/_placeholder/**',
-  '!/src/views/**/detail.tsx',
-]) as ViewGlob
+const views = viewGlob
 
 // 上面 glob 已排除的目录前缀 —— `viewKeysFrom` 也照它过滤,好让**注入假表**的测试与真实 glob 结论一致
 // (假表不经 glob 的负模式,只能靠这里的显式过滤把内部组件挡在下拉外)。

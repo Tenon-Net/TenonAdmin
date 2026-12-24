@@ -176,7 +176,7 @@ public class FileGcService(
         // 删的行没有这个戳,回退到 CreateTime,否则它们永远收不掉。
         var deleted = await files.AsQueryable()
             .ClearFilter<ISoftDelete>()
-            .Where(f => f.IsDelete)
+            .Where(f => f.IsDelete == true)
             .ToListAsync();
 
         var cutoff = time.GetLocalNow().DateTime.AddDays(-options.GcRetentionDays);

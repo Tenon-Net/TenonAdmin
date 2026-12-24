@@ -344,6 +344,7 @@ describe('workflow instance detail variables', () => {
           {
             forkId: 7,
             armId: 'arm-a',
+            armName: '财务会签',
             parentTokenId: 10,
             childTokenId: 11,
             status: 1,
@@ -360,15 +361,46 @@ describe('workflow instance detail variables', () => {
             childTokenStatus: 2,
             reason: 'completed',
           },
+          {
+            forkId: 7,
+            armId: 'arm-c',
+            parentTokenId: 10,
+            childTokenId: 13,
+            status: 2,
+            childTokenStatus: 2,
+          },
         ],
       }],
-      model: { version: 1, root: { id: 'start', type: 'start', name: '开始', next: null } },
+      model: {
+        version: 1,
+        root: {
+          id: 'start',
+          type: 'start',
+          name: '开始',
+          next: {
+            id: 'parallel',
+            type: 'parallel',
+            name: '并行会签',
+            parallelArms: [
+              { id: 'arm-a', name: '模型旧名', next: null },
+              { id: 'arm-b', name: '法务会签', next: null },
+              { id: 'arm-c', name: '', next: null },
+            ],
+            next: null,
+          },
+        },
+      },
       hisTasks: [],
     })
 
     expect(host.textContent).toContain('并行分支')
     expect(host.textContent).toContain('并行会签')
-    expect(host.textContent).toContain('arm-a')
+    expect(host.textContent).toContain('财务会签')
+    expect(host.textContent).not.toContain('arm-a')
+    expect(host.textContent).not.toContain('模型旧名')
+    expect(host.textContent).toContain('法务会签')
+    expect(host.textContent).not.toContain('arm-b')
+    expect(host.textContent).toContain('arm-c')
     expect(host.textContent).toContain('臂 A')
     expect(host.textContent).toContain('等待汇合')
     expect(host.textContent).not.toContain('Token #11')

@@ -1,3 +1,7 @@
+/**
+ * 应用模块初始化与切换组合函数：
+ * 负责登录后拉取模块列表/权限码/用户档案、重建动态路由，并在切应用时清理旧应用页签。
+ */
 import { useAuthStore } from '@/stores/auth'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
