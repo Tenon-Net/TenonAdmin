@@ -3,12 +3,27 @@
 import { NCard, NTag } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import type { WfParallelArm, WfParallelFork } from '@/types/workflow'
+import { findNode } from '@/workflow/model'
+import type { WfModel } from '@/workflow/schema'
 
-defineProps<{
+const props = defineProps<{
   forks: WfParallelFork[]
+  model?: WfModel | null
 }>()
 
 const { t } = useI18n()
+
+function armLabel(fork: WfParallelFork, arm: WfParallelArm): string {
+  const projected = arm.armName?.trim()
+  if (projected) return projected
+  if (props.model && fork.nodeId) {
+    const modelName = findNode(props.model.root, fork.nodeId)
+      ?.parallelArms?.find((item) => item.id === arm.armId)
+      ?.name?.trim()
+    if (modelName) return modelName
+  }
+  return arm.armId || ''
+}
 
 function parallelForkStatusLabel(status: WfParallelFork['status']): string {
   const key: Record<number, string> = { 1: 'waiting', 2: 'joined', 3: 'cancelled' }
@@ -45,7 +60,7 @@ function parallelTagType(status: WfParallelFork['status'] | WfParallelArm['statu
         </span>
       </div>
       <div v-for="arm in fork.arms" :key="`${fork.forkId}-${arm.armId}`" class="wf-arm">
-        <span class="wf-arm-name">{{ arm.armId }}</span>
+        <span class="wf-arm-name">{{ armLabel(fork, arm) }}</span>
         <n-tag size="small" :type="parallelTagType(arm.status)" :bordered="false">
           {{ parallelArmStatusLabel(arm.status) }}
         </n-tag>
@@ -87,7 +102,6 @@ function parallelTagType(status: WfParallelFork['status'] | WfParallelArm['statu
   color: var(--color-text-primary);
 }
 .wf-meta {
-  margin-top: 6px;
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }

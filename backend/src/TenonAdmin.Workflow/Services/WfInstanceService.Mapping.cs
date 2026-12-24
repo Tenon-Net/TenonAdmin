@@ -473,6 +473,10 @@ public partial class WfInstanceService
                 var activeArmCount = rows.Count(row => row.Status == WfParallelArmStatus.Active);
                 var nodeId = forkNodeIds.GetValueOrDefault(group.Key);
                 var node = nodeId is null ? null : index?.Find(nodeId);
+                var armNames = node?.ParallelArms?
+                    .Where(arm => !string.IsNullOrWhiteSpace(arm.Id) && !string.IsNullOrWhiteSpace(arm.Name))
+                    .GroupBy(arm => arm.Id, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.First().Name.Trim(), StringComparer.Ordinal);
                 return new WfParallelForkOutput
                 {
                     ForkId = group.Key,
@@ -503,6 +507,7 @@ public partial class WfInstanceService
                         {
                             ForkId = row.ForkId,
                             ArmId = row.ArmId,
+                            ArmName = armNames?.GetValueOrDefault(row.ArmId),
                             ParentTokenId = row.ParentTokenId,
                             ChildTokenId = row.ChildTokenId,
                             Status = row.Status,

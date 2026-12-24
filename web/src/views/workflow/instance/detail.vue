@@ -596,7 +596,7 @@ function openAction(kind: WfInstanceActionKind) {
         </div>
       </n-card>
 
-      <WfParallelForksCard v-if="detail.parallelForks?.length" :forks="detail.parallelForks" />
+      <WfParallelForksCard v-if="detail.parallelForks?.length" :forks="detail.parallelForks" :model="replayModel" />
 
       <n-card
         v-if="formMountPath || formSchema"

@@ -473,7 +473,7 @@ export default function WfInstanceDetailPage() {
             </Card>
           ) : null}
 
-          <WfParallelForksCard forks={forks} />
+          <WfParallelForksCard forks={forks} model={replayModel} />
 
           {formMountPath || formSchema ? (
             <Card size="small" title={t('workflow.detail.form')}>

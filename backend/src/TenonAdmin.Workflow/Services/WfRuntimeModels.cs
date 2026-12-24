@@ -513,6 +513,7 @@ public record WfParallelArmOutput
 {
     public long ForkId { get; init; }
     public string ArmId { get; init; } = "";
+    public string? ArmName { get; init; }
     public long ParentTokenId { get; init; }
     public long? ChildTokenId { get; init; }
     public WfParallelArmStatus Status { get; init; }

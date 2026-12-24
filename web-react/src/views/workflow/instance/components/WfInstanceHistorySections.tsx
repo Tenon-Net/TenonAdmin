@@ -1,6 +1,8 @@
 import { Card, Collapse, Empty, List, Space, Tag, Timeline, Typography } from 'antd'
 import { useTranslation } from 'react-i18next'
-import type { WfHistoryItem, WfHisTask, WfParallelFork } from '@/types/workflow'
+import type { WfHistoryItem, WfHisTask, WfParallelArm, WfParallelFork } from '@/types/workflow'
+import { findNode } from '@/workflow/model'
+import type { WfModel } from '@/workflow/schema'
 import { formatDateTime, normalizeTaskAction, taskActionColor } from '@/workflow/statusLabels'
 
 /** 并行分叉状态 1 等待汇合 / 2 已汇合 / 3 已取消。 */
@@ -46,9 +48,21 @@ const HISTORY_EVENT: Record<number, string> = {
 }
 
 /** 流程实例详情中的并行分支状态卡片。 */
-export function WfParallelForksCard({ forks }: { forks: WfParallelFork[] }) {
+export function WfParallelForksCard({ forks, model }: { forks: WfParallelFork[]; model?: WfModel | null }) {
   const { t } = useTranslation()
   if (forks.length === 0) return null
+
+  const armLabel = (fork: WfParallelFork, arm: WfParallelArm): string => {
+    const projected = arm.armName?.trim()
+    if (projected) return projected
+    if (model && fork.nodeId) {
+      const modelName = findNode(model.root, fork.nodeId)
+        ?.parallelArms?.find((item) => item.id === arm.armId)
+        ?.name?.trim()
+      if (modelName) return modelName
+    }
+    return arm.armId || ''
+  }
 
   return (
     <Card size="small" title={t('workflow.detail.parallel.title')}>
@@ -75,7 +89,7 @@ export function WfParallelForksCard({ forks }: { forks: WfParallelFork[] }) {
                   return (
                     <List.Item>
                       <Space size={8} wrap>
-                        <span>{arm.armId}</span>
+                        <span>{armLabel(fork, arm)}</span>
                         <Tag color={armStatus?.color ?? 'default'}>
                           {t(`workflow.detail.parallel.${armStatus?.key ?? 'unknown'}`)}
                         </Tag>
