@@ -59,4 +59,23 @@ public class WfAdminInterventionService(IWorkflowEngine engine) : IWfAdminInterv
                 RequestId = requestId,
             },
             cancellationToken);
+
+    /// <inheritdoc />
+    public virtual Task<WfEngineResult> ForceReturnAsync(
+        long instanceId,
+        long adminUserId,
+        string? reason,
+        string? targetNodeId = null,
+        string? requestId = null,
+        CancellationToken cancellationToken = default) =>
+        engine.ExecuteAsync(
+            new AdminForceReturnCmd
+            {
+                InstanceId = instanceId,
+                AdminUserId = adminUserId,
+                TargetNodeId = targetNodeId,
+                Reason = reason,
+                RequestId = requestId,
+            },
+            cancellationToken);
 }

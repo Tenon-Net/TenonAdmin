@@ -254,7 +254,7 @@ public class HttpWorkflowOutboxTransport(HttpClient http) : IWfOutboxTransport
 | 3 | `returnedToStarter = false`、`status = 1`、`blockedNodeIds` 非空、`hasPendingTask = false` | 完全阻断：当前没有任何可办理的待办，需管理员介入 | 已阻断 |
 | 4 | 不符合前三项 | 直接按 `status` 展示（`1` 运行中、`2` 通过、`3` 拒绝、`4` 撤销、`5` 终止） | 审批中 / 已通过等 |
 
-因为 `blockedNodeIds` 也包含正在等待异步执行的 Webhook 或 AI 决策节点，不能仅凭它非空就直接断定是审批人配置缺失。确认节点无法自动恢复时，管理员可在「流程监控」页面执行强制转办、跳过节点或终止实例。
+因为 `blockedNodeIds` 也包含正在等待异步执行的 Webhook 或 AI 决策节点，不能仅凭它非空就直接断定是审批人配置缺失。确认节点无法自动恢复或需要发起人修改重提时，管理员可在「流程监控」或实例详情页执行强制转办、跳过节点、强制退回或终止实例（已处于「退回发起人」等待重提态的实例仅允许终止）。
 
 ### 监控筛选与当前边界
 

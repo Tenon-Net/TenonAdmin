@@ -41,6 +41,13 @@ const adminPerm: Record<WfAdminInterventionKind, string> = {
   transfer: 'POST:/api/v1/workflow/instance/force-transfer',
   terminate: 'POST:/api/v1/workflow/instance/terminate',
   skip: 'POST:/api/v1/workflow/instance/skip',
+  forceReturn: 'POST:/api/v1/workflow/instance/force-return',
+}
+
+function adminActionLabel(kind: WfAdminInterventionKind): string {
+  if (kind === 'transfer') return t('workflow.monitor.forceTransfer')
+  if (kind === 'forceReturn') return t('workflow.monitor.forceReturn')
+  return t(`workflow.monitor.${kind}`)
 }
 
 function isRunning(r: WfInstanceListItem) {
@@ -213,12 +220,15 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
     fixed: 'right',
     hideInSetting: true,
     render: (r) => {
+      const allowedKinds: WfAdminInterventionKind[] = r.returnedToStarter
+        ? ['terminate']
+        : ['transfer', 'skip', 'forceReturn', 'terminate']
       const adminOptions = isRunning(r)
-        ? (['transfer', 'skip', 'terminate'] as WfAdminInterventionKind[])
+        ? allowedKinds
             .filter((kind) => authStore.hasPerm(adminPerm[kind]))
             .map((kind) => ({
               key: kind,
-              label: t(`workflow.monitor.${kind === 'transfer' ? 'forceTransfer' : kind}`),
+              label: adminActionLabel(kind),
             }))
         : []
 

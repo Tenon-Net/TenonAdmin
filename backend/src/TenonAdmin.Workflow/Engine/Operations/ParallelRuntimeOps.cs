@@ -592,4 +592,179 @@ internal static class ParallelControlOps
         parent.Version++;
         ctx.Token = parent;
     }
+
+    internal static async Task CancelActiveExecutionsAsync(
+        WfExecutionContext ctx,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var executionNowUtc = ctx.TimeProvider.GetUtcNow().UtcDateTime;
+        string? noOwner = null;
+        DateTime? noLease = null;
+        DateTime? noRetry = null;
+
+        await ctx.Db.Updateable<WfNodeExecution>()
+            .SetColumns(execution => new WfNodeExecution
+            {
+                Status = WfNodeExecutionStatus.Cancelled,
+                Fence = execution.Fence + 1,
+                LeaseOwner = noOwner,
+                LeaseExpiresAtUtc = noLease,
+                NextRetryAtUtc = noRetry,
+                CompletedTimeUtc = executionNowUtc,
+            })
+            .Where(execution => execution.InstanceId == ctx.Instance.Id
+                                && (execution.Status == WfNodeExecutionStatus.Pending
+                                    || execution.Status == WfNodeExecutionStatus.RetryScheduled
+                                    || execution.Status == WfNodeExecutionStatus.Running))
+            .ExecuteCommandAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// 管理员强制退回时收口整实例运行态:取消全部活跃并行臂、关闭全部开放待办、取消全部非根 token,
+    /// 并通过版本 CAS 将唯一根 token 回退到 <paramref name="returnTargetNodeId"/>(<see cref="WfTokenStatus.Active"/>)。
+    /// 活跃自动节点执行由调用方先按 <c>execution → instance</c> 锁序失效。
+    /// </summary>
+    internal static async Task ForceReturnInstanceRuntimeAsync(
+        WfExecutionContext ctx,
+        string returnTargetNodeId,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var tokens = ctx.CancelTokenSnapshot is { Count: > 0 } snapshot
+            ? snapshot
+            : await ctx.Db.Queryable<WfToken>()
+                .Where(token => token.InstanceId == ctx.Instance.Id
+                                && (token.Status == WfTokenStatus.Active
+                                    || token.Status == WfTokenStatus.WaitingJoin))
+                .ToListAsync(cancellationToken);
+        var rootToken = tokens.FirstOrDefault(token => token.ParentTokenId is null)
+                        ?? throw WorkflowErrorCode.Exception(WorkflowErrorCode.TokenNotFound);
+
+        var parentById = tokens.ToDictionary(token => token.Id);
+        var tokenIds = tokens.Select(token => token.Id).ToList();
+        var arms = await ctx.Db.Queryable<WfParallelArm>()
+            .Where(arm => tokenIds.Contains(arm.ParentTokenId)
+                          && arm.Status == WfParallelArmStatus.Active)
+            .ToListAsync(cancellationToken);
+
+        var localNow = ctx.TimeProvider.GetLocalNow().DateTime;
+
+        foreach (var arm in arms)
+        {
+            var updated = await ctx.Db.Updateable<WfParallelArm>()
+                .SetColumns(row => new WfParallelArm
+                {
+                    Status = WfParallelArmStatus.Cancelled,
+                    Version = row.Version + 1,
+                    Reason = reason,
+                })
+                .Where(row => row.ForkId == arm.ForkId
+                              && row.ArmId == arm.ArmId
+                              && row.Status == WfParallelArmStatus.Active
+                              && row.Version == arm.Version)
+                .ExecuteCommandAsync(cancellationToken);
+            if (updated != 1)
+                ForkParallelOp.ThrowConflict("parallelArmVersionConflict", arm.ParentTokenId);
+
+            if (parentById.TryGetValue(arm.ParentTokenId, out var parent))
+            {
+                ctx.Token = parent;
+                await ctx.AppendHistoryAsync(
+                    WfHistoryEventType.ParallelCancelled,
+                    parent.NodeId,
+                    new
+                    {
+                        eventName = "cancel",
+                        arm.ForkId,
+                        arm.ArmId,
+                        parentTokenId = arm.ParentTokenId,
+                        childTokenId = arm.ChildTokenId,
+                        arm.ParentNodeVisitId,
+                        arm.ChildEntryNodeVisitId,
+                        status = WfParallelArmStatus.Cancelled.ToString(),
+                        reason,
+                    },
+                    cancellationToken);
+            }
+        }
+
+        var taskIds = await ctx.Db.Queryable<WfTask>()
+            .Where(task => task.InstanceId == ctx.Instance.Id)
+            .Select(task => task.Id)
+            .ToListAsync(cancellationToken);
+        if (taskIds.Count > 0)
+        {
+            var actorIds = await ctx.Db.Queryable<WfTaskActor>()
+                .Where(actor => taskIds.Contains(actor.TaskId)
+                                && (actor.Status == WfActorStatus.Pending
+                                    || actor.Status == WfActorStatus.Waiting))
+                .Select(actor => actor.Id)
+                .ToListAsync(cancellationToken);
+            if (actorIds.Count > 0)
+            {
+                await ctx.Db.Updateable<WfTaskActor>()
+                    .SetColumns(actor => new WfTaskActor { Status = WfActorStatus.Skipped })
+                    .Where(actor => actorIds.Contains(actor.Id)
+                                    && (actor.Status == WfActorStatus.Pending
+                                        || actor.Status == WfActorStatus.Waiting))
+                    .ExecuteCommandAsync(cancellationToken);
+            }
+            await ctx.Db.Deleteable<WfTask>().In(taskIds).ExecuteCommandAsync();
+        }
+
+        foreach (var token in tokens)
+        {
+            if (token.Id == rootToken.Id)
+                continue;
+
+            var updated = await ctx.Db.Updateable<WfToken>()
+                .SetColumns(row => new WfToken
+                {
+                    Status = WfTokenStatus.Cancelled,
+                    Version = row.Version + 1,
+                    UpdateTime = localNow,
+                    UpdateUserId = ctx.ActorUserId,
+                })
+                .Where(row => row.Id == token.Id
+                              && row.Status == token.Status
+                              && row.Version == token.Version)
+                .ExecuteCommandAsync(cancellationToken);
+            if (updated != 1)
+                ForkParallelOp.ThrowConflict("parallelTokenVersionConflict", token.Id);
+
+            token.Status = WfTokenStatus.Cancelled;
+            token.Version++;
+        }
+
+        var nextRootVersion = rootToken.Version + 1;
+        long? noFork = null;
+        int? noPending = null;
+        var rootUpdated = await ctx.Db.Updateable<WfToken>()
+            .SetColumns(row => new WfToken
+            {
+                Status = WfTokenStatus.Active,
+                NodeId = returnTargetNodeId,
+                ForkId = noFork,
+                PendingArmCount = noPending,
+                Version = nextRootVersion,
+                UpdateTime = localNow,
+                UpdateUserId = ctx.ActorUserId,
+            })
+            .Where(row => row.Id == rootToken.Id
+                          && row.Status == rootToken.Status
+                          && row.Version == rootToken.Version)
+            .ExecuteCommandAsync(cancellationToken);
+        if (rootUpdated != 1)
+            ForkParallelOp.ThrowConflict("tokenVersionConflict", rootToken.Id);
+
+        rootToken.Status = WfTokenStatus.Active;
+        rootToken.NodeId = returnTargetNodeId;
+        rootToken.ForkId = null;
+        rootToken.PendingArmCount = null;
+        rootToken.Version = nextRootVersion;
+        ctx.Token = rootToken;
+    }
 }

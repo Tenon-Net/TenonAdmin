@@ -359,3 +359,20 @@ public sealed class AdminSkipNodeCmd : WfWriteCmd
     /// <summary>并行分支上指定节点;只有一个活跃 token 时可以不传。</summary>
     public string? NodeId { get; init; }
 }
+
+/// <summary>
+/// 管理员强制退回:关闭运行中实例的全部活跃待办、自动节点执行与并行分支,将根 token 回退到指定节点
+/// (缺省为流程起点),使实例进入等待发起人重提态。原因必填。
+/// </summary>
+public sealed class AdminForceReturnCmd : WfWriteCmd
+{
+    public required long InstanceId { get; init; }
+
+    public required long AdminUserId { get; init; }
+
+    /// <summary>退回目标节点 Id;为空时默认退回流程起点(<c>model.Root.Id</c>)。</summary>
+    public string? TargetNodeId { get; init; }
+
+    /// <summary>干预原因,写入历史与办理记录。空白与超长在操作内拒绝。</summary>
+    public string? Reason { get; init; }
+}

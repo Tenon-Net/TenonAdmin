@@ -7,11 +7,13 @@ const push = vi.hoisted(() => vi.fn())
 const warning = vi.hoisted(() => vi.fn())
 const get = vi.hoisted(() => vi.fn())
 const forceTransfer = vi.hoisted(() => vi.fn())
+const forceReturn = vi.hoisted(() => vi.fn())
 const terminate = vi.hoisted(() => vi.fn())
 const skip = vi.hoisted(() => vi.fn())
 const fixture = vi.hoisted(() => ({
   instanceId: '9007199254740993' as string | number,
   userId: '9007199254740999' as string | number,
+  returnedToStarter: false,
 }))
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
@@ -19,7 +21,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPerm: () => true }) 
 vi.mock('@/components/AppIcon.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api')>(),
-  wfInstanceApi: { monitor: vi.fn(), get, forceTransfer, terminate, skip },
+  wfInstanceApi: { monitor: vi.fn(), get, forceTransfer, forceReturn, terminate, skip },
   wfOutboxApi: { page: vi.fn().mockResolvedValue({ items: [], total: 0 }), replay: vi.fn() },
 }))
 vi.mock('naive-ui', async (importOriginal) => {
@@ -47,8 +49,8 @@ vi.mock('tenon-naive-pro-table', () => ({
     emits: ['row-click'],
     setup(props, { emit }) {
       return () => {
-        const columns = props.columns as Array<{ key?: string; render?: (row: { id: string | number; status: number }) => unknown }>
-        const row = { id: fixture.instanceId, status: 1 }
+        const columns = props.columns as Array<{ key?: string; render?: (row: { id: string | number; status: number; returnedToStarter?: boolean }) => unknown }>
+        const row = { id: fixture.instanceId, status: 1, returnedToStarter: fixture.returnedToStarter }
         const rendered = columns.find((column) => column.key === 'op')?.render?.(row)
         const buttons = Array.isArray(rendered) ? rendered : rendered == null ? [] : [rendered]
         return h('div', [
@@ -81,8 +83,14 @@ beforeEach(() => {
   vi.clearAllMocks()
   fixture.instanceId = snowflake
   fixture.userId = targetUser
-  get.mockResolvedValue({ currentTasks: [{ nodeId: 'approval', nodeName: '审批' }] })
+  fixture.returnedToStarter = false
+  get.mockResolvedValue({
+    currentTasks: [{ nodeId: 'approval', nodeName: '审批' }],
+    visitedNodeIds: ['start', 'approval'],
+    model: { version: 1, root: { id: 'start', type: 'start', name: '', next: { id: 'approval', type: 'approval', name: '审批', next: null } } },
+  })
   forceTransfer.mockResolvedValue({})
+  forceReturn.mockResolvedValue({})
   terminate.mockResolvedValue({})
   skip.mockResolvedValue({})
 })
@@ -216,5 +224,42 @@ describe('workflow monitor large ids', () => {
     await nextTick()
     expect(terminate).not.toHaveBeenCalled()
     expect(warning).toHaveBeenCalled()
+  })
+
+  it('sends the original instance id on force return with default target', async () => {
+    mount()
+    await clickAdminAction('强制退回')
+    await Promise.resolve()
+    expect(get).toHaveBeenCalledWith(snowflake)
+    await fillReason('需补充材料')
+    clickButton('确定')
+    await nextTick()
+    await Promise.resolve()
+    expect(forceReturn).toHaveBeenCalledWith({
+      instanceId: snowflake,
+      reason: '需补充材料',
+      targetNodeId: null,
+      requestId: expect.any(String),
+    })
+  })
+
+  it('hides transfer, skip and force return when row is returnedToStarter', async () => {
+    fixture.returnedToStarter = true
+    mount()
+    clickButton('更多')
+    await nextTick()
+    const labels = [...document.querySelectorAll<HTMLElement>('.n-dropdown-option-body')].map((item) => item.textContent?.trim())
+    expect(labels).toEqual(['终止'])
+  })
+
+  it('disables confirm and shows empty hint when transfer has no available nodes', async () => {
+    get.mockResolvedValueOnce({ currentTasks: [], blockedNodeIds: [] })
+    mount()
+    await clickAdminAction('强制转办')
+    await Promise.resolve()
+    await nextTick()
+    expect(document.body.textContent).toContain('当前无可干预节点')
+    const confirm = [...document.querySelectorAll('button')].find((item) => item.textContent?.includes('确定'))
+    expect(confirm?.disabled).toBe(true)
   })
 })

@@ -24,6 +24,7 @@ const TASK_ACTION: Record<number, string> = {
   12: 'adminTransfer',
   13: 'adminSkip',
   14: 'adminTerminate',
+  15: 'adminForceReturn',
 }
 
 export function normalizeInstanceStatus(s: WfInstanceStatus | undefined): string {

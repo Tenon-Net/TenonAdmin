@@ -220,14 +220,23 @@ function onMoreAction(key: string) {
   openAction(key as WfInstanceActionKind)
 }
 
+const returnedToStarter = computed(() => Boolean(detail.value?.returnedToStarter))
+
 const adminActions = computed(() => {
   if (!isRunning.value) return []
   const items: { key: WfAdminInterventionKind; label: string }[] = []
-  if (!awaitingResubmit.value && auth.hasPerm('POST:/api/v1/workflow/instance/force-transfer')) {
+  if (!returnedToStarter.value && auth.hasPerm('POST:/api/v1/workflow/instance/force-transfer')) {
     items.push({ key: 'transfer', label: t('workflow.monitor.forceTransfer') })
   }
-  if (!awaitingResubmit.value && auth.hasPerm('POST:/api/v1/workflow/instance/skip')) {
+  if (!returnedToStarter.value && auth.hasPerm('POST:/api/v1/workflow/instance/skip')) {
     items.push({ key: 'skip', label: t('workflow.monitor.skip') })
+  }
+  if (
+    !returnedToStarter.value
+    && detail.value?.model?.allowDirectResubmit !== false
+    && auth.hasPerm('POST:/api/v1/workflow/instance/force-return')
+  ) {
+    items.push({ key: 'forceReturn', label: t('workflow.monitor.forceReturn') })
   }
   if (auth.hasPerm('POST:/api/v1/workflow/instance/terminate')) {
     items.push({ key: 'terminate', label: t('workflow.monitor.terminate') })
@@ -352,7 +361,10 @@ const latestHisTask = computed(() => {
   return items.length ? items[items.length - 1] : null
 })
 
-const returnNotice = computed(() => (Number(latestHisTask.value?.action) === 4 ? latestHisTask.value : null))
+const returnNotice = computed(() => {
+  const action = Number(latestHisTask.value?.action)
+  return action === 4 || action === 15 ? latestHisTask.value : null
+})
 
 const returnTargetLabel = computed(() => {
   if (!returnNotice.value) return ''

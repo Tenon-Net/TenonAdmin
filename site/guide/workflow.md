@@ -254,7 +254,7 @@ With parallel branches, one branch may be blocked while another still has active
 | 3 | `returnedToStarter = false`, `status = 1`, non-empty `blockedNodeIds`, `hasPendingTask = false` | Fully blocked: no actionable pending task exists; admin intervention required | Blocked |
 | 4 | None of the above | Display directly by `status` (`1` Running, `2` Approved, `3` Rejected, `4` Cancelled, `5` Terminated) | Running / Approved, etc. |
 
-Because `blockedNodeIds` also includes Webhook or AI Decision nodes waiting for asynchronous completion, do not treat a non-empty list as definitive proof of a missing approver. When a node cannot recover on its own, an administrator can force-transfer, skip the node, or terminate the instance in **Workflow Monitor**.
+Because `blockedNodeIds` also includes Webhook or AI Decision nodes waiting for asynchronous completion, do not treat a non-empty list as definitive proof of a missing approver. When a node cannot recover on its own or the applicant needs to edit and resubmit, an administrator can force-transfer, skip the node, force-return, or terminate the instance in **Workflow Monitor** or the instance detail page (instances already in the **Returned to starter** state only allow termination).
 
 ### Monitor Filters and Current Boundaries
 

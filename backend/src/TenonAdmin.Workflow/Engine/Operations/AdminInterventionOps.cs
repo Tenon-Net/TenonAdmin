@@ -57,7 +57,8 @@ internal static class AdminIntervention
 
     internal static async Task EnsureNotReturnedAwaitingResubmitAsync(
         WfExecutionContext ctx,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool hasOpenTask = false)
     {
         var tokens = await ctx.Db.Queryable<WfToken>()
             .Where(t => t.InstanceId == ctx.Instance.Id)
@@ -70,7 +71,7 @@ internal static class AdminIntervention
             .OrderBy(h => h.CreateTime, OrderByType.Asc)
             .OrderBy(h => h.Id, OrderByType.Asc)
             .ToListAsync(cancellationToken);
-        if (WfRuntimePause.IsReturnedAwaitingResubmit(lifecycle, tokens, hasOpenTask: false))
+        if (WfRuntimePause.IsReturnedAwaitingResubmit(lifecycle, tokens, hasOpenTask))
             throw Denied("returnedAwaitingResubmit");
     }
 
@@ -441,5 +442,156 @@ public class AdminSkipNodeOp(string? reason) : IWfOperation
         ctx.OperationComment = text;
         ctx.OperationNodeId = node.Id;
         ctx.Agenda.Plan(new TakeTransitionOp(node, ctx.Token));
+    }
+}
+
+/// <summary>
+/// 管理员强制退回。管理员不必是当前办理人,不受节点 <see cref="WfReturnPolicy"/> 限制。
+/// 关闭实例当前全部活跃待办、失效活跃自动执行并收口并行分支,将唯一根 token 回退到指定目标节点
+/// (缺省为流程起点 <c>model.Root.Id</c>),写 <see cref="WfHistoryEventType.TaskReturned"/> 使实例进入
+/// 等待发起人重提态;不 plan 后续 Op。
+/// </summary>
+public class AdminForceReturnOp(string? targetNodeId, string? reason) : IWfOperation
+{
+    protected string? TargetNodeId { get; } = targetNodeId;
+    protected string? Reason { get; } = reason;
+
+    public virtual async Task ExecuteAsync(WfExecutionContext ctx, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var text = AdminIntervention.RequireReason(Reason);
+        if (!ctx.Model.AllowDirectResubmit)
+            throw AdminIntervention.Denied("directResubmitDisabled");
+
+        var target = await ResolveTargetNodeAsync(ctx, cancellationToken);
+
+        var hasOpenTask = await ctx.Db.Queryable<WfTask>()
+            .Where(t => t.InstanceId == ctx.Instance.Id)
+            .AnyAsync(cancellationToken);
+        await AdminIntervention.EnsureNotReturnedAwaitingResubmitAsync(ctx, cancellationToken, hasOpenTask);
+
+        var fromToken = ctx.Token;
+        var fromNode = ctx.FindNode(fromToken.NodeId);
+        var fromNodeId = fromToken.NodeId;
+        var fromNodeName = fromNode is null ? fromNodeId : AdminIntervention.NodeName(fromNode);
+        ctx.CurrentNode = fromNode;
+
+        // 写锁顺序对齐自动执行回写与重提路径:execution → instance → arm/task/token。
+        await ParallelControlOps.CancelActiveExecutionsAsync(ctx, cancellationToken);
+        await ctx.ClaimInstanceAsync(WfInstanceStatus.Running, cancellationToken);
+
+        var tasks = await ctx.Db.Queryable<WfTask>()
+            .Where(t => t.InstanceId == ctx.Instance.Id)
+            .ToListAsync(cancellationToken);
+        var taskById = tasks.ToDictionary(t => t.Id);
+        var taskIds = tasks.Select(t => t.Id).ToList();
+        var pending = taskIds.Count == 0
+            ? []
+            : await ctx.Db.Queryable<WfTaskActor>()
+                .Where(a => taskIds.Contains(a.TaskId)
+                            && a.ActorType == WfActorType.Approver
+                            && (a.Status == WfActorStatus.Pending || a.Status == WfActorStatus.Waiting))
+                .ToListAsync(cancellationToken);
+
+        await ParallelControlOps.ForceReturnInstanceRuntimeAsync(
+            ctx, target.Id, "adminForceReturned", cancellationToken);
+
+        // TokenId 写回退后的根 token(ctx.Token.Id),确保并行收口后根 token 重提时
+        // EnterNodeOp.ResolveAdjacentApprovedUserIdsAsync 能以此行为界重置相邻审批人去重基线。
+        await ctx.Db.Insertable(new WfHisTask
+        {
+            InstanceId = ctx.Instance.Id,
+            NodeId = fromNodeId,
+            NodeName = fromNodeName,
+            TokenId = ctx.Token.Id,
+            UserId = ctx.ActorUserId ?? 0,
+            Action = WfTaskAction.AdminForceReturn,
+            Comment = text,
+            DurationMs = 0,
+            NodeVisitId = fromToken.NodeVisitId,
+        }).ExecuteCommandAsync(cancellationToken);
+
+        await ctx.AppendHistoryAsync(
+            WfHistoryEventType.TaskReturned,
+            fromNodeId,
+            new
+            {
+                fromNodeId,
+                fromNodeName,
+                targetNodeId = target.Id,
+                action = "forceReturn",
+                reason = text,
+                comment = text,
+                adminUserId = ctx.ActorUserId,
+                payloadHash = ctx.RequestPayloadHash,
+            },
+            cancellationToken);
+
+        await ctx.FormBinder.OnTaskReturnedAsync(ctx.Binding(fromNodeId, text), target.Id, cancellationToken);
+
+        ctx.PendingInstanceReturnedNotification = (
+            new WfNotifyContext
+            {
+                InstanceId = ctx.Instance.Id,
+                DefinitionVersionId = ctx.Instance.DefinitionVersionId,
+                BusinessKey = ctx.Instance.BusinessKey,
+                NodeId = fromNodeId,
+                NodeName = fromNodeName,
+                StarterUserId = ctx.Instance.StarterUserId,
+                Status = ctx.Instance.Status,
+            },
+            target.Id,
+            text);
+
+        foreach (var group in pending.GroupBy(a => a.TaskId))
+        {
+            var users = group.Select(a => a.UserId).Distinct().ToList();
+            if (users.Count == 0) continue;
+
+            var taskNodeId = taskById.TryGetValue(group.Key, out var task) ? task.NodeId : fromNodeId;
+            var taskNode = ctx.FindNode(taskNodeId);
+            var taskNodeName = taskNode is null ? taskNodeId : AdminIntervention.NodeName(taskNode);
+            ctx.PendingTaskRecalledNotifications.Add((
+                new WfNotifyContext
+                {
+                    InstanceId = ctx.Instance.Id,
+                    DefinitionVersionId = ctx.Instance.DefinitionVersionId,
+                    BusinessKey = ctx.Instance.BusinessKey,
+                    NodeId = taskNodeId,
+                    NodeName = taskNodeName,
+                    StarterUserId = ctx.Instance.StarterUserId,
+                    Status = ctx.Instance.Status,
+                },
+                group.Key,
+                users));
+        }
+    }
+
+    /// <summary>
+    /// 解析目标节点:留空默认退回流程起点(<see cref="WfModel.Root"/>);
+    /// 显式指定时须存在于模型且为本实例走过的节点(或流程起点),防止把 token 放进未经过的下游节点。
+    /// </summary>
+    protected virtual async Task<WfNode> ResolveTargetNodeAsync(
+        WfExecutionContext ctx,
+        CancellationToken cancellationToken)
+    {
+        var requested = string.IsNullOrWhiteSpace(TargetNodeId) ? null : TargetNodeId.Trim();
+        if (requested is null)
+            return ctx.Model.Root;
+
+        var target = ctx.FindNode(requested)
+                     ?? throw AdminIntervention.Denied("invalidTarget");
+        if (target.Id == ctx.Model.Root.Id)
+            return target;
+
+        var walked = await ctx.Db.Queryable<WfHistory>()
+            .Where(h => h.InstanceId == ctx.Instance.Id
+                        && h.EventType == WfHistoryEventType.NodeEnter
+                        && h.NodeId == target.Id)
+            .AnyAsync(cancellationToken);
+        if (!walked)
+            throw AdminIntervention.Denied("invalidTarget");
+
+        return target;
     }
 }

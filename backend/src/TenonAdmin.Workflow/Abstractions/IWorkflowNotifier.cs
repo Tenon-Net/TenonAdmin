@@ -40,4 +40,11 @@ public interface IWorkflowNotifier
         WfTaskAction action,
         IReadOnlyList<long> userIds,
         CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>实例被退回(含管理员强制退回),通知发起人修改重提。</summary>
+    Task InstanceReturnedAsync(
+        WfNotifyContext ctx,
+        string targetNodeId,
+        string? reason = null,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
 }

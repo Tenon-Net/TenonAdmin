@@ -32,6 +32,7 @@ vi.mock('@/api', async () => {
       cancel: vi.fn().mockResolvedValue({}),
       resubmit: vi.fn().mockResolvedValue({}),
       forceTransfer: vi.fn().mockResolvedValue({}),
+      forceReturn: vi.fn().mockResolvedValue({}),
       terminate: vi.fn().mockResolvedValue({}),
       skip: vi.fn().mockResolvedValue({}),
     },
@@ -711,5 +712,38 @@ describe('WfInstanceDetailPage 动词', () => {
     expect(screen.getByText('条件不满足')).toBeTruthy()
     expect(screen.getByText('finance')).toBeTruthy()
     expect(screen.getByText('legal')).toBeTruthy()
+  })
+
+  it('退回等待重提态下非发起人管理员仅可见终止，并展示强制退回原因提示', async () => {
+    mount(
+      detailOf({
+        starterUserId: 999,
+        returnedToStarter: true,
+        currentTasks: [],
+        blockedNodeIds: [],
+        hisTasks: [{ id: 2, nodeId: 'ap1', action: 15, userId: 100, comment: '管理员强制退回修改' }],
+      }),
+      [
+        { id: 10, eventType: 14, sequence: 3, payloadJson: JSON.stringify({ targetNodeId: 'start', comment: '管理员强制退回修改' }) },
+      ] as WfHistoryItem[],
+    )
+
+    expect(await screen.findByText('退回原因')).toBeTruthy()
+    expect((await screen.findAllByText('管理员强制退回修改')).length).toBeGreaterThanOrEqual(1)
+    fireEvent.click(screen.getByRole('button', { name: '运维干预' }))
+    const items = await screen.findAllByRole('menuitem')
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['终止'])
+  })
+
+  it('运行中实例管理员运维干预包含强制退回', async () => {
+    mount(detailOf({
+      starterUserId: 999,
+      returnedToStarter: false,
+      currentTasks: [{ taskId: 90, tokenId: 1, nodeId: 'ap1', nodeName: '经理审批' }],
+    }))
+
+    fireEvent.click(await screen.findByRole('button', { name: '运维干预' }))
+    const items = await screen.findAllByRole('menuitem')
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['强制转办', '跳过节点', '强制退回', '终止'])
   })
 })

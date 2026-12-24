@@ -5,7 +5,7 @@ using TenonAdmin.Core;
 namespace TenonAdmin.Workflow;
 
 /// <summary>
-/// 流程监控的管理员干预。三条路由各自挂 <c>[RolePermission]</c>,
+/// 流程监控的管理员干预。四条路由各自挂 <c>[RolePermission]</c>,
 /// 权限码与 <c>WorkflowMenuSeed</c> 里的监控按钮一致。
 /// </summary>
 [ApiController]
@@ -62,6 +62,22 @@ public class WfAdminInterventionController(
                 CurrentUserId,
                 input.Reason,
                 input.NodeId,
+                input.RequestId,
+                cancellationToken));
+
+    /// <summary>强制退回运行中的实例到指定节点(缺省起点),使实例进入等待发起人重提态。</summary>
+    [HttpPost("force-return")]
+    [RolePermission]
+    [OperationLog("强制退回")]
+    public async Task<Result<WfEngineResult>> ForceReturn(
+        WfAdminForceReturnInput input,
+        CancellationToken cancellationToken) =>
+        Result<WfEngineResult>.Ok(
+            await interventions.ForceReturnAsync(
+                input.InstanceId,
+                CurrentUserId,
+                input.Reason,
+                input.TargetNodeId,
                 input.RequestId,
                 cancellationToken));
 }

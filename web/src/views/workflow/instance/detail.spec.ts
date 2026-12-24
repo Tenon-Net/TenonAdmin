@@ -4,12 +4,13 @@ import { createI18n } from 'vue-i18n'
 import zhCN from '@/locales/zh-CN'
 import Detail from './detail.vue'
 
-const { getInstance, getHistory, takeBack, approve, runConfirm } = vi.hoisted(() => ({
+const { getInstance, getHistory, takeBack, approve, runConfirm, authState } = vi.hoisted(() => ({
   getInstance: vi.fn(),
   getHistory: vi.fn(),
   takeBack: vi.fn(),
   approve: vi.fn(),
   runConfirm: vi.fn(),
+  authState: { allowAll: false },
 }))
 
 vi.mock('naive-ui', async (importOriginal) => ({
@@ -29,7 +30,7 @@ vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ run: runConfir
 vi.mock('@/composables/useTabTitle', () => ({ useTabTitle: () => vi.fn() }))
 vi.mock('@/stores/tabs', () => ({ useTabsStore: () => ({ removeTab: vi.fn() }) }))
 vi.mock('@/stores/user', () => ({ useUserStore: () => ({ userInfo: { userId: 1 } }) }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPerm: () => false }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPerm: () => authState.allowAll }) }))
 vi.mock('@/components/DetailPage/index.vue', () => ({
   default: defineComponent({
     setup: (_, { slots }) => () => h('div', [slots.actions?.(), slots.default?.()]),
@@ -57,6 +58,7 @@ vi.mock('../components/WfFormMount.vue', () => ({
 let app: App<Element> | undefined
 
 afterEach(() => {
+  authState.allowAll = false
   app?.unmount()
   app = undefined
   document.body.replaceChildren()
@@ -507,6 +509,48 @@ describe('workflow instance detail variables', () => {
     await nextTick()
     expect(document.body.querySelector('textarea')?.value).toBe('请补充附件')
     expect(getInstance).not.toHaveBeenCalled()
+  })
+
+  it('退回等待重提态下非发起人管理员仅可见终止，并展示强制退回原因提示', async () => {
+    authState.allowAll = true
+    const host = await mountDetail(
+      {
+        id: 1,
+        definitionName: '请假',
+        status: 1,
+        starterUserId: 99,
+        returnedToStarter: true,
+        currentTasks: [],
+        blockedNodeIds: [],
+        hisTasks: [{ id: 2, nodeId: 'ap1', action: 15, userId: 1, comment: '管理员强制退回修改' }],
+        model: { version: 1, root: { id: 'start', type: 'start', name: '发起', next: { id: 'ap1', type: 'approval', name: '初审', next: null } } },
+      },
+      [
+        { id: 10, eventType: 14, sequence: 3, payloadJson: JSON.stringify({ targetNodeId: 'start', comment: '管理员强制退回修改' }) },
+      ],
+    )
+    expect(host.textContent).toContain('管理员强制退回修改')
+    clickText(host, '运维干预')
+    await nextTick()
+    const options = [...document.querySelectorAll<HTMLElement>('.n-dropdown-option-body')].map((item) => item.textContent?.trim())
+    expect(options).toEqual(['终止'])
+  })
+
+  it('运行中实例管理员运维干预包含强制退回', async () => {
+    authState.allowAll = true
+    const host = await mountDetail({
+      id: 1,
+      definitionName: '请假',
+      status: 1,
+      starterUserId: 99,
+      returnedToStarter: false,
+      currentTasks: [{ taskId: 5, tokenId: 1, nodeId: 'ap1', nodeName: '初审' }],
+      hisTasks: [],
+    })
+    clickText(host, '运维干预')
+    await nextTick()
+    const options = [...document.querySelectorAll<HTMLElement>('.n-dropdown-option-body')].map((item) => item.textContent?.trim())
+    expect(options).toEqual(['强制转办', '跳过节点', '强制退回', '终止'])
   })
 })
 

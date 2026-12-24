@@ -32,4 +32,13 @@ public interface IWfAdminInterventionService
         string? nodeId = null,
         string? requestId = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>强制退回运行中的实例到指定节点(缺省起点),使实例进入等待发起人重提态。</summary>
+    Task<WfEngineResult> ForceReturnAsync(
+        long instanceId,
+        long adminUserId,
+        string? reason,
+        string? targetNodeId = null,
+        string? requestId = null,
+        CancellationToken cancellationToken = default);
 }

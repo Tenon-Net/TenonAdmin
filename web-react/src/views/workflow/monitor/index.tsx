@@ -30,6 +30,7 @@ const ADMIN_PERM: Record<WfAdminInterventionKind, string> = {
   transfer: 'POST:/api/v1/workflow/instance/force-transfer',
   terminate: 'POST:/api/v1/workflow/instance/terminate',
   skip: 'POST:/api/v1/workflow/instance/skip',
+  forceReturn: 'POST:/api/v1/workflow/instance/force-return',
 }
 
 export default function WfMonitorPage() {
@@ -155,8 +156,11 @@ export default function WfMonitorPage() {
       {
         title: t('common.operation'), key: 'op', search: false, hideInSetting: true, width: 150, fixed: 'right',
         render: (_, r) => {
+          const allowedKinds: WfAdminInterventionKind[] = r.returnedToStarter
+            ? ['terminate']
+            : ['transfer', 'skip', 'forceReturn', 'terminate']
           const items = Number(r.status) === 1
-            ? (['transfer', 'skip', 'terminate'] as const)
+            ? allowedKinds
                 .filter((item) => has(ADMIN_PERM[item]))
                 .map((item) => ({
                   key: item,

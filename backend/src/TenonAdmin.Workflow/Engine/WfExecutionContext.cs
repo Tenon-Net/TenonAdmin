@@ -129,6 +129,9 @@ public sealed class WfExecutionContext
     /// <summary>待派发的「实例完结」通知,语义同 <see cref="PendingTaskAssignedNotifications"/>。</summary>
     public WfNotifyContext? PendingInstanceCompletedNotification { get; set; }
 
+    /// <summary>待派发的「实例退回」通知,语义同 <see cref="PendingInstanceCompletedNotification"/>。</summary>
+    public (WfNotifyContext Ctx, string TargetNodeId, string? Reason)? PendingInstanceReturnedNotification { get; set; }
+
     private WfModelIndex? _modelIndex;
 
     /// <summary>模型树索引:懒建一次并缓存;ctx 是单事务对象,树在整个 Agenda 循环内不变,无失效问题。</summary>

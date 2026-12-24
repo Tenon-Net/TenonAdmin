@@ -1,5 +1,5 @@
 import { projectWfRuntimeModel } from '@/workflow/formSchema'
-import { findNode } from '@/workflow/model'
+import { findNode, flattenChain } from '@/workflow/model'
 
 export interface MonitorNodeOption {
   id: string
@@ -27,6 +27,32 @@ export function monitorNodeOptions(detail: {
     seen.add(id)
     const name = model ? findNode(model.root, id)?.name?.trim() : ''
     options.push({ id, name: name || id })
+  }
+  return options
+}
+
+/** 强制退回可选目标节点:流程起点及本实例已走过的审批节点(不选时后端默认退回起点)。 */
+export function forceReturnTargetOptions(
+  detail: {
+    visitedNodeIds?: readonly string[] | null
+    model?: unknown
+  },
+  startFallbackLabel: string,
+): MonitorNodeOption[] {
+  const model = projectWfRuntimeModel(detail.model)
+  if (!model) return []
+  const walked = new Set((detail.visitedNodeIds ?? []).map((id) => id?.trim()).filter(Boolean))
+  walked.add(model.root.id)
+  const seen = new Set<string>()
+  const options: MonitorNodeOption[] = []
+  for (const node of flattenChain(model.root)) {
+    if (seen.has(node.id) || !walked.has(node.id)) continue
+    if (node.type !== 'start' && node.type !== 'approval') continue
+    seen.add(node.id)
+    options.push({
+      id: node.id,
+      name: node.name?.trim() || (node.type === 'start' ? startFallbackLabel : node.id),
+    })
   }
   return options
 }

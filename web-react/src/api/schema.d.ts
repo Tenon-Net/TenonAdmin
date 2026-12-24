@@ -6730,6 +6730,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workflow/instance/force-return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WfAdminForceReturnInput"];
+                    "text/json": components["schemas"]["WfAdminForceReturnInput"];
+                    "application/*+json": components["schemas"]["WfAdminForceReturnInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfWfEngineResult"];
+                        "application/json": components["schemas"]["ResultOfWfEngineResult"];
+                        "text/json": components["schemas"]["ResultOfWfEngineResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workflow/cc/page": {
         parameters: {
             query?: never;
@@ -15573,6 +15616,13 @@ export interface components {
             email?: null | string;
         };
         WfActorStatus: number;
+        WfAdminForceReturnInput: {
+            /** Format: int64 */
+            instanceId?: number | string;
+            targetNodeId?: null | string;
+            reason?: null | string;
+            requestId?: null | string;
+        };
         WfAdminForceTransferInput: {
             /** Format: int64 */
             instanceId?: number | string;

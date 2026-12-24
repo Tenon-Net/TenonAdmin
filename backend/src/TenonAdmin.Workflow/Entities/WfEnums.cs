@@ -141,6 +141,9 @@ public enum WfTaskAction
 
     /// <summary>管理员终止实例。</summary>
     AdminTerminate = 14,
+
+    /// <summary>管理员强制退回运行中实例，使实例进入等待发起人重提态。</summary>
+    AdminForceReturn = 15,
 }
 
 /// <summary>append-only 事件流类型(<c>wf_history.EventType</c>)。</summary>
@@ -281,6 +284,9 @@ public enum WfCommandType
 
     /// <summary>管理员跳过阻断节点(<see cref="AdminSkipNodeCmd"/>)</summary>
     AdminSkipNode = 18,
+
+    /// <summary>管理员强制退回(<see cref="AdminForceReturnCmd"/>)</summary>
+    AdminForceReturn = 19,
 }
 
 /// <summary>

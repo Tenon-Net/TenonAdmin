@@ -578,8 +578,8 @@ public class EnterNodeOp(
     /// 向后跳,跳转目标往往正是最近一条 Approve 行所在的节点——若沿用它当基线,回退目标会被判成「已审过」
     /// 而整节点自动通过,拒绝路由退化成空操作、重提「从头重走」跳过已批节点。故本方法只认最近一次跳转
     /// <b>之后</b>的 Approve 行:跳转之前批过的节点在回退后必须重新审。跳转下界取同表的
-    /// <see cref="WfTaskAction.Reject"/>/<see cref="WfTaskAction.Return"/>/<see cref="WfTaskAction.TakeBack"/> 行(都由跳转发起方在同一事务里
-    /// 先写入 <c>wf_his_task</c>,重提则必然前置一次 Return),不跨表比较雪花 Id。</para>
+    /// <see cref="WfTaskAction.Reject"/>/<see cref="WfTaskAction.Return"/>/<see cref="WfTaskAction.AdminForceReturn"/>/<see cref="WfTaskAction.TakeBack"/> 行(都由跳转发起方在同一事务里
+    /// 先写入 <c>wf_his_task</c>,重提则必然前置一次退回),不跨表比较雪花 Id。</para>
     /// </summary>
     protected virtual async Task<IReadOnlySet<long>> ResolveAdjacentApprovedUserIdsAsync(
         WfExecutionContext ctx, CancellationToken cancellationToken)
@@ -590,11 +590,12 @@ public class EnterNodeOp(
                         && (h.Action == WfTaskAction.Approve
                             || h.Action == WfTaskAction.Reject
                             || h.Action == WfTaskAction.Return
+                            || h.Action == WfTaskAction.AdminForceReturn
                             || h.Action == WfTaskAction.TakeBack))
             .OrderBy(h => h.Id, OrderByType.Desc)
             .ToListAsync();
 
-        // 倒序遇到的第一条 Reject/Return/TakeBack 行就是最近一次向后跳转,它及更早的行一律不参与基线。
+        // 倒序遇到的第一条 Reject/Return/AdminForceReturn/TakeBack 行就是最近一次向后跳转,它及更早的行一律不参与基线。
         var sinceLastJump = rows.TakeWhile(h => h.Action == WfTaskAction.Approve).ToList();
         if (sinceLastJump.Count == 0)
             return new HashSet<long>();

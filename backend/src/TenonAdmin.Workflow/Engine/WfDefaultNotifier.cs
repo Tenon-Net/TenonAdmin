@@ -92,4 +92,16 @@ public class WfDefaultNotifier(IRealtimePublisher realtimePublisher) : IWorkflow
                 cancellationToken);
         }
     }
+
+    /// <inheritdoc />
+    public virtual async Task InstanceReturnedAsync(
+        WfNotifyContext ctx,
+        string targetNodeId,
+        string? reason = null,
+        CancellationToken cancellationToken = default) =>
+        await realtimePublisher.NotifyUserAsync(
+            ctx.StarterUserId,
+            "workflow-instance-returned",
+            new { ctx.InstanceId, ctx.BusinessKey, ctx.NodeId, targetNodeId, reason },
+            cancellationToken);
 }

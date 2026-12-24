@@ -343,13 +343,21 @@ export default function WfInstanceDetailPage() {
     return t('workflow.detail.nobody.summary', { node, reason: reasonText, action: actionText })
   }
 
+  const returnedToStarter = Boolean(detail?.returnedToStarter)
   const adminItems: NonNullable<MenuProps['items']> = []
   if (isRunning) {
-    if (!awaitingResubmit && hasPerm('POST:/api/v1/workflow/instance/force-transfer')) {
+    if (!returnedToStarter && hasPerm('POST:/api/v1/workflow/instance/force-transfer')) {
       adminItems.push({ key: 'transfer', label: t('workflow.monitor.forceTransfer') })
     }
-    if (!awaitingResubmit && hasPerm('POST:/api/v1/workflow/instance/skip')) {
+    if (!returnedToStarter && hasPerm('POST:/api/v1/workflow/instance/skip')) {
       adminItems.push({ key: 'skip', label: t('workflow.monitor.skip') })
+    }
+    if (
+      !returnedToStarter
+      && detail?.model?.allowDirectResubmit !== false
+      && hasPerm('POST:/api/v1/workflow/instance/force-return')
+    ) {
+      adminItems.push({ key: 'forceReturn', label: t('workflow.monitor.forceReturn') })
     }
     if (hasPerm('POST:/api/v1/workflow/instance/terminate')) {
       adminItems.push({ key: 'terminate', label: t('workflow.monitor.terminate'), danger: true })
@@ -359,7 +367,8 @@ export default function WfInstanceDetailPage() {
   const hasActions = myPendingTasks.length > 0 || canUrge || canCancel || canResubmit || canTakeBack || adminItems.length > 0
 
   const latestHisTask = hisTasks.length > 0 ? hisTasks[hisTasks.length - 1] : null
-  const returnNotice = Number(latestHisTask?.action) === 4 ? latestHisTask : null
+  const latestAction = Number(latestHisTask?.action)
+  const returnNotice = latestAction === 4 || latestAction === 15 ? latestHisTask : null
   const returnTargetLabel = useMemo(() => {
     if (!returnNotice) return ''
     for (let i = history.length - 1; i >= 0; i -= 1) {

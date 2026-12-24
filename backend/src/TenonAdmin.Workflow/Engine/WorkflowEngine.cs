@@ -83,6 +83,7 @@ public class WorkflowEngine(
                     AdminForceTransferCmd force => await BeginAdminForceTransferAsync(db, force, cancellationToken),
                     AdminTerminateCmd terminate => await BeginAdminTerminateAsync(db, terminate, cancellationToken),
                     AdminSkipNodeCmd skip => await BeginAdminSkipAsync(db, skip, cancellationToken),
+                    AdminForceReturnCmd forceReturn => await BeginAdminForceReturnAsync(db, forceReturn, cancellationToken),
                     ReturnTaskCmd ret => await BeginReturnAsync(db, ret, cancellationToken),
                     ResubmitInstanceCmd resubmit => await BeginResubmitAsync(db, resubmit, cancellationToken),
                     TimeoutFireCmd timeout => await BeginTimeoutAsync(db, timeout, cancellationToken),
@@ -233,6 +234,11 @@ public class WorkflowEngine(
                 skip.InstanceId, skip.AdminUserId, key,
                 PayloadHash(new { skip.Reason, skip.NodeId })),
 
+            AdminForceReturnCmd forceReturn => WfOperationIdentity.Create(
+                null, WfCommandType.AdminForceReturn, WfTargetType.Instance,
+                forceReturn.InstanceId, forceReturn.AdminUserId, key,
+                PayloadHash(new { forceReturn.TargetNodeId, forceReturn.Reason })),
+
             ResubmitInstanceCmd resubmit => WfOperationIdentity.Create(
                 null, WfCommandType.Resubmit, WfTargetType.Instance,
                 resubmit.InstanceId, resubmit.CallerUserId, key, ResubmitPayloadHash(resubmit)),
@@ -382,6 +388,24 @@ public class WorkflowEngine(
                     completedCtx.InstanceId,
                     completedCtx.StarterUserId,
                     completedCtx.Status);
+            }
+        }
+
+        if (ctx.PendingInstanceReturnedNotification is { } returned)
+        {
+            try
+            {
+                await ctx.Notifier.InstanceReturnedAsync(
+                    returned.Ctx, returned.TargetNodeId, returned.Reason, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "工作流实例退回通知失败。InstanceId={InstanceId} StarterUserId={StarterUserId} TargetNodeId={TargetNodeId}",
+                    returned.Ctx.InstanceId,
+                    returned.Ctx.StarterUserId,
+                    returned.TargetNodeId);
             }
         }
     }
@@ -887,6 +911,17 @@ public class WorkflowEngine(
             db, cmd.InstanceId, cmd.AdminUserId, cmd.RequestId, cmd.NodeId,
             requireUniqueToken: true, cancellationToken);
         ctx.Agenda.Plan(new AdminSkipNodeOp(cmd.Reason));
+        return ctx;
+    }
+
+    /// <summary>管理员强制退回:加载运行中实例,整实例收口并回退到目标节点(缺省起点)等待发起人重提。</summary>
+    protected virtual async Task<WfExecutionContext> BeginAdminForceReturnAsync(
+        ISqlSugarClient db, AdminForceReturnCmd cmd, CancellationToken cancellationToken)
+    {
+        var ctx = await LoadAdminContextAsync(
+            db, cmd.InstanceId, cmd.AdminUserId, cmd.RequestId, nodeId: null,
+            requireUniqueToken: false, cancellationToken);
+        ctx.Agenda.Plan(new AdminForceReturnOp(cmd.TargetNodeId, cmd.Reason));
         return ctx;
     }
 

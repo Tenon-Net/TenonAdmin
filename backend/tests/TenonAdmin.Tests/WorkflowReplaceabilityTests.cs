@@ -593,5 +593,10 @@ public class WorkflowReplaceabilityTests
             long instanceId, long adminUserId, string? reason, string? nodeId = null,
             string? requestId = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+
+        public Task<WfEngineResult> ForceReturnAsync(
+            long instanceId, long adminUserId, string? reason, string? targetNodeId = null,
+            string? requestId = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 }

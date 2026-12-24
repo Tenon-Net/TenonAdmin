@@ -25,6 +25,7 @@ const TASK_ACTION_KEYS: Record<number, string> = {
   12: 'adminTransfer',
   13: 'adminSkip',
   14: 'adminTerminate',
+  15: 'adminForceReturn',
 }
 
 export function instanceStatusKey(status: WfInstanceStatus | undefined): string {
@@ -65,7 +66,7 @@ export function taskActionTagType(action: WfTaskAction | undefined): WorkflowTag
 }
 
 export function approvalProgressActionTagType(action: WfTaskAction | undefined): WorkflowTagType {
-  if ([3, 4, 10].includes(Number(action))) return 'warning'
+  if ([3, 4, 10, 15].includes(Number(action))) return 'warning'
   return taskActionTagType(action)
 }
 

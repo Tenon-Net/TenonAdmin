@@ -294,6 +294,20 @@ public record WfAdminSkipNodeInput
     public string? RequestId { get; init; }
 }
 
+/// <summary>管理员强制退回入参。</summary>
+public record WfAdminForceReturnInput
+{
+    public long InstanceId { get; init; }
+
+    /// <summary>退回目标节点 Id;可空,缺省退回流程起点等待发起人重提。</summary>
+    public string? TargetNodeId { get; init; }
+
+    /// <summary>退回原因,必填,去空白后不超过 512 字。</summary>
+    public string? Reason { get; init; }
+
+    public string? RequestId { get; init; }
+}
+
 /// <summary>撤销流程入参。</summary>
 public record WfInstanceCancelInput
 {

@@ -182,6 +182,16 @@ export const wfInstanceApi = {
       .POST('/api/v1/workflow/instance/skip', { body })
       .then((r) => unwrap<WfEngineResult>(r)),
 
+  forceReturn: (body: {
+    instanceId: WfId
+    reason: string
+    targetNodeId?: string | null
+    requestId?: string | null
+  }) =>
+    client
+      .POST('/api/v1/workflow/instance/force-return', { body })
+      .then((r) => unwrap<WfEngineResult>(r)),
+
   cancel: (body: { instanceId: WfId; comment?: string | null; requestId?: string | null }) =>
     client
       .POST('/api/v1/workflow/instance/cancel', { body })
