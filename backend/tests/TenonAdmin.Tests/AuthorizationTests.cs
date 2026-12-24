@@ -90,4 +90,68 @@ public class AuthorizationTests
         Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
         Assert.Equal(40006, (await after.ReadEnvelope()).GetProperty("code").GetInt32());
     }
+
+    [Fact]
+    public async Task Class_role_permission_is_overridden_by_action_active_session_unless_explicitly_redeclared()
+    {
+        using var f = new AdminAppFactory();
+        var (pingAccount, pingPassword) = await SeedUserWithPermission(f, menuId: 2);
+
+        string zeroAccount;
+        const string zeroPassword = "ZeroUser@123456";
+        using (var scope = f.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<IUserService>();
+            zeroAccount = "zero-" + Guid.CreateVersion7().ToString("N")[..8];
+            await users.AddAsync(new AddUserInput
+            {
+                Account = zeroAccount,
+                Password = zeroPassword,
+                Name = "零权限用户",
+                Enabled = true,
+                RoleIds = [],
+            });
+        }
+
+        var pingClient = f.CreateClient();
+        WithToken(pingClient, await pingClient.LoginToken(pingAccount, pingPassword));
+
+        // 继承类级 [RolePermission] → 403
+        var restricted = await pingClient.GetAsync("/api/v1/sample/class-perm/restricted");
+        Assert.Equal(HttpStatusCode.Forbidden, restricted.StatusCode);
+        Assert.Equal(41001, (await restricted.ReadEnvelope()).GetProperty("code").GetInt32());
+
+        // 动作级 [ActiveSession] 覆写类级 [RolePermission] → 200 且仍绑定了非 Unrestricted 数据范围
+        var session = await pingClient.GetAsync("/api/v1/sample/class-perm/session");
+        Assert.Equal(HttpStatusCode.OK, session.StatusCode);
+        var sessionData = (await session.ReadEnvelope()).GetProperty("data");
+        Assert.False(sessionData.GetProperty("isUnrestricted").GetBoolean());
+
+        // 动作级 [ActiveSession] + [RolePermissionFallback] → 持 GET:/api/v1/ping 即可通过复合校验
+        var fallback = await pingClient.GetAsync("/api/v1/sample/class-perm/fallback");
+        Assert.Equal(HttpStatusCode.OK, fallback.StatusCode);
+        Assert.True((await fallback.ReadEnvelope()).GetProperty("data").GetBoolean());
+
+        // 同动作显式同时挂 [RolePermission] + [ActiveSession] → fail-closed 403
+        var explicitBoth = await pingClient.GetAsync("/api/v1/sample/class-perm/explicit-both");
+        Assert.Equal(HttpStatusCode.Forbidden, explicitBoth.StatusCode);
+        Assert.Equal(41001, (await explicitBoth.ReadEnvelope()).GetProperty("code").GetInt32());
+
+        // 零权限用户:session 放行，fallback 自身复合校验拒绝
+        var zeroClient = f.CreateClient();
+        WithToken(zeroClient, await zeroClient.LoginToken(zeroAccount, zeroPassword));
+        Assert.Equal(HttpStatusCode.OK, (await zeroClient.GetAsync("/api/v1/sample/class-perm/session")).StatusCode);
+        var zeroFallback = await zeroClient.GetAsync("/api/v1/sample/class-perm/fallback");
+        Assert.Equal(HttpStatusCode.Forbidden, zeroFallback.StatusCode);
+        Assert.Equal(41001, (await zeroFallback.ReadEnvelope()).GetProperty("code").GetInt32());
+
+        // 会话吊销后 session 与 fallback 均须即时返回 401 + 40006
+        Assert.Equal(HttpStatusCode.OK, (await pingClient.PostJson("/api/v1/auth/logout", new { })).StatusCode);
+        var revokedSession = await pingClient.GetAsync("/api/v1/sample/class-perm/session");
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedSession.StatusCode);
+        Assert.Equal(40006, (await revokedSession.ReadEnvelope()).GetProperty("code").GetInt32());
+        var revokedFallback = await pingClient.GetAsync("/api/v1/sample/class-perm/fallback");
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedFallback.StatusCode);
+        Assert.Equal(40006, (await revokedFallback.ReadEnvelope()).GetProperty("code").GetInt32());
+    }
 }

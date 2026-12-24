@@ -87,7 +87,7 @@ public class PermissionCodeConsistencyTests
     {
         var codes = new HashSet<string>();
         var assembly = typeof(TenonAdminSetup).Assembly;
-        var fallbackMetadata = assembly.GetType("TenonAdmin.AspNetCore.RolePermissionFallbackAttribute", throwOnError: true)!;
+        var fallbackMetadata = typeof(RolePermissionFallbackAttribute);
         var controllers = assembly.GetTypes()
             .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(ControllerBase).IsAssignableFrom(t));
 

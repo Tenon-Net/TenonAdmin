@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -14,6 +16,9 @@ namespace TenonAdmin.AspNetCore;
 /// <para>授权管道:未认证 → 401;超管(令牌 sadm claim)→ 放行;
 /// 其余取 <see cref="IPermissionProvider"/> 的权限码集合,包含
 /// <c>{METHOD}:/{路由模板}</c>(如 <c>GET:/api/v1/ping</c>)才放行,否则 403 + 41001。</para>
+/// <para>若控制器类级标注 <c>[RolePermission]</c>,而具体动作级单独标注 <see cref="ActiveSessionAttribute"/>
+/// 且未在动作级显式标注 <c>[RolePermission]</c>,则视为动作级覆写,本特性跳过执行并从可授权路由清单排除
+/// (除非该动作同时标注 <see cref="RolePermissionFallbackAttribute"/>)。</para>
 /// <para>用户业务接口同样只需挂 <c>[RolePermission]</c>,角色-菜单授权界面上勾选路由即完成配权,
 /// 代码里永远不出现 <c>"sys:user:add"</c> 之类的魔法字符串。</para>
 /// </summary>
@@ -22,6 +27,10 @@ public class RolePermissionAttribute : Attribute, IAsyncAuthorizationFilter
 {
     public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
     {
+        // 类级 [RolePermission] + 动作级 [ActiveSession] 时交由动作级 [ActiveSession] 负责会话与数据范围校验。
+        if (IsOverriddenByActionActiveSession(context.ActionDescriptor))
+            return;
+
         var user = context.HttpContext.User;
         var services = context.HttpContext.RequestServices;
         var abort = context.HttpContext.RequestAborted;
@@ -64,5 +73,27 @@ public class RolePermissionAttribute : Attribute, IAsyncAuthorizationFilter
         var codes = await context.RequestServices.GetRequiredService<IPermissionProvider>()
             .GetPermissionCodesAsync(userId, context.RequestAborted);
         return codes.Contains(code);
+    }
+
+    internal static bool IsOverriddenByActionActiveSession(ActionDescriptor? descriptor) =>
+        HasActionLevelFilter<ActiveSessionAttribute>(descriptor)
+        && !HasActionLevelFilter<RolePermissionAttribute>(descriptor);
+
+    internal static bool IsGrantableEndpoint(Endpoint endpoint)
+    {
+        if (endpoint.Metadata.GetMetadata<RolePermissionFallbackAttribute>() is not null)
+            return true;
+        if (endpoint.Metadata.GetMetadata<RolePermissionAttribute>() is null)
+            return false;
+        return !IsOverriddenByActionActiveSession(endpoint.Metadata.GetMetadata<ActionDescriptor>());
+    }
+
+    private static bool HasActionLevelFilter<TAttribute>(ActionDescriptor? descriptor)
+        where TAttribute : Attribute
+    {
+        if (descriptor?.FilterDescriptors is { Count: > 0 } filters)
+            return filters.Any(f => f.Scope >= FilterScope.Action && f.Filter is TAttribute);
+        return descriptor is ControllerActionDescriptor cad
+               && cad.MethodInfo.IsDefined(typeof(TAttribute), inherit: true);
     }
 }
