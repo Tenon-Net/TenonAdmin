@@ -169,6 +169,15 @@ public class WorkflowReplaceabilityTests
         Assert.IsType<FakeInstanceService>(scope.ServiceProvider.GetRequiredService<IWfInstanceService>());
     }
 
+    /// <summary>变异:WorkflowSetup 里 IWfRuntimePauseReader 的 TryAdd 改 Add → 本条红。</summary>
+    [Fact]
+    public async Task PreRegisteredRuntimePauseReader_ShouldWinOverBuiltIn()
+    {
+        await using var sp = BuildProvider(s => s.AddScoped<IWfRuntimePauseReader, FakeRuntimePauseReader>());
+        await using var scope = sp.CreateAsyncScope();
+        Assert.IsType<FakeRuntimePauseReader>(scope.ServiceProvider.GetRequiredService<IWfRuntimePauseReader>());
+    }
+
     [Fact]
     public void WfInstanceService_preserves_the_pre_ai_audit_constructor()
     {
@@ -598,5 +607,14 @@ public class WorkflowReplaceabilityTests
             long instanceId, long adminUserId, string? reason, string? targetNodeId = null,
             string? requestId = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+    }
+
+    private sealed class FakeRuntimePauseReader : IWfRuntimePauseReader
+    {
+        public Task<IReadOnlyDictionary<long, WfInstancePauseState>> GetPauseStatesAsync(
+            IEnumerable<long> instanceIds,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<long, WfInstancePauseState>>(
+                new Dictionary<long, WfInstancePauseState>());
     }
 }

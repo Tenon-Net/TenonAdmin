@@ -1,22 +1,30 @@
 namespace TenonAdmin.Workflow;
 
 /// <summary>
-/// 运行中但没有待办的停顿:空审批人阻断,或退回到发起节点等待修改。
+/// 运行中但没有待办的停顿判定:空审批人/异步节点阻断,或退回后等待发起人修改重提。
+/// 供内核查询、管理员干预以及消费方业务单据状态投影复用同一份单一事实源。
 /// </summary>
-internal static class WfRuntimePause
+public static class WfRuntimePause
 {
+    /// <summary>单个运行态实例的暂停与当前节点快照。</summary>
     public readonly record struct Snapshot(
         IReadOnlyList<string> CurrentNodeIds,
         IReadOnlyList<string> BlockedNodeIds,
         bool ReturnedToStarter,
         bool HasPendingTask);
 
+    /// <summary>
+    /// 结合流程模型、实例全部 token、开放待办与「是否处于退回等待重提」标记,计算当前节点与暂停态快照。
+    /// </summary>
     public static Snapshot Describe(
         WfModel? model,
         IEnumerable<WfToken> tokens,
         IEnumerable<(long TokenId, string NodeId)> tasks,
         bool returnedAwaitingResubmit = false)
     {
+        ArgumentNullException.ThrowIfNull(tokens);
+        ArgumentNullException.ThrowIfNull(tasks);
+
         var tokenList = tokens as IReadOnlyList<WfToken> ?? tokens.ToList();
         var taskList = tasks.ToList();
         var taskTokenIds = taskList.Select(task => task.TokenId).ToHashSet();
@@ -54,28 +62,44 @@ internal static class WfRuntimePause
     }
 
     /// <summary>
-    /// 判定实例当前是否处于「主动退回后暂停、等待发起人重提」态（即便退回目标是非 start 的中间审批节点）。
+    /// 判定实例当前是否处于「主动退回或强制退回后暂停、等待发起人重提」态
+    /// (即便退回目标是非 <c>start</c> 的中间审批节点)。
+    /// 不依赖调用方预先排序,按 <c>(Sequence, CreateTime, Id)</c> 确定最新生命周期事件。
     /// </summary>
     public static bool IsReturnedAwaitingResubmit(
         IEnumerable<WfHistory> events,
         IReadOnlyList<WfToken> tokens,
         bool hasOpenTask)
     {
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(tokens);
+
         if (!CanWaitForResubmit(tokens, hasOpenTask))
             return false;
 
-        WfHistoryEventType? latest = null;
+        WfHistory? latest = null;
         foreach (var item in events)
         {
-            if (item.EventType is WfHistoryEventType.TaskReturned or WfHistoryEventType.InstanceResubmitted)
-                latest = item.EventType;
+            if (item is null)
+                continue;
+            if (item.EventType is not (WfHistoryEventType.TaskReturned or WfHistoryEventType.InstanceResubmitted))
+                continue;
+
+            if (latest is null || CompareLifecycleOrder(item, latest) >= 0)
+                latest = item;
         }
 
-        return latest == WfHistoryEventType.TaskReturned;
+        return latest?.EventType == WfHistoryEventType.TaskReturned;
     }
 
-    private static bool CanWaitForResubmit(IReadOnlyList<WfToken> tokens, bool hasOpenTask)
+    /// <summary>
+    /// 判定 token 集合与开放任务状态是否满足「可等待发起人重提」的结构条件:
+    /// 无开放待办、无并行 <see cref="WfTokenStatus.WaitingJoin"/>,且恰好存在唯一一个根 <see cref="WfTokenStatus.Active"/> token。
+    /// </summary>
+    public static bool CanWaitForResubmit(IReadOnlyList<WfToken> tokens, bool hasOpenTask)
     {
+        ArgumentNullException.ThrowIfNull(tokens);
+
         if (hasOpenTask)
             return false;
 
@@ -94,8 +118,17 @@ internal static class WfRuntimePause
         return active is not null;
     }
 
+    private static int CompareLifecycleOrder(WfHistory left, WfHistory right)
+    {
+        var cmp = left.Sequence.CompareTo(right.Sequence);
+        if (cmp != 0) return cmp;
+        cmp = left.CreateTime.CompareTo(right.CreateTime);
+        if (cmp != 0) return cmp;
+        return left.Id.CompareTo(right.Id);
+    }
+
     /// <summary>审批节点的空人策略最终是阻断(含未配置转交人的转交)。</summary>
-    public static bool MayBlockWithoutApprover(WfModel model)
+    internal static bool MayBlockWithoutApprover(WfModel model)
     {
         foreach (var node in WfModelIndex.Build(model).Nodes)
         {

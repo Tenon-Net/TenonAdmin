@@ -1,5 +1,9 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using SqlSugar;
+using TenonAdmin.Core;
 using TenonAdmin.Workflow;
 
 namespace TenonAdmin.Tests;
@@ -95,6 +99,211 @@ public class WfRuntimePauseTests
         var row = Assert.Single(mine.GetProperty("data").GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetInt64() == instanceId);
         Assert.True(row.GetProperty("returnedToStarter").GetBoolean());
     }
+
+    [Fact]
+    public void Public_runtime_pause_handles_unsorted_events_non_start_return_and_parallel_tokens()
+    {
+        var model = new WfModel
+        {
+            Root = new WfNode
+            {
+                Id = "start",
+                Type = WfNodeType.Start,
+                Next = new WfNode
+                {
+                    Id = "node1",
+                    Type = WfNodeType.Approval,
+                    Name = "首节点审批",
+                    Next = new WfNode { Id = "node2", Type = WfNodeType.Approval, Name = "复核" },
+                },
+            },
+        };
+
+        var singleRootToken = new[]
+        {
+            new WfToken { Id = 10, InstanceId = 1, NodeId = "node1", Status = WfTokenStatus.Active },
+        };
+
+        // 逆序传入事件仍按 (Sequence, CreateTime, Id) 判定最新生命周期事件。
+        var descendingReturned = new[]
+        {
+            new WfHistory { Id = 3, Sequence = 3, EventType = WfHistoryEventType.TaskReturned },
+            new WfHistory { Id = 2, Sequence = 2, EventType = WfHistoryEventType.InstanceResubmitted },
+            new WfHistory { Id = 1, Sequence = 1, EventType = WfHistoryEventType.TaskReturned },
+        };
+        Assert.True(WfRuntimePause.CanWaitForResubmit(singleRootToken, hasOpenTask: false));
+        Assert.False(WfRuntimePause.CanWaitForResubmit(singleRootToken, hasOpenTask: true));
+        Assert.True(WfRuntimePause.IsReturnedAwaitingResubmit(descendingReturned, singleRootToken, hasOpenTask: false));
+        Assert.False(WfRuntimePause.IsReturnedAwaitingResubmit(descendingReturned, singleRootToken, hasOpenTask: true));
+
+        var returnedSnapshot = WfRuntimePause.Describe(model, singleRootToken, [], returnedAwaitingResubmit: true);
+        Assert.True(returnedSnapshot.ReturnedToStarter);
+        Assert.Empty(returnedSnapshot.BlockedNodeIds);
+        Assert.False(returnedSnapshot.HasPendingTask);
+        Assert.Equal(["node1"], returnedSnapshot.CurrentNodeIds);
+
+        // 最新为 InstanceResubmitted 时不再判为退回等待重提,同节点无待办按阻断处理。
+        var descendingResubmitted = new[]
+        {
+            new WfHistory { Id = 4, Sequence = 4, EventType = WfHistoryEventType.InstanceResubmitted },
+            new WfHistory { Id = 3, Sequence = 3, EventType = WfHistoryEventType.TaskReturned },
+        };
+        Assert.False(WfRuntimePause.IsReturnedAwaitingResubmit(descendingResubmitted, singleRootToken, hasOpenTask: false));
+        var blockedSnapshot = WfRuntimePause.Describe(model, singleRootToken, [], returnedAwaitingResubmit: false);
+        Assert.False(blockedSnapshot.ReturnedToStarter);
+        Assert.Equal(["node1"], blockedSnapshot.BlockedNodeIds);
+
+        // 并行分叉存在 WaitingJoin 或子 token 时不可等待重提。
+        var parallelTokens = new[]
+        {
+            new WfToken { Id = 10, InstanceId = 1, NodeId = "par", Status = WfTokenStatus.WaitingJoin, ForkId = 99 },
+            new WfToken { Id = 11, InstanceId = 1, NodeId = "node1", Status = WfTokenStatus.Active, ParentTokenId = 10, ForkId = 99 },
+        };
+        Assert.False(WfRuntimePause.CanWaitForResubmit(parallelTokens, hasOpenTask: false));
+        Assert.False(WfRuntimePause.IsReturnedAwaitingResubmit(descendingReturned, parallelTokens, hasOpenTask: false));
+    }
+
+    [Fact]
+    public async Task Batch_pause_reader_projects_mixed_states_and_respects_org_data_scope()
+    {
+        using var f = new WorkflowAppFactory();
+        var admin = await ClientFor(f, "superAdmin");
+        await AddUser(admin, "wf-pause-batch-starter");
+        var approverId = await AddUser(admin, "wf-pause-batch-approver");
+        var secondId = await AddUser(admin, "wf-pause-batch-second");
+
+        var pendingDefId = await Publish(admin, "批量对账-待办", ReturnToStartModel(approverId));
+        var blockedDefId = await Publish(admin, "批量对账-阻断", LeaderModel());
+        var twoStepDefId = await Publish(admin, "批量对账-非起点退回", TwoStepReturnToNode1Model(approverId, secondId));
+
+        var starter = await ClientFor(f, "wf-pause-batch-starter");
+        var approver = await ClientFor(f, "wf-pause-batch-approver");
+        var second = await ClientFor(f, "wf-pause-batch-second");
+
+        // 1. 待办运行中
+        var pendingStart = await PostEnvelope(starter, "/api/v1/workflow/instance/start", new { definitionId = pendingDefId });
+        var pendingId = pendingStart.GetProperty("data").GetProperty("instanceId").GetInt64();
+
+        // 2. 阻断运行中
+        var blockedStart = await PostEnvelope(starter, "/api/v1/workflow/instance/start", new { definitionId = blockedDefId });
+        var blockedId = blockedStart.GetProperty("data").GetProperty("instanceId").GetInt64();
+
+        // 3. 退回非起点审批节点(node1)等待重提
+        var returnStart = await PostEnvelope(starter, "/api/v1/workflow/instance/start", new { definitionId = twoStepDefId });
+        var returnedId = returnStart.GetProperty("data").GetProperty("instanceId").GetInt64();
+        var step1Task = returnStart.GetProperty("data").GetProperty("createdTaskId").GetInt64();
+        var step1Approve = await PostEnvelope(approver, "/api/v1/workflow/task/approve", new { taskId = step1Task });
+        var step2Task = step1Approve.GetProperty("data").GetProperty("createdTaskId").GetInt64();
+        Assert.Equal(0, (await PostEnvelope(second, "/api/v1/workflow/task/return",
+            new { taskId = step2Task, comment = "退回首节点修改" })).GetProperty("code").GetInt32());
+
+        // 4. 完结(已通过)
+        var doneStart = await PostEnvelope(starter, "/api/v1/workflow/instance/start", new { definitionId = pendingDefId });
+        var doneId = doneStart.GetProperty("data").GetProperty("instanceId").GetInt64();
+        var doneTask = doneStart.GetProperty("data").GetProperty("createdTaskId").GetInt64();
+        Assert.Equal(0, (await PostEnvelope(approver, "/api/v1/workflow/task/approve", new { taskId = doneTask }))
+            .GetProperty("code").GetInt32());
+
+        using (var scope = f.Services.CreateScope())
+        {
+            var reader = scope.ServiceProvider.GetRequiredService<IWfRuntimePauseReader>();
+            var states = await reader.GetPauseStatesAsync([pendingId, blockedId, returnedId, doneId, pendingId, 0, -1, 999_999_999]);
+
+            Assert.Equal(4, states.Count);
+
+            var pending = states[pendingId];
+            Assert.Equal(WfInstanceStatus.Running, pending.Status);
+            Assert.True(pending.HasPendingTask);
+            Assert.False(pending.ReturnedToStarter);
+            Assert.Empty(pending.BlockedNodeIds);
+            Assert.Equal(["approval"], pending.CurrentNodeIds);
+
+            var blocked = states[blockedId];
+            Assert.Equal(WfInstanceStatus.Running, blocked.Status);
+            Assert.False(blocked.HasPendingTask);
+            Assert.False(blocked.ReturnedToStarter);
+            Assert.Equal(["leader"], blocked.BlockedNodeIds);
+            Assert.Equal(["leader"], blocked.CurrentNodeIds);
+
+            var returned = states[returnedId];
+            Assert.Equal(WfInstanceStatus.Running, returned.Status);
+            Assert.False(returned.HasPendingTask);
+            Assert.True(returned.ReturnedToStarter);
+            Assert.Empty(returned.BlockedNodeIds);
+            Assert.Equal(["node1"], returned.CurrentNodeIds);
+
+            var done = states[doneId];
+            Assert.Equal(WfInstanceStatus.Approved, done.Status);
+            Assert.False(done.HasPendingTask);
+            Assert.False(done.ReturnedToStarter);
+            Assert.Empty(done.BlockedNodeIds);
+            Assert.Empty(done.CurrentNodeIds);
+        }
+
+        // 机构数据范围过滤:将 pendingId 移至其他机构并限定当前上下文只看机构 1 时,不应返回跨机构实例。
+        using (var scope = f.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ISqlSugarClient>();
+            await db.Updateable<WfInstance>()
+                .SetColumns(i => new WfInstance { CreateOrgId = 999 })
+                .Where(i => i.Id == pendingId)
+                .ExecuteCommandAsync();
+
+            var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+            var dataScope = scope.ServiceProvider.GetRequiredService<IDataScopeContext>();
+            var previousHttpContext = accessor.HttpContext;
+            var previousScope = dataScope.Current;
+            try
+            {
+                accessor.HttpContext = new DefaultHttpContext();
+                dataScope.Current = DataScopeResult.Restricted([1], includeSelf: false, userId: 0);
+                var reader = scope.ServiceProvider.GetRequiredService<IWfRuntimePauseReader>();
+                var scoped = await reader.GetPauseStatesAsync([pendingId, blockedId]);
+                Assert.False(scoped.ContainsKey(pendingId));
+                Assert.True(scoped.ContainsKey(blockedId));
+            }
+            finally
+            {
+                dataScope.Current = previousScope;
+                accessor.HttpContext = previousHttpContext;
+            }
+        }
+    }
+
+    private static object TwoStepReturnToNode1Model(long firstUserId, long secondUserId) => new
+    {
+        version = 1,
+        root = new
+        {
+            id = "start",
+            type = "start",
+            name = "发起",
+            next = new
+            {
+                id = "node1",
+                type = "approval",
+                name = "初审",
+                props = new
+                {
+                    assignee = new { provider = "user", @params = new Dictionary<string, object> { ["userIds"] = new[] { firstUserId } } },
+                    mode = "any",
+                },
+                next = new
+                {
+                    id = "node2",
+                    type = "approval",
+                    name = "复核",
+                    props = new
+                    {
+                        assignee = new { provider = "user", @params = new Dictionary<string, object> { ["userIds"] = new[] { secondUserId } } },
+                        mode = "any",
+                        returnPolicy = "prev",
+                    },
+                    next = (object?)null,
+                },
+            },
+        },
+    };
 
     private static object LeaderModel() => new
     {
