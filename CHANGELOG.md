@@ -16,6 +16,25 @@ The step-by-step release runbook (version bump, verify, merge to `main`, tag) li
 <!-- #region releases -->
 ## Unreleased
 
+## 0.9.1 - 2026-12-24
+
+### Added
+
+- **工作流管理员强制退回干预**（`#94`、`#96`）：`TenonAdmin.Workflow` 新增 `AdminForceReturnCmd`、`AdminForceReturnOp`、`IWfAdminInterventionService.ForceReturnAsync`、`IWorkflowNotifier.InstanceReturnedAsync` 与端点 `POST /api/v1/workflow/instance/force-return`（含 `WorkflowMenuSeed` 权限项），支持管理员将运行中、阻断或并行实例退回至已走过的目标节点（默认 `start`）供发起人重提；同步更新 OpenAPI `schema.d.ts` 及 Vue（`web/`）与 React（`web-react/`）监控/详情页操作与空节点弹窗守卫。
+- **工作流运行态停顿判定与批量读取器**（`#95`）：公开 `WfRuntimePause`（`Snapshot`、`Describe`、`IsReturnedAwaitingResubmit`、`CanWaitForResubmit`，保持 `MayBlockWithoutApprover` 为 `internal`）并使生命周期事件判定顺序无关；新增可替换服务 `IWfRuntimePauseReader` / `WfRuntimePauseReader`（`TryAddScoped` 注册，保留 `IOrgScoped` 数据范围过滤），用于批量对账实例停顿状态。
+- **机构隔离安全的已发布流程定义只读解析器**（`#100`）：新增独立可替换接口 `IWfPublishedDefinitionReader`（保持 `IWfDefinitionService` 兼容）与 `WfPublishedDefinitionOutput`，提供 `GetPublishedAsync` / `GetPublishedByNameAsync`；在保留 `IOrgScoped` 与软删过滤的前提下额外放行全局共享（`CreateOrgId == null`）及调用方本机构已发布定义，多条同名无法唯一消歧时抛出新增错误码 `WorkflowErrorCode.DefinitionNameAmbiguous`（`48056`，已同步双端中英文文案）。
+- **公开 `RolePermissionFallbackAttribute` 并支持动作级 `[ActiveSession]` 覆写**（`#98`）：将 `TenonAdmin.AspNetCore.RolePermissionFallbackAttribute` 调整为 `public sealed`，方便消费方在外部程序集编写自定义/复合权限码校验端点并保留 `MenuController.Routes` 可见性；控制器类级 `[RolePermission]` 在动作级单独标注 `[ActiveSession]`（且动作未显式再标 `[RolePermission]`）时跳过权限码校验，并与 `MenuController.Routes` 共用同一可授权路由判定。
+
+### Changed
+
+- **Vue 模板升级 `tenon-naive-pro-table` 至 `0.3.2`**（`#99`）：列显式设置 `align` 而未单独指定 `titleAlign` 时，表头优先跟随列级 `align` 而非回退至全局默认的 `center`。
+- **代码结构与可维护性整理**：后端抽取共享 OpenAPI schema transformer、统一注入 `TimeProvider` 并补齐 XML 注释；`TenonAdmin.Workflow` 拆分大型 partial 类并抽取共享查询辅助；Vue（`web/`）与 React（`web-react/`）拆解权限洞察、用户管理、实例详情等大页面并去重剪贴板/模块工具。
+
+### Fixed
+
+- **工作流并行分支卡片显示内部 `armId` 与 meta 错位**（`#97`）：`WfParallelArmOutput` 新增 `ArmName` 并在回放投影时填入去空白后的 `WfParallelArmDefinition.Name`（空/空白返回 `null`），已同步重新生成双端 `schema.d.ts`（含 `PingController` 待同步 XML 注释）；Vue 与 React `WfParallelForksCard` 优先展示 `armName`（兼容 `detail.model` 与 `armId` 兜底），并移除 Vue `.wf-meta` 在水平 flex 行内的多余 `margin-top`。
+- **SqlSugar 显式布尔比较**：将 `TenonAdmin.Mcp` 与 `TenonAdmin.Services` 等查询中的布尔谓词改为显式比较表达式，保障跨数据库方言兼容性。
+
 ## 0.9.0 - 2026-12-22
 
 ### Added
