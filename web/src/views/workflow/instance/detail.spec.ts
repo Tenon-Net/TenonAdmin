@@ -4,13 +4,32 @@ import { createI18n } from 'vue-i18n'
 import zhCN from '@/locales/zh-CN'
 import Detail from './detail.vue'
 
-const { getInstance, getHistory, takeBack, approve, runConfirm, authState } = vi.hoisted(() => ({
+const {
+  getInstance,
+  getHistory,
+  takeBack,
+  approve,
+  runConfirm,
+  authState,
+  routeState,
+  routerPush,
+  routerResolve,
+  removeTab,
+} = vi.hoisted(() => ({
   getInstance: vi.fn(),
   getHistory: vi.fn(),
   takeBack: vi.fn(),
   approve: vi.fn(),
   runConfirm: vi.fn(),
   authState: { allowAll: false },
+  routeState: {
+    params: {} as Record<string, unknown>,
+    path: '/workflow/instance/1/detail',
+    query: {} as Record<string, unknown>,
+  },
+  routerPush: vi.fn(),
+  routerResolve: vi.fn(),
+  removeTab: vi.fn(),
 }))
 
 vi.mock('naive-ui', async (importOriginal) => ({
@@ -18,8 +37,8 @@ vi.mock('naive-ui', async (importOriginal) => ({
   useMessage: () => ({ error: vi.fn(), warning: vi.fn() }),
 }))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: {}, path: '/workflow/instance/1/detail' }),
-  useRouter: () => ({ push: vi.fn() }),
+  useRoute: () => routeState,
+  useRouter: () => ({ push: routerPush, resolve: routerResolve }),
 }))
 vi.mock('@/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api')>(),
@@ -28,12 +47,22 @@ vi.mock('@/api', async (importOriginal) => ({
 }))
 vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ run: runConfirm }) }))
 vi.mock('@/composables/useTabTitle', () => ({ useTabTitle: () => vi.fn() }))
-vi.mock('@/stores/tabs', () => ({ useTabsStore: () => ({ removeTab: vi.fn() }) }))
+vi.mock('@/stores/tabs', () => ({ useTabsStore: () => ({ removeTab }) }))
 vi.mock('@/stores/user', () => ({ useUserStore: () => ({ userInfo: { userId: 1 } }) }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPerm: () => authState.allowAll }) }))
 vi.mock('@/components/DetailPage/index.vue', () => ({
   default: defineComponent({
-    setup: (_, { slots }) => () => h('div', [slots.actions?.(), slots.default?.()]),
+    emits: ['back'],
+    setup: (_, { emit, slots }) => () => h('div', [
+      h('button', {
+        type: 'button',
+        'data-testid': 'detail-back',
+        'aria-label': '返回',
+        onClick: () => emit('back'),
+      }),
+      slots.actions?.(),
+      slots.default?.(),
+    ]),
   }),
 }))
 vi.mock('@/components/UserSelect/index.vue', () => ({ default: { render: () => null } }))
@@ -59,6 +88,12 @@ let app: App<Element> | undefined
 
 afterEach(() => {
   authState.allowAll = false
+  routeState.params = {}
+  routeState.path = '/workflow/instance/1/detail'
+  routeState.query = {}
+  routerPush.mockReset()
+  routerResolve.mockReset()
+  removeTab.mockReset()
   app?.unmount()
   app = undefined
   document.body.replaceChildren()
@@ -75,6 +110,52 @@ async function mountDetail(detail: Record<string, unknown>, history: unknown[] =
   await nextTick()
   await nextTick()
   return host
+}
+
+function defaultResolveRoute(to: string) {
+  const path = to.split(/[?#]/, 1)[0] || ''
+  const knownRoutes: Record<string, { name: string }> = {
+    '/login': { name: 'login' },
+    '/initialization-error': { name: 'initialization-error' },
+    '/workflow/todo': { name: 'workflow-todo' },
+    '/workflow/done': { name: 'workflow-done' },
+    '/workbench': { name: 'workbench' },
+    '/mixing/sops': { name: 'mixing-sops' },
+    '/workflow/instance/1/detail': { name: 'detail-workflow-instance' },
+  }
+  const hit = knownRoutes[path]
+  if (hit) return { path, name: hit.name, matched: [{ name: 'layout' }, { name: hit.name }] }
+  return { path, name: 'not-found', matched: [{ name: 'layout' }, { name: 'not-found' }] }
+}
+
+async function mountRouteDetail(options: {
+  id?: string
+  path?: string
+  from?: unknown
+} = {}) {
+  const id = options.id ?? '1'
+  routeState.params = { id }
+  routeState.path = options.path ?? `/workflow/instance/${id}/detail`
+  routeState.query = options.from === undefined ? {} : { from: options.from }
+  routerResolve.mockImplementation((to: string) => defaultResolveRoute(to))
+  getInstance.mockResolvedValueOnce({ id, definitionName: '审批单', status: 1, hisTasks: [] })
+  getHistory.mockResolvedValueOnce([])
+  const host = document.createElement('div')
+  document.body.append(host)
+  app = createApp(Detail)
+  app.use(createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhCN } }))
+  app.mount(host)
+  await nextTick()
+  await nextTick()
+  return host
+}
+
+async function clickBack(host: ParentNode) {
+  const backButton = host.querySelector<HTMLButtonElement>('[data-testid="detail-back"]')
+  expect(backButton).toBeTruthy()
+  backButton!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  await Promise.resolve()
+  await nextTick()
 }
 
 describe('workflow instance detail variables', () => {
@@ -583,6 +664,94 @@ describe('workflow instance detail variables', () => {
     await nextTick()
     const options = [...document.querySelectorAll<HTMLElement>('.n-dropdown-option-body')].map((item) => item.textContent?.trim())
     expect(options).toEqual(['强制转办', '跳过节点', '强制退回', '终止'])
+  })
+})
+
+describe('workflow instance detail route-mode back navigation', () => {
+  it('导航完成后关闭原详情标签，而不是已被路由更新的目标路径', async () => {
+    routerPush.mockImplementation(async (target: string) => {
+      // 模拟 Vue Router 在 push Promise resolve 之前更新响应式 route.path
+      routeState.path = target.split(/[?#]/, 1)[0] || target
+      return undefined
+    })
+    const host = await mountRouteDetail({ from: '/workflow/done' })
+
+    await clickBack(host)
+
+    expect(routerPush).toHaveBeenCalledWith('/workflow/done')
+    expect(routeState.path).toBe('/workflow/done')
+    expect(removeTab).toHaveBeenCalledTimes(1)
+    expect(removeTab).toHaveBeenCalledWith('/workflow/instance/1/detail')
+  })
+
+  it('router.push 返回导航失败时不关闭当前详情标签', async () => {
+    routerPush.mockResolvedValueOnce({ type: 4, from: '/workflow/instance/1/detail', to: '/workflow/todo' })
+    const host = await mountRouteDetail({ from: '/workflow/done' })
+
+    await clickBack(host)
+
+    expect(routerPush).toHaveBeenCalledWith('/workflow/done')
+    expect(removeTab).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    '/workbench',
+    '/mixing/sops?sopCode=SOP-1',
+    '/workflow/done?status=1',
+  ])('保留合法站内业务来源路径并返回 (%s)', async (from) => {
+    routerPush.mockImplementation(async (target: string) => {
+      routeState.path = target.split(/[?#]/, 1)[0] || target
+      return undefined
+    })
+    const host = await mountRouteDetail({ from })
+
+    await clickBack(host)
+
+    expect(routerPush).toHaveBeenCalledWith(from)
+    expect(removeTab).toHaveBeenCalledWith('/workflow/instance/1/detail')
+  })
+
+  it.each([
+    'https://evil.com/phish',
+    'http://evil.com',
+    '//evil.com/workbench',
+    '/a\\b',
+    '/workbench\n/evil',
+    '/workbench\r\n/evil',
+    '/workbench\u0000/evil',
+    '/workbench\u007f/evil',
+    'workbench',
+    '/non-existent-route',
+    '/login',
+    '/login?redirect=/workbench',
+    '/initialization-error',
+    '/workflow/instance/1/detail',
+    '/workflow/instance/1/detail?from=/workbench',
+  ])('非法、受限、不存在或指向自身的来源路径回退到 /workflow/todo (%s)', async (from) => {
+    routerPush.mockImplementation(async (target: string) => {
+      routeState.path = target.split(/[?#]/, 1)[0] || target
+      return undefined
+    })
+    const host = await mountRouteDetail({ from })
+
+    await clickBack(host)
+
+    expect(routerPush).toHaveBeenCalledWith('/workflow/todo')
+    expect(removeTab).toHaveBeenCalledWith('/workflow/instance/1/detail')
+  })
+
+  it('路由解析无任何匹配记录（matched 为空）时回退到 /workflow/todo', async () => {
+    routerPush.mockImplementation(async (target: string) => {
+      routeState.path = target.split(/[?#]/, 1)[0] || target
+      return undefined
+    })
+    const host = await mountRouteDetail({ from: '/unmatched-dynamic-page' })
+    routerResolve.mockReturnValueOnce({ path: '/unmatched-dynamic-page', name: undefined, matched: [] })
+
+    await clickBack(host)
+
+    expect(routerPush).toHaveBeenCalledWith('/workflow/todo')
+    expect(removeTab).toHaveBeenCalledWith('/workflow/instance/1/detail')
   })
 })
 

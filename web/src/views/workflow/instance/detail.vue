@@ -474,13 +474,44 @@ watch(uid, (id) => {
   void load(id)
 }, { immediate: true })
 
-/** 只接受本模块列表路径,避免 query 把返回做成外链。 */
-function listPathFromQuery(): string {
-  const from = route.query.from
-  if (typeof from !== 'string' || !from.startsWith('/workflow/') || from.includes('://') || from.includes('\\')) {
-    return '/workflow/todo'
+const FALLBACK_BACK_PATH = '/workflow/todo'
+const DISALLOWED_BACK_ROUTES = new Set(['not-found', 'login', 'initialization-error'])
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
   }
-  return from
+  return false
+}
+
+/** 允许安全的站内来源路径（支持携带 query）；拒绝外链、控制字符、受限/未匹配路由及自身路径。 */
+function listPathFromQuery(): string {
+  const from = route.query?.from
+  if (
+    typeof from !== 'string'
+    || !from.startsWith('/')
+    || from.startsWith('//')
+    || from.includes('://')
+    || from.includes('\\')
+    || hasControlChar(from)
+  ) {
+    return FALLBACK_BACK_PATH
+  }
+  try {
+    const resolved = router.resolve(from)
+    const routeName = typeof resolved.name === 'string' ? resolved.name : ''
+    if (
+      resolved.matched.length === 0
+      || DISALLOWED_BACK_ROUTES.has(routeName)
+      || resolved.path === route.path
+    ) {
+      return FALLBACK_BACK_PATH
+    }
+    return from
+  } catch {
+    return FALLBACK_BACK_PATH
+  }
 }
 
 function onBack() {
@@ -488,8 +519,12 @@ function onBack() {
     emit('back')
     return
   }
-  const listPath = listPathFromQuery()
-  void router.push(listPath).then(() => tabs.removeTab(route.path))
+  const currentPath = route.path
+  const target = listPathFromQuery()
+  if (target === currentPath) return
+  void router.push(target).then((failure) => {
+    if (!failure) tabs.removeTab(currentPath)
+  })
 }
 
 function openAction(kind: WfInstanceActionKind) {

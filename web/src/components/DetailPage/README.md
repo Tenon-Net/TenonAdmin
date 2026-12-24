@@ -13,7 +13,7 @@
 ## Emits
 
 - `back` —— 点返回。**语义交父级决定**:
-  - 路由态(独立标签):`router.push(列表路径).then(() => tabs.removeTab(当前详情 path))`,关掉本详情标签回列表。
+  - 路由态(独立标签):必须先用局部变量保存当前详情路径 `const currentPath = route.path`,再 `router.push(列表路径).then((failure) => { if (!failure) tabs.removeTab(currentPath) })`,关掉本详情标签回列表。**切勿在 `.then()` 内读取响应式 `route.path`** —— 导航 resolve 时 `route.path` 已变为目标路径,会误关目标标签并触发回跳。
   - 就地态(列表页内切换):清掉列表页的 `detailId` 状态即回列表。
 
 ## Slots

@@ -328,7 +328,8 @@ const isInline = computed(() => props.id != null)
 const uid = computed<ApiId>(() => props.id ?? String(route.params.id))
 // watch(uid, load, { immediate: true })  —— 同名参数路由可能复用实例，用 watch 而非 onMounted
 // load 成功后:if (!isInline.value) setTabTitle(record.name)
-// onBack:isInline ? emit('back') : router.push(列表路径).then(() => tabs.removeTab(route.path))
+// onBack:先用局部变量捕获 currentPath = route.path，切勿在 .then() 内读取响应式 route.path
+// isInline ? emit('back') : router.push(列表路径).then((failure) => { if (!failure) tabs.removeTab(currentPath) })
 </script>
 <template>
   <DetailPage :title="title" :loading="loading" @back="onBack"> …n-descriptions… </DetailPage>
