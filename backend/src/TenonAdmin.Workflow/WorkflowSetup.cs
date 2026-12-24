@@ -157,8 +157,9 @@ public static class WorkflowSetup
         // 高级签核动作独立授权/替换；默认复用同一个任务服务实例。
         services.TryAddScoped<IWfTaskSignService, WfTaskSignService>();
 
-        // 定义 CRUD + 发布/版本。
+        // 定义 CRUD + 发布/版本；面向业务发起方的只读解析独立注册，避免破坏既有 IWfDefinitionService 替换实现。
         services.TryAddScoped<IWfDefinitionService, WfDefinitionService>();
+        services.TryAddScoped<IWfPublishedDefinitionReader, WfDefinitionService>();
 
         // 发起 / 我发起的 / 详情(含 FormBinder 挂载点) / 事件流。
         services.TryAddScoped<IWfInstanceService, WfInstanceService>();

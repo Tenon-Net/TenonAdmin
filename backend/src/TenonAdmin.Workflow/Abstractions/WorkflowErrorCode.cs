@@ -179,6 +179,9 @@ public static class WorkflowErrorCode
     /// <summary>流程模型禁止办理人委托当前待办。</summary>
     public const int DelegateNotAllowed = 48055;
 
+    /// <summary>存在多条同名已发布流程定义且无法按当前机构或全局共享定义唯一消歧。</summary>
+    public const int DefinitionNameAmbiguous = 48056;
+
     internal static AdminException ModelActionDisabled(int code) =>
         Exception(code, new Dictionary<string, object?> { ["reason"] = "modelDisabled" });
 
