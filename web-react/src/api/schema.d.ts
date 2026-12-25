@@ -7752,6 +7752,323 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workflow/mobile/envelope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfWfMobileEnvelopeOutput"];
+                        "application/json": components["schemas"]["ResultOfWfMobileEnvelopeOutput"];
+                        "text/json": components["schemas"]["ResultOfWfMobileEnvelopeOutput"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflow/mobile/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WfMobileUnlockInput"];
+                    "text/json": components["schemas"]["WfMobileUnlockInput"];
+                    "application/*+json": components["schemas"]["WfMobileUnlockInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfWfMobileUnlockOutput"];
+                        "application/json": components["schemas"]["ResultOfWfMobileUnlockOutput"];
+                        "text/json": components["schemas"]["ResultOfWfMobileUnlockOutput"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflow/mobile/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WfMobileDecideInput"];
+                    "text/json": components["schemas"]["WfMobileDecideInput"];
+                    "application/*+json": components["schemas"]["WfMobileDecideInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfWfMobileEnvelopeOutput"];
+                        "application/json": components["schemas"]["ResultOfWfMobileEnvelopeOutput"];
+                        "text/json": components["schemas"]["ResultOfWfMobileEnvelopeOutput"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflow/mobile-share/preference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfWfMobileUserPrefOutput"];
+                        "application/json": components["schemas"]["ResultOfWfMobileUserPrefOutput"];
+                        "text/json": components["schemas"]["ResultOfWfMobileUserPrefOutput"];
+                    };
+                };
+            };
+        };
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WfMobileUserPrefInput"];
+                    "text/json": components["schemas"]["WfMobileUserPrefInput"];
+                    "application/*+json": components["schemas"]["WfMobileUserPrefInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfWfMobileUserPrefOutput"];
+                        "application/json": components["schemas"]["ResultOfWfMobileUserPrefOutput"];
+                        "text/json": components["schemas"]["ResultOfWfMobileUserPrefOutput"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflow/mobile-share/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WfMobileShareSendInput"];
+                    "text/json": components["schemas"]["WfMobileShareSendInput"];
+                    "application/*+json": components["schemas"]["WfMobileShareSendInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfWfMobileShareSendOutput"];
+                        "application/json": components["schemas"]["ResultOfWfMobileShareSendOutput"];
+                        "text/json": components["schemas"]["ResultOfWfMobileShareSendOutput"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflow/mobile-share/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    InstanceId?: null | number | string;
+                    Status?: components["schemas"]["WfMobileShareStatus"];
+                    Current?: number | string;
+                    Size?: number | string;
+                    SortField?: string;
+                    SortOrder?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfPagedListOfWfMobileShareItemOutput"];
+                        "application/json": components["schemas"]["ResultOfPagedListOfWfMobileShareItemOutput"];
+                        "text/json": components["schemas"]["ResultOfPagedListOfWfMobileShareItemOutput"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflow/mobile-share/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WfMobileShareRevokeInput"];
+                    "text/json": components["schemas"]["WfMobileShareRevokeInput"];
+                    "application/*+json": components["schemas"]["WfMobileShareRevokeInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ResultOfboolean"];
+                        "application/json": components["schemas"]["ResultOfboolean"];
+                        "text/json": components["schemas"]["ResultOfboolean"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workflow/outbox/page": {
         parameters: {
             query?: never;
@@ -12106,6 +12423,34 @@ export interface components {
          * @description 分页结果模型(设计 §5.7)——所有分页查询的统一返回。ORM 中立(放 Core),
          *     SqlSugar 侧的 `ToPagedListAsync` 扩展负责把查询物化成它。
          */
+        PagedListOfWfMobileShareItemOutput: {
+            /**
+             * Format: int32
+             * @description 当前页码(从 1 起)
+             */
+            current?: number | string;
+            /**
+             * Format: int32
+             * @description 每页条数
+             */
+            size?: number | string;
+            /**
+             * Format: int32
+             * @description 总记录数
+             */
+            total?: number | string;
+            /**
+             * Format: int32
+             * @description 总页数(向上取整;Size 为 0 时为 0)
+             */
+            pages?: number | string;
+            /** @description 当前页数据 */
+            items?: components["schemas"]["WfMobileShareItemOutput"][];
+        };
+        /**
+         * @description 分页结果模型(设计 §5.7)——所有分页查询的统一返回。ORM 中立(放 Core),
+         *     SqlSugar 侧的 `ToPagedListAsync` 扩展负责把查询物化成它。
+         */
         PagedListOfWfOutboxOutput: {
             /**
              * Format: int32
@@ -13927,6 +14272,27 @@ export interface components {
          *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
          *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
          */
+        ResultOfPagedListOfWfMobileShareItemOutput: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["PagedListOfWfMobileShareItemOutput"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
         ResultOfPagedListOfWfOutboxOutput: {
             /**
              * Format: int32
@@ -14466,6 +14832,90 @@ export interface components {
             /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
             message?: null | string;
             data?: null | components["schemas"]["WfInstanceDetailOutput"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
+        ResultOfWfMobileEnvelopeOutput: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["WfMobileEnvelopeOutput"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
+        ResultOfWfMobileShareSendOutput: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["WfMobileShareSendOutput"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
+        ResultOfWfMobileUnlockOutput: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["WfMobileUnlockOutput"];
+        };
+        /**
+         * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
+         *     字段分工:Code 给机器判断;MsgKey+Args 给前端 i18n 渲染;
+         *     Message 是后端兜底文案(非浏览器调用方降级用,浏览器端应忽略它);Data 为业务载荷。<example>
+         *     成功:`{ "code": 0, "msgKey": "common.success", "data": {...} }`<br />
+         *     失败:`{ "code": 40001, "msgKey": "error.auth.passwordWrong", "args": {}, "message": "...", "data": null }`</example>
+         */
+        ResultOfWfMobileUserPrefOutput: {
+            /**
+             * Format: int32
+             * @description 业务码,0 为成功,其余见 ErrorCode 分段
+             */
+            code?: number | string;
+            /** @description 语义键(前端 i18n 语言包的键),如 `error.auth.passwordWrong` */
+            msgKey?: null | string;
+            /** @description 文案插值参数,与语言包模板占位符对应;无参数时为 null(序列化省略) */
+            args?: null | Record<string, never>;
+            /** @description 兜底文案(仅降级用途,浏览器端一律走 MsgKey 翻译) */
+            message?: null | string;
+            data?: null | components["schemas"]["WfMobileUserPrefOutput"];
         };
         /**
          * @description 统一返回模型(设计 §6/§13.2)——所有接口的响应外壳。
@@ -16057,6 +16507,142 @@ export interface components {
             requestId?: null | string;
         };
         WfInstanceStatus: number;
+        WfMobileAttachmentOutput: {
+            /** Format: int64 */
+            id?: number | string;
+            fieldLabel?: string;
+            originalName?: string;
+            extension?: string;
+            /** Format: int64 */
+            sizeBytes?: number | string;
+            previewKind?: null | string;
+            viewUrl?: null | string;
+        };
+        WfMobileDecideInput: {
+            action?: string;
+            comment?: null | string;
+            targetNodeId?: null | string;
+            requestId?: null | string;
+        };
+        WfMobileEnvelopeOutput: {
+            state: string;
+            definitionName?: null | string;
+            nodeName?: null | string;
+            maskedAssigneeName?: null | string;
+            /** Format: date-time */
+            expiresAtUtc?: null | string;
+            /** Format: int32 */
+            attemptsLeft?: null | number | string;
+            pending?: null | components["schemas"]["WfMobilePendingDetailOutput"];
+            receipt?: null | components["schemas"]["WfMobileReceiptOutput"];
+        };
+        WfMobilePendingDetailOutput: {
+            /** Format: int64 */
+            instanceId?: number | string;
+            /** Format: int64 */
+            taskId?: number | string;
+            definitionName?: string;
+            businessKey?: null | string;
+            nodeName?: string;
+            starterName?: null | string;
+            /** Format: date-time */
+            taskCreateTime?: string;
+            /** Format: date-time */
+            dueTime?: null | string;
+            summaryFields?: components["schemas"]["WfMobileSummaryFieldOutput"][];
+            attachments?: components["schemas"]["WfMobileAttachmentOutput"][];
+            requiresDesktopForm?: boolean;
+            canApprove?: boolean;
+            canReturn?: boolean;
+            canReject?: boolean;
+            returnPolicy?: null | components["schemas"]["WfReturnPolicy"];
+            returnTargets?: components["schemas"]["WfMobileReturnTargetOutput"][];
+            buttonLabels?: null | components["schemas"]["WfButtonLabels"];
+        };
+        WfMobileReceiptOutput: {
+            outcome: string;
+            myAction?: null | components["schemas"]["WfTaskAction"];
+            /** Format: date-time */
+            actedAt?: null | string;
+            myComment?: null | string;
+            instanceStatus?: components["schemas"]["WfInstanceStatus"];
+            currentNodeSummary?: null | string;
+        };
+        WfMobileReturnTargetOutput: {
+            nodeId?: string;
+            nodeName?: string;
+        };
+        WfMobileShareItemOutput: {
+            /** Format: int64 */
+            id?: number | string;
+            /** Format: int64 */
+            instanceId?: number | string;
+            /** Format: int64 */
+            taskId?: number | string;
+            /** Format: int64 */
+            userId?: number | string;
+            assigneeName?: null | string;
+            nodeId?: string;
+            nodeName?: null | string;
+            definitionName?: string;
+            businessKey?: null | string;
+            status?: components["schemas"]["WfMobileShareStatus"];
+            /** Format: int32 */
+            failedVerifyCount?: number | string;
+            /** Format: date-time */
+            expiresAtUtc?: string;
+            /** Format: date-time */
+            unlockedAtUtc?: null | string;
+            /** Format: date-time */
+            consumedAtUtc?: null | string;
+            consumedAction?: null | components["schemas"]["WfTaskAction"];
+            /** Format: date-time */
+            revokedAtUtc?: null | string;
+            /** Format: date-time */
+            createTime?: string;
+        };
+        WfMobileShareRevokeInput: {
+            /** Format: int64 */
+            id?: number | string;
+        };
+        WfMobileShareSendInput: {
+            /** Format: int64 */
+            instanceId?: number | string;
+            /** Format: int64 */
+            taskId?: null | number | string;
+            /** Format: int64 */
+            userId?: null | number | string;
+        };
+        WfMobileShareSendOutput: {
+            /** Format: int32 */
+            sentCount?: number | string;
+            maskedRecipients?: string[];
+            /** Format: date-time */
+            expiresAtUtc?: string;
+        };
+        WfMobileShareStatus: number;
+        WfMobileSummaryFieldOutput: {
+            key?: string;
+            label?: string;
+            value?: string;
+            kind?: string;
+        };
+        WfMobileUnlockInput: {
+            accessCode?: null | string;
+        };
+        WfMobileUnlockOutput: {
+            unlockTicket: string;
+            /** Format: date-time */
+            unlockExpiresAtUtc: string;
+            envelope: components["schemas"]["WfMobileEnvelopeOutput"];
+        };
+        WfMobileUserPrefInput: {
+            enabled?: boolean;
+        };
+        WfMobileUserPrefOutput: {
+            hostEnabled?: boolean;
+            userEnabled?: boolean;
+        };
         WfModel: {
             /** Format: int32 */
             version?: number | string;
@@ -16101,6 +16687,7 @@ export interface components {
             /** Format: int64 */
             nobodyTransferUserId?: null | number | string;
             deduplicateAdjacentApprovers?: null | boolean;
+            allowMobileApproval?: null | boolean;
             formPerms?: null | components["schemas"]["WfFormFieldPerm"][];
             webhookUrl?: null | string;
             webhookMethod?: null | string;
@@ -16239,6 +16826,7 @@ export interface components {
             returnPolicy?: null | components["schemas"]["WfReturnPolicy"];
             buttonLabels?: null | components["schemas"]["WfButtonLabels"];
             formPerms?: null | components["schemas"]["WfFormFieldPerm"][];
+            allowMobileApproval?: null | boolean;
         };
         WfRuntimeParallelArmOutput: {
             id?: string;

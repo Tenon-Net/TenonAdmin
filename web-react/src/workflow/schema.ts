@@ -130,6 +130,8 @@ export interface WfNodeProps {
   nobody?: WfNobodyAction
   nobodyTransferUserId?: number | string
   deduplicateAdjacentApprovers?: boolean | null
+  /** 是否允许通过移动端分享链接免登审批（null/true 允许，false 禁止）。 */
+  allowMobileApproval?: boolean | null
   /** 审批节点字段权限;缺失项按 editable 处理。 */
   formPerms?: WfFormFieldPerm[]
   webhookUrl?: string

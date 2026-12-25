@@ -24,6 +24,7 @@ vi.mock('@/components/Can', () => ({ Can: ({ children }: { children: ReactNode }
 vi.mock('@/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api')>(),
   wfInstanceApi: { monitor: vi.fn(), get, forceTransfer, forceReturn, terminate, skip },
+  wfMobileShareApi: { page: vi.fn().mockResolvedValue({ items: [], total: 0 }), revoke: vi.fn() },
   wfOutboxApi: { page: vi.fn().mockResolvedValue({ items: [], total: 0 }), replay: vi.fn() },
 }))
 vi.mock('@/components/DataTable', () => ({

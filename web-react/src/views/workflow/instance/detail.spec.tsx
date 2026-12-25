@@ -47,6 +47,10 @@ vi.mock('@/api', async () => {
       takeBack: vi.fn().mockResolvedValue({}),
       urge: vi.fn().mockResolvedValue(true),
     },
+    wfMobileShareApi: {
+      getPreference: vi.fn().mockResolvedValue({ hostEnabled: false, userEnabled: false }),
+      send: vi.fn().mockResolvedValue({ sentCount: 1, maskedRecipients: ['b***@example.test'] }),
+    },
   }
 })
 vi.mock('react-router-dom', () => ({
@@ -76,7 +80,7 @@ vi.mock('@/hooks/useConfirm', () => ({
   }),
 }))
 
-import { wfInstanceApi, wfTaskApi } from '@/api'
+import { wfInstanceApi, wfMobileShareApi, wfTaskApi } from '@/api'
 import WfInstanceDetailPage from './detail'
 
 const model = (() => {
@@ -771,5 +775,22 @@ describe('WfInstanceDetailPage 动词', () => {
     fireEvent.click(await screen.findByRole('button', { name: '运维干预' }))
     const items = await screen.findAllByRole('menuitem')
     expect(items.map((item) => item.textContent?.trim())).toEqual(['强制转办', '跳过节点', '强制退回', '终止'])
+  })
+
+  it('开启手机免登审批后发起人可手动发送手机审批链接', async () => {
+    vi.mocked(wfMobileShareApi.getPreference).mockResolvedValueOnce({ hostEnabled: true, userEnabled: false })
+    vi.mocked(wfMobileShareApi.send).mockResolvedValueOnce({ sentCount: 1, maskedRecipients: ['b***@example.test'] })
+    mount(detailOf({
+      starterUserId: 100,
+      returnedToStarter: false,
+      currentTasks: [{ taskId: 90, tokenId: 1, nodeId: 'ap1', nodeName: '经理审批' }],
+      model: {
+        version: 1,
+        root: { id: 'start', type: 'start', name: '发起', next: { id: 'ap1', type: 'approval', name: '经理审批', props: {}, next: null } },
+      },
+    }))
+
+    fireEvent.click(await screen.findByRole('button', { name: '发送手机审批' }))
+    await waitFor(() => expect(wfMobileShareApi.send).toHaveBeenCalledWith({ instanceId: '5' }))
   })
 })

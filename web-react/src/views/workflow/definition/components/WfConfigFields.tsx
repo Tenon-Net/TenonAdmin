@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react'
-import { Button, Collapse, Form, Input, InputNumber, Radio, Select } from 'antd'
+import { Button, Collapse, Form, Input, InputNumber, Radio, Select, Switch } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { AppIcon } from '@/components/AppIcon'
 import { ApiSelect, type ApiFetch } from '@/components/ApiSelect'
@@ -240,6 +240,9 @@ function ApprovalAdvancedFields({ node, model, form, set, errors }: ApprovalFiel
             <UserSelect source="workflow" allowClear value={form.timeoutTransferUserId ?? undefined} onChange={(value: WfId | null) => set({ timeoutTransferUserId: value ?? null })} />
           </Form.Item>
         ) : null}
+        <Form.Item label={t('workflow.designer.allowMobileApproval')}>
+          <Switch checked={form.allowMobileApproval} onChange={(allowMobileApproval) => set({ allowMobileApproval })} />
+        </Form.Item>
         {(['Approve', 'Reject', 'Return', 'Transfer', 'Delegate', 'Urge'] as const).map((suffix) => {
           const key = `label${suffix}` as keyof Pick<WfConfigDrawerForm, 'labelApprove' | 'labelReject' | 'labelReturn' | 'labelTransfer' | 'labelDelegate' | 'labelUrge'>
           const action = suffix.toLowerCase()

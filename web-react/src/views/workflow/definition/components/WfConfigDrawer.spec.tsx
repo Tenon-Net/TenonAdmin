@@ -145,4 +145,20 @@ describe('WfConfigDrawer', () => {
       maxAttempts: 5,
     })
   })
+
+  it('审批节点高级区可关闭允许手机端免登审批并写回模型', async () => {
+    const onModelChange = vi.fn()
+    const model = modelWith(createApprovalNode({ id: 'ap1', name: '经理审批' }))
+    render(<Host initial={model} nodeId="ap1" onModelChange={onModelChange} />)
+
+    await screen.findByLabelText('节点名称')
+    openAdvanced()
+    const toggle = itemByLabel('允许手机端免登审批').querySelector('button[role="switch"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }))
+
+    await waitFor(() => expect(onModelChange).toHaveBeenCalled())
+    expect(onModelChange.mock.calls.at(-1)![0].root.next.props.allowMobileApproval).toBe(false)
+  })
 })
