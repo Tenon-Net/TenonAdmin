@@ -99,6 +99,7 @@ function projectRuntimeProps(value: unknown): WfNodeProps | undefined {
       isRecord(permission) && typeof permission.field === 'string'
         && (permission.access == null || permission.access === 'hidden' || permission.access === 'readonly' || permission.access === 'editable'))
   }
+  if (typeof value.allowMobileApproval === 'boolean') props.allowMobileApproval = value.allowMobileApproval
   return props
 }
 

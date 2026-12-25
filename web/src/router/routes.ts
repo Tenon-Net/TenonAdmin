@@ -23,6 +23,13 @@ export const staticRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/mfa/index.vue'),
     meta: { public: true },
   },
+  // 移动端免登分享审批(Issue #101):独立公开整屏页,不走后台登录态与壳布局。
+  {
+    path: '/m/approve/:token?',
+    name: 'workflow-mobile-approve',
+    component: () => import('@/views/mobile/approve.vue'),
+    meta: { public: true },
+  },
   {
     path: '/module',
     name: 'module',

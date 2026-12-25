@@ -12,6 +12,7 @@ import type { ApiId } from '@/types/api'
 const views = import.meta.glob([
   '/src/views/**/*.vue',
   '!/src/views/**/components/**',
+  '!/src/views/mobile/**',
 ]) as Record<string, () => Promise<Component>>
 const viewKeys = new Set(Object.keys(views))
 

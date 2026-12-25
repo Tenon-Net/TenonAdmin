@@ -92,6 +92,7 @@ export type WfEditorNodeConfig =
     timeout?: WfTimeout
     buttonLabels?: WfButtonLabels
     formPerms?: WfFormFieldPerm[]
+    allowMobileApproval?: boolean
   })
   | (WfEditorNodeConfigBase & {
     type: 'cc'
@@ -252,6 +253,7 @@ export function applyNodeConfiguration(
       ? JSON.parse(JSON.stringify(config.timeout)) as WfTimeout
       : undefined,
       buttonLabels: compactButtonLabels(config.buttonLabels),
+      allowMobileApproval: config.allowMobileApproval === false ? false : undefined,
       ...(config.formPerms ? { formPerms: JSON.parse(JSON.stringify(config.formPerms)) as WfFormFieldPerm[] } : {}),
   }
   return next

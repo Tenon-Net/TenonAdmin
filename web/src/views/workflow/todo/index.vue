@@ -3,12 +3,12 @@
  * 待我审批列表。菜单 component 填 `workflow/todo/index`。
  * 行点「办理」进实例详情(`/workflow/instance/:id/detail`)。
  */
-import { h, onActivated, onDeactivated, onScopeDispose, shallowRef, useTemplateRef } from 'vue'
+import { h, onActivated, onDeactivated, onMounted, onScopeDispose, shallowRef, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { NButton, NEmpty, NSpace, NTag, useMessage } from 'naive-ui'
+import { NButton, NEmpty, NSpace, NSwitch, NTag, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pro-table'
-import { wfTaskApi } from '@/api'
+import { wfMobileShareApi, wfTaskApi } from '@/api'
 import { formatWorkflowDateTime } from '@/workflow/statusLabels'
 import { workflowTodoBus } from '@/composables/useRealtime'
 import { translateError } from '@/utils/error'
@@ -18,6 +18,30 @@ const { t } = useI18n()
 const router = useRouter()
 const message = useMessage()
 const tableRef = useTemplateRef<ProTableInst<WfTodoItem>>('tableRef')
+
+const mobileHostEnabled = shallowRef(false)
+const mobileUserEnabled = shallowRef(false)
+const mobilePrefSaving = shallowRef(false)
+
+onMounted(async () => {
+  const pref = await wfMobileShareApi.getPreference().catch(() => null)
+  if (!pref) return
+  mobileHostEnabled.value = Boolean(pref.hostEnabled)
+  mobileUserEnabled.value = Boolean(pref.userEnabled)
+})
+
+async function onToggleMobilePref(next: boolean) {
+  mobilePrefSaving.value = true
+  try {
+    const saved = await wfMobileShareApi.setPreference(next)
+    mobileUserEnabled.value = Boolean(saved.userEnabled)
+    message.success(t(saved.userEnabled ? 'workflow.todo.mobileApprovalOn' : 'workflow.todo.mobileApprovalOff'))
+  } catch (e) {
+    message.error(translateError(e))
+  } finally {
+    mobilePrefSaving.value = false
+  }
+}
 
 function openDetail(r: WfTodoItem) {
   void router.push({
@@ -134,8 +158,31 @@ const columns: ProTableColumn<WfTodoItem>[] = [
     @row-click="(row: WfTodoItem) => openDetail(row)"
     @error="(e) => message.error(translateError(e))"
   >
+    <template v-if="mobileHostEnabled" #toolbar>
+      <div class="wf-mobile-pref-switch">
+        <span class="wf-mobile-pref-label">{{ t('workflow.todo.mobileApproval') }}</span>
+        <n-switch
+          size="small"
+          :value="mobileUserEnabled"
+          :loading="mobilePrefSaving"
+          @update:value="onToggleMobilePref"
+        />
+      </div>
+    </template>
     <template #empty>
       <n-empty :description="t('workflow.todo.empty')" size="small" />
     </template>
   </ProTable>
 </template>
+
+<style scoped>
+.wf-mobile-pref-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.wf-mobile-pref-label {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+</style>

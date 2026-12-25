@@ -4,18 +4,20 @@ import { createI18n } from 'vue-i18n'
 import zhCN from '@/locales/zh-CN'
 import Detail from './detail.vue'
 
-const { getInstance, getHistory, takeBack, approve, runConfirm, authState } = vi.hoisted(() => ({
+const { getInstance, getHistory, takeBack, approve, runConfirm, authState, mobileGetPref, mobileSend } = vi.hoisted(() => ({
   getInstance: vi.fn(),
   getHistory: vi.fn(),
   takeBack: vi.fn(),
   approve: vi.fn(),
   runConfirm: vi.fn(),
   authState: { allowAll: false },
+  mobileGetPref: vi.fn().mockResolvedValue({ hostEnabled: false, userEnabled: false }),
+  mobileSend: vi.fn().mockResolvedValue({ sentCount: 1, maskedRecipients: ['b***@example.test'] }),
 }))
 
 vi.mock('naive-ui', async (importOriginal) => ({
   ...await importOriginal<typeof import('naive-ui')>(),
-  useMessage: () => ({ error: vi.fn(), warning: vi.fn() }),
+  useMessage: () => ({ error: vi.fn(), warning: vi.fn(), success: vi.fn() }),
 }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: {}, path: '/workflow/instance/1/detail' }),
@@ -25,6 +27,7 @@ vi.mock('@/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api')>(),
   wfInstanceApi: { get: getInstance, history: getHistory },
   wfTaskApi: { takeBack, approve },
+  wfMobileShareApi: { getPreference: mobileGetPref, send: mobileSend },
 }))
 vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ run: runConfirm }) }))
 vi.mock('@/composables/useTabTitle', () => ({ useTabTitle: () => vi.fn() }))
@@ -583,6 +586,27 @@ describe('workflow instance detail variables', () => {
     await nextTick()
     const options = [...document.querySelectorAll<HTMLElement>('.n-dropdown-option-body')].map((item) => item.textContent?.trim())
     expect(options).toEqual(['强制转办', '跳过节点', '强制退回', '终止'])
+  })
+
+  it('开启手机免登审批后发起人可手动发送手机审批链接', async () => {
+    mobileGetPref.mockResolvedValueOnce({ hostEnabled: true, userEnabled: false })
+    mobileSend.mockResolvedValueOnce({ sentCount: 1, maskedRecipients: ['b***@example.test'] })
+    const host = await mountDetail({
+      id: 1,
+      definitionName: '报销',
+      status: 1,
+      starterUserId: 1,
+      currentTasks: [{ taskId: 5, tokenId: 1, nodeId: 'ap1', nodeName: '审批' }],
+      hisTasks: [],
+      model: {
+        version: 1,
+        root: { id: 'start', type: 'start', name: '发起', next: { id: 'ap1', type: 'approval', name: '审批', props: {}, next: null } },
+      },
+    })
+    await nextTick()
+    clickText(host, '发送手机审批')
+    await nextTick()
+    expect(mobileSend).toHaveBeenCalledWith({ instanceId: 1 })
   })
 })
 

@@ -44,6 +44,7 @@ export interface WfApprovalAdvancedState {
   timeoutHours: number
   timeoutAction: WfTimeoutAction
   timeoutTransferUserId: WfId | null
+  allowMobileApproval: boolean
   labelApprove: string
   labelReject: string
   labelReturn: string
@@ -122,6 +123,7 @@ export function loadDrawerForm(model: WfModel, node: WfNode): WfDrawerFormState 
       timeoutHours: node.props?.timeout?.hours ?? 0,
       timeoutAction: node.props?.timeout?.action ?? 'remind',
       timeoutTransferUserId: normalizeWfId(node.props?.timeout?.transferUserId),
+      allowMobileApproval: node.props?.allowMobileApproval !== false,
       labelApprove: node.props?.buttonLabels?.approve ?? '',
       labelReject: node.props?.buttonLabels?.reject ?? '',
       labelReturn: node.props?.buttonLabels?.return ?? '',
@@ -219,6 +221,7 @@ export function buildDrawerNodeConfig(node: WfNode, form: WfDrawerFormState): Wf
             : undefined,
         }
       : undefined,
+    allowMobileApproval: form.approval.allowMobileApproval,
     buttonLabels: {
       approve: form.approval.labelApprove,
       reject: form.approval.labelReject,

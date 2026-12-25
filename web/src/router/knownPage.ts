@@ -4,6 +4,7 @@ const views = import.meta.glob([
   '!/src/views/**/components/**',
   '!/src/views/login/**',
   '!/src/views/module/**',
+  '!/src/views/mobile/**',
   '!/src/views/oauth/**',
   '!/src/views/error/**',
   '!/src/views/embed/**',
