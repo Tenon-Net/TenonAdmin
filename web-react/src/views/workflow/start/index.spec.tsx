@@ -5,10 +5,12 @@ import '@/locales'
 import { createApprovalNode, createDefaultModel } from '@/workflow/model'
 import type { WfStartableDefinitionDetail } from '@/types/workflow'
 
+const mockNavigate = vi.fn()
+
 vi.mock('@/components/AppIcon', () => ({ AppIcon: () => null }))
 vi.mock('@/components/UserSelect', () => ({ UserSelect: () => <div>self-select-control</div> }))
 vi.mock('react-router-dom', () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => mockNavigate,
   useSearchParams: () => [new URLSearchParams()],
 }))
 vi.mock('@/api', async (importOriginal) => ({
@@ -101,5 +103,7 @@ describe('WfStartPage', () => {
     fireEvent.click(submit)
     await waitFor(() => expect(wfInstanceApi.start).toHaveBeenCalledTimes(3))
     expect(vi.mocked(wfInstanceApi.start).mock.calls[2]![0].requestId).not.toBe(first)
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/workflow/instance/5/detail'))
+    await waitFor(() => expect(submit.className).not.toContain('ant-btn-loading'))
   })
 })

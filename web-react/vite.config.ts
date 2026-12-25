@@ -81,7 +81,9 @@ export default defineConfig({
     // 文件不匹配 glob,vitest 不报错(别的文件还在跑),CI 全绿,那些用例从来没执行过。
     include: ['src/**/*.spec.{ts,tsx}'],
     // 必须先于 store 模块加载(persist 建 store 时就取走 localStorage),见文件内注释。
-    setupFiles: ['src/test-setup.ts'],
+    // scripts/vitest-rc-util-cleanup.mjs 为 @rc-component/util 的 useDelayState 补上卸载定时器清理，
+    // 放于 src/ 外以保持 tsconfig.json 的零 @types/node 浏览器守卫。
+    setupFiles: ['src/test-setup.ts', 'scripts/vitest-rc-util-cleanup.mjs'],
     globals: false,
     pool: 'forks',
     // 限制 DOM 测试的进程争用；低核机器仍预留一个核，不放宽测试超时。
