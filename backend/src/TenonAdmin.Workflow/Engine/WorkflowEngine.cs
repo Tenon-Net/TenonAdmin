@@ -22,7 +22,8 @@ public partial class WorkflowEngine(
     IWfOperationReceiptService receipts,
     ILogger<WorkflowEngine> logger,
     IIdGenerator idGenerator,
-    IWfDelegationService? delegation = null) : IWorkflowEngine
+    IWfDelegationService? delegation = null,
+    IWfMobileAutoDispatcher? mobileAutoDispatcher = null) : IWorkflowEngine
 {
     // 消费方直接构造或继承引擎时，单个挂载点同样受 CanHandle 约束。
     private readonly WorkflowFormBinders _formBinders = formBinder as WorkflowFormBinders
@@ -336,6 +337,23 @@ public partial class WorkflowEngine(
                     notifyCtx.InstanceId,
                     notifyCtx.NodeId,
                     userIds.Count);
+            }
+
+            if (mobileAutoDispatcher is not null && notifyCtx.TaskId is > 0)
+            {
+                try
+                {
+                    await mobileAutoDispatcher.OnTaskAssignedAsync(notifyCtx, userIds, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(
+                        ex,
+                        "工作流移动端分享自动派发失败。InstanceId={InstanceId} TaskId={TaskId} UserCount={UserCount}",
+                        notifyCtx.InstanceId,
+                        notifyCtx.TaskId,
+                        userIds.Count);
+                }
             }
         }
 

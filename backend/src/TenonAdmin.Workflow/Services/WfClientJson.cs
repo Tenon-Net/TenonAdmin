@@ -12,7 +12,7 @@ internal static class WfClientJson
     private static readonly HashSet<string> HistoryScalarIdFields = new(StringComparer.OrdinalIgnoreCase)
     {
         "toUserId", "forkId", "parentTokenId", "childTokenId",
-        "parentNodeVisitId", "childEntryNodeVisitId", "adminUserId",
+        "parentNodeVisitId", "childEntryNodeVisitId", "adminUserId", "shareLinkId", "taskId",
     };
 
     /// <summary>复制设计器模型，并只投影内置 provider 明确定义的 JsonElement Id 参数。</summary>

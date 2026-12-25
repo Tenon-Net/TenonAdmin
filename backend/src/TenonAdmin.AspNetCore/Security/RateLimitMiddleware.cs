@@ -36,6 +36,9 @@ internal sealed class RateLimitMiddleware(
     /// <summary>认证端点(登录/刷新/验证码):爆破的主战场,单独一档更严的阈值。</summary>
     private const string AUTH_PREFIX = "/api/v1/auth";
 
+    /// <summary>工作流移动端免登分享端点:匿名公网入口,与认证端点共用严档限流桶。</summary>
+    private const string MOBILE_WF_PREFIX = "/api/v1/workflow/mobile";
+
     /// <summary>开放接口前缀与认证方案名(启用 TenonAdmin.Integration 时由开放接口自身限流器接管)。</summary>
     private const string OPEN_API_PREFIX = "/api/open";
     private const string OPEN_APP_SCHEME = "TenonOpenApp";
@@ -61,7 +64,8 @@ internal sealed class RateLimitMiddleware(
             }
         }
 
-        var isAuth = context.Request.Path.StartsWithSegments(AUTH_PREFIX);
+        var isAuth = context.Request.Path.StartsWithSegments(AUTH_PREFIX)
+                     || context.Request.Path.StartsWithSegments(MOBILE_WF_PREFIX, StringComparison.OrdinalIgnoreCase);
         var permit = isAuth ? snapshot.AuthPermitPerWindow : snapshot.PermitPerWindow;
         if (permit <= 0)   // 该档位阈值 <=0 视为不限
         {

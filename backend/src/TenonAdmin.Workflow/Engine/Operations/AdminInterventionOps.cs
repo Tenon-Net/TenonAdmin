@@ -38,10 +38,11 @@ internal static class AdminIntervention
             WorkflowErrorCode.AdminInterventionNotAllowed,
             new Dictionary<string, object?> { ["reason"] = reason });
 
-    internal static WfNotifyContext Notify(WfExecutionContext ctx, WfNode node) => new()
+    internal static WfNotifyContext Notify(WfExecutionContext ctx, WfNode node, long? taskId = null) => new()
     {
         InstanceId = ctx.Instance.Id,
         DefinitionVersionId = ctx.Instance.DefinitionVersionId,
+        TaskId = taskId,
         BusinessKey = ctx.Instance.BusinessKey,
         NodeId = node.Id,
         NodeName = node.Name,
@@ -198,7 +199,7 @@ public class AdminForceTransferOp(long toUserId, string? reason) : IWfOperation
         }
 
         ctx.NewAssigneeUserIds.Add(toUserId);
-        ctx.PendingTaskAssignedNotifications.Add((AdminIntervention.Notify(ctx, node), [toUserId]));
+        ctx.PendingTaskAssignedNotifications.Add((AdminIntervention.Notify(ctx, node, task.Id), [toUserId]));
     }
 
     /// <summary>阻断节点没有 wf_task。按管理员指定的人补建,不再走空审批人策略。</summary>
@@ -240,7 +241,7 @@ public class AdminForceTransferOp(long toUserId, string? reason) : IWfOperation
         await WriteTransferRecordAsync(ctx, node, task.Id, task.NodeVisitId, text, cancellationToken);
         ctx.CreatedTaskId = task.Id;
         ctx.NewAssigneeUserIds.Add(toUserId);
-        ctx.PendingTaskAssignedNotifications.Add((AdminIntervention.Notify(ctx, node), [toUserId]));
+        ctx.PendingTaskAssignedNotifications.Add((AdminIntervention.Notify(ctx, node, task.Id), [toUserId]));
     }
 
     private async Task WriteTransferRecordAsync(

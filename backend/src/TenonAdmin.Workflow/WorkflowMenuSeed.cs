@@ -53,6 +53,8 @@ internal sealed class WorkflowMenuSeed : ISeedData<SysMenu>
         new() { Id = AdminRootId + 44, ParentId = MonitorId, Type = MenuType.Button, Title = "流程监控-终止实例", Permission = "POST:/api/v1/workflow/instance/terminate", Sort = 5, Enabled = true },
         new() { Id = AdminRootId + 45, ParentId = MonitorId, Type = MenuType.Button, Title = "流程监控-跳过节点", Permission = "POST:/api/v1/workflow/instance/skip", Sort = 6, Enabled = true },
         new() { Id = AdminRootId + 46, ParentId = MonitorId, Type = MenuType.Button, Title = "流程监控-强制退回", Permission = "POST:/api/v1/workflow/instance/force-return", Sort = 7, Enabled = true },
+        new() { Id = AdminRootId + 47, ParentId = MonitorId, Type = MenuType.Button, Title = "流程监控-分享链接分页", Permission = "GET:/api/v1/workflow/mobile-share/page", Sort = 8, Enabled = true },
+        new() { Id = AdminRootId + 48, ParentId = MonitorId, Type = MenuType.Button, Title = "流程监控-作废分享链接", Permission = "POST:/api/v1/workflow/mobile-share/revoke", Sort = 9, Enabled = true },
         new() { Id = DelegationId, ParentId = AdminRootId, Type = MenuType.Menu, Title = "长期委托", Permission = "", Path = "/workflow/delegation", Component = "workflow/delegation/index", Icon = "ph:arrows-left-right-duotone", Sort = 3, Enabled = true, Visible = true },
         new() { Id = DelegationId + 1, ParentId = DelegationId, Type = MenuType.Button, Title = "长期委托-分页", Permission = "GET:/api/v1/workflow/delegation/page", Sort = 1, Enabled = true },
         new() { Id = DelegationId + 2, ParentId = DelegationId, Type = MenuType.Button, Title = "长期委托-新增", Permission = "POST:/api/v1/workflow/delegation/add", Sort = 2, Enabled = true },

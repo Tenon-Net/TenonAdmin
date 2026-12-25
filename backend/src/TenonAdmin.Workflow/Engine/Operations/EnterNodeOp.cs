@@ -501,6 +501,7 @@ public class EnterNodeOp(
             {
                 InstanceId = ctx.Instance.Id,
                 DefinitionVersionId = ctx.Instance.DefinitionVersionId,
+                TaskId = task.Id,
                 BusinessKey = ctx.Instance.BusinessKey,
                 NodeId = Node.Id,
                 NodeName = Node.Name,

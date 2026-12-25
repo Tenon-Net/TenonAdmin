@@ -82,6 +82,11 @@ public sealed class WfNodeProps
     public bool? DeduplicateAdjacentApprovers { get; set; }
 
     /// <summary>
+    /// 是否允许通过移动端分享链接免登审批（仅 approval；<c>null</c> 或 <c>true</c> 表示允许，<c>false</c> 表示禁止）。
+    /// </summary>
+    public bool? AllowMobileApproval { get; set; }
+
+    /// <summary>
     /// 字段权限矩阵(M1 预留空数组,M3 启用)。
     /// 仅 approval 有意义;cc 忽略。
     /// </summary>

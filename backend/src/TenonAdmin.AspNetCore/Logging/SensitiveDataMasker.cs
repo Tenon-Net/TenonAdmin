@@ -18,7 +18,7 @@ public static class SensitiveDataMasker
     // header/authorization/apikey/cookie:定时任务的 HTTP 载荷把请求头整包塞在一个键里,
     // 不加这几个词,Bearer token 会原文落进 sys_op_log.ParamJson
     private static readonly string[] SENSITIVE_KEYS =
-        ["password", "pwd", "secret", "token", "credential", "header", "authorization", "apikey", "api_key", "cookie"];
+        ["password", "pwd", "secret", "token", "credential", "header", "authorization", "apikey", "api_key", "cookie", "accesscode", "access_code", "unlockticket", "unlock_ticket"];
 
     private const string REDACTED = "***";
     private const string UNSERIALIZABLE = "<unserializable>";

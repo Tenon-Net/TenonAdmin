@@ -34,7 +34,7 @@ public partial class WfInstanceService(
         "action", "toUserId", "targetNodeId", "fromNodeId", "comment", "payloadHash",
         "eventName", "forkId", "armId", "armName", "isDefault", "parentTokenId", "childTokenId",
         "parentNodeVisitId", "childEntryNodeVisitId", "reason", "status", "arms",
-        "nodeId", "nodeName", "userIds", "adminUserId",
+        "nodeId", "nodeName", "userIds", "adminUserId", "source", "shareLinkId", "taskId",
     };
 
     protected sealed record CurrentTaskSnapshot(

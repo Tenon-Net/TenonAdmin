@@ -182,6 +182,33 @@ public static class WorkflowErrorCode
     /// <summary>存在多条同名已发布流程定义且无法按当前机构或全局共享定义唯一消歧。</summary>
     public const int DefinitionNameAmbiguous = 48056;
 
+    /// <summary>宿主未开启移动端免登分享审批。</summary>
+    public const int MobileApprovalDisabled = 48057;
+
+    /// <summary>当前节点或办理人未开启手机免登审批（args.reason: nodeDisabled / userDisabled / notParticipant）。</summary>
+    public const int MobileApprovalNotAllowed = 48058;
+
+    /// <summary>分享链接无效、已过期、已被新链接替换或已作废（args.reason: invalid / expired / revoked / superseded / userUnavailable）。</summary>
+    public const int MobileShareInvalidOrExpired = 48059;
+
+    /// <summary>提取码连续输错超限，链接已锁定作废。</summary>
+    public const int MobileShareLocked = 48060;
+
+    /// <summary>提取码错误（args.attemptsLeft）。</summary>
+    public const int MobileShareCodeInvalid = 48061;
+
+    /// <summary>尚未解锁或解锁会话已过期，请重新输入提取码。</summary>
+    public const int MobileShareUnlockRequired = 48062;
+
+    /// <summary>发送过于频繁（args.retryAfterSeconds）。</summary>
+    public const int MobileShareSendTooSoon = 48063;
+
+    /// <summary>办理人缺少可用通知接收地址（如未配置邮箱）。</summary>
+    public const int MobileShareRecipientUnreachable = 48064;
+
+    /// <summary>当前节点需补充必填表单字段，请前往桌面端办理。</summary>
+    public const int MobileFormInputRequired = 48065;
+
     internal static AdminException ModelActionDisabled(int code) =>
         Exception(code, new Dictionary<string, object?> { ["reason"] = "modelDisabled" });
 

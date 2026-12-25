@@ -152,6 +152,12 @@ public static class WorkflowSetup
         // 通知 SPI(待办到达 / 完结);默认接内核 IRealtimePublisher,消费者可前置注册同接口整体替换。
         services.TryAddScoped<IWorkflowNotifier, WfDefaultNotifier>();
 
+        // 移动端免登分享审批(默认关闭):投递 / 摘要投影 / 服务 / 自动派发均为 TryAdd 可替换 SPI。
+        services.TryAddScoped<IWfMobileShareDelivery, EmailWfMobileShareDelivery>();
+        services.TryAddScoped<IWfMobileSummaryProvider, DefaultWfMobileSummaryProvider>();
+        services.TryAddScoped<IWfMobileApprovalService, WfMobileApprovalService>();
+        services.TryAddScoped<IWfMobileAutoDispatcher, WfMobileAutoDispatcher>();
+
         // 待办/已办 + 审批动词(同意/拒绝/转办)。
         services.TryAddScoped<IWfTaskService, WfTaskService>();
         // 高级签核动作独立授权/替换；默认复用同一个任务服务实例。

@@ -104,6 +104,8 @@ public record WfRuntimeNodePropsOutput
     public WfReturnPolicy? ReturnPolicy { get; init; }
     public WfButtonLabels? ButtonLabels { get; init; }
     public IReadOnlyList<WfFormFieldPerm>? FormPerms { get; init; }
+    /// <summary>是否允许移动端分享链接免登审批（null 或 true 表示允许，false 表示禁止）。</summary>
+    public bool? AllowMobileApproval { get; init; }
 }
 
 /// <summary>仅公开办理人 provider 和已解析的指定成员姓名，不公开 provider 参数或用户 Id。</summary>
@@ -635,6 +637,8 @@ public record WfNotifyContext
 {
     public required long InstanceId { get; init; }
     public required long DefinitionVersionId { get; init; }
+    /// <summary>关联的活跃待办 Id（待办到达/改派/晋级通知时填入，便于签发单任务分享链接）。</summary>
+    public long? TaskId { get; init; }
     public string? BusinessKey { get; init; }
     public string? NodeId { get; init; }
     public string? NodeName { get; init; }
