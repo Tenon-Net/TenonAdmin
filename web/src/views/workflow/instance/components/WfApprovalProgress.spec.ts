@@ -160,4 +160,33 @@ describe('workflow approval progress details', () => {
     expect(row?.textContent).toContain('系统自动处理（代张三）')
     expect(row?.textContent).toContain('同意')
   })
+
+  it('hides internal engine IDs from both current and historical rounds', () => {
+    const host = mountProgress([
+      {
+        key: 'task:88',
+        current: true,
+        taskId: '884722876444672',
+        tokenId: '884716991287296',
+        nodeVisitId: '884722876399617',
+        participants: [{ actorId: 1, userId: 1, displayName: '张三', status: 1, sort: 1 }],
+        history: [],
+      },
+      {
+        key: 'task:77',
+        current: false,
+        taskId: '884722876444001',
+        tokenId: '884716991287002',
+        nodeVisitId: '884722876399003',
+        participants: [{ actorId: 2, userId: 2, displayName: '李四', status: 2, sort: 1 }],
+        history: [{ id: 1, taskId: '884722876444001', nodeId: 'approval', userId: 2, operatorName: '李四', action: 1 }],
+      },
+    ])
+
+    expect(host.textContent).not.toContain('技术信息')
+    expect(host.textContent).not.toContain('Task #')
+    expect(host.textContent).not.toContain('Token #')
+    expect(host.textContent).not.toContain('NodeVisit #')
+    expect(host.textContent).not.toContain('884722876444672')
+  })
 })

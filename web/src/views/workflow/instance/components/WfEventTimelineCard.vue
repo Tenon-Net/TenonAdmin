@@ -18,11 +18,18 @@ function historyEventLabel(item: WfHistoryItem): string {
     2: 'instanceCompleted',
     3: 'nodeEnter',
     4: 'nodeLeave',
+    5: 'gatewayTaken',
+    6: 'timeoutFired',
     7: 'taskCreated',
     8: 'taskCompleted',
+    9: 'ccSent',
+    10: 'taskUrged',
+    11: 'duplicateApproverSkipped',
     12: 'resubmitted',
     13: 'rejectRouted',
     14: 'taskReturned',
+    15: 'signChanged',
+    16: 'takeBack',
     17: 'parallelFork',
     18: 'parallelArmCompleted',
     19: 'parallelJoined',
@@ -30,6 +37,7 @@ function historyEventLabel(item: WfHistoryItem): string {
     21: 'nobodyHandled',
     22: 'adminForceTransferred',
     23: 'adminSkipped',
+    24: 'mobileShareDecision',
   }
   return t(`workflow.detail.historyEvent.${key[Number(item.eventType)] ?? 'unknown'}`, {
     type: item.eventType ?? '—',
@@ -49,9 +57,7 @@ function historyEventLabel(item: WfHistoryItem): string {
           :time="formatWorkflowDateTime(item.createTime)"
         >
           <div class="wf-meta">
-            #{{ item.sequence || '—' }} · {{ t('workflow.detail.parallel.token') }} #{{ item.tokenId ?? '—' }}
-            · NodeVisit #{{ item.nodeVisitId ?? '—' }}
-            <span v-if="item.nodeId"> · {{ props.resolveNodeTitle(item.nodeId) }}</span>
+            #{{ item.sequence || '—' }}<span v-if="item.nodeId"> · {{ props.resolveNodeTitle(item.nodeId) }}</span>
           </div>
         </n-timeline-item>
       </n-timeline>

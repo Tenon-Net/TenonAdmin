@@ -691,6 +691,40 @@ describe('workflow instance detail variables', () => {
     await nextTick()
     expect(mobileSend).toHaveBeenCalledWith({ instanceId: 1 })
   })
+
+  it('普通用户隐藏运维事件流，有监控权限的管理员可见友好事件名且不暴露底层编号', async () => {
+    const historyRows = [
+      { id: 1, sequence: 1, eventType: 1, nodeId: 'start', tokenId: '884716991287296', nodeVisitId: '884722876399617' },
+      { id: 2, sequence: 2, eventType: 24, nodeId: 'ap1', tokenId: '884716991287296', nodeVisitId: '884722876399618' },
+    ]
+    const detailData = {
+      id: 1,
+      definitionName: '报销',
+      status: 1,
+      starterUserId: 1,
+      currentTasks: [{ taskId: 5, tokenId: 1, nodeId: 'ap1', nodeName: '审批' }],
+      hisTasks: [],
+      model: {
+        version: 1,
+        root: { id: 'start', type: 'start', name: '发起', next: { id: 'ap1', type: 'approval', name: '审批', props: {}, next: null } },
+      },
+    }
+
+    authState.allowAll = false
+    const normalHost = await mountDetail(detailData, historyRows)
+    expect(normalHost.textContent).not.toContain('事件流（运维）')
+    app?.unmount()
+    app = undefined
+    document.body.replaceChildren()
+
+    authState.allowAll = true
+    const adminHost = await mountDetail(detailData, historyRows)
+    expect(adminHost.textContent).toContain('事件流（运维）')
+    expect(adminHost.textContent).toContain('手机免登审批')
+    expect(adminHost.textContent).not.toContain('Token #')
+    expect(adminHost.textContent).not.toContain('NodeVisit #')
+    expect(adminHost.textContent).not.toContain('884716991287296')
+  })
 })
 
 describe('workflow instance detail route-mode back navigation', () => {

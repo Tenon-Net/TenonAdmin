@@ -256,6 +256,8 @@ function onMoreAction(key: string) {
 
 const returnedToStarter = computed(() => Boolean(detail.value?.returnedToStarter))
 
+const canViewEventTimeline = computed(() => auth.hasPerm('GET:/api/v1/workflow/instance/monitor'))
+
 const adminActions = computed(() => {
   if (!isRunning.value) return []
   const items: { key: WfAdminInterventionKind; label: string }[] = []
@@ -713,6 +715,7 @@ function openAction(kind: WfInstanceActionKind) {
       />
 
       <WfEventTimelineCard
+        v-if="canViewEventTimeline"
         :history="history"
         :resolve-node-title="nodeTitle"
       />

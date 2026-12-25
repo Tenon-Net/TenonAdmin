@@ -159,10 +159,6 @@ function signTarget(item: WfHisTask) {
             <p v-if="signTarget(item)">{{ t('workflow.detail.signTarget', { name: signTarget(item) }) }}</p>
           </div>
         </div>
-        <details class="wf-progress-technical">
-          <summary>{{ t('workflow.detail.approvalProgress.technical') }}</summary>
-          <code>Task #{{ round.taskId ?? '—' }} · Token #{{ round.tokenId ?? '—' }} · NodeVisit #{{ round.nodeVisitId ?? '—' }}</code>
-        </details>
       </section>
 
       <details v-else class="wf-progress-round">
@@ -198,10 +194,6 @@ function signTarget(item: WfHisTask) {
             <p v-if="signTarget(item)">{{ t('workflow.detail.signTarget', { name: signTarget(item) }) }}</p>
           </div>
         </div>
-        <details class="wf-progress-technical">
-          <summary>{{ t('workflow.detail.approvalProgress.technical') }}</summary>
-          <code>Task #{{ round.taskId ?? '—' }} · Token #{{ round.tokenId ?? '—' }} · NodeVisit #{{ round.nodeVisitId ?? '—' }}</code>
-        </details>
       </details>
     </template>
   </div>
@@ -236,6 +228,4 @@ function signTarget(item: WfHisTask) {
 .wf-progress-original { display: block; margin-top: 2px; color: var(--color-text-tertiary); font-size: var(--font-size-xs); }
 .wf-progress-action { padding: var(--space-8) 0; border-top: 1px solid var(--color-border); }
 .wf-progress-action p { margin: var(--space-4) 0 0; color: var(--color-text-secondary); font-size: var(--font-size-sm); }
-.wf-progress-technical { margin-top: var(--space-12); color: var(--color-text-tertiary); font-size: var(--font-size-xs); }
-.wf-progress-technical code { display: block; margin-top: var(--space-4); overflow-wrap: anywhere; }
 </style>
