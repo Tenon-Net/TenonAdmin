@@ -36,7 +36,7 @@ internal sealed class RateLimitMiddleware(
     /// <summary>认证端点(登录/刷新/验证码):爆破的主战场,单独一档更严的阈值。</summary>
     private const string AUTH_PREFIX = "/api/v1/auth";
 
-    /// <summary>工作流移动端免登分享端点:匿名公网入口,与认证端点共用严档限流桶。</summary>
+    /// <summary>工作流移动端免登分享端点:匿名公网入口,使用独立的严档限流桶,避免与后台登录抢占同一 IP 配额。</summary>
     private const string MOBILE_WF_PREFIX = "/api/v1/workflow/mobile";
 
     /// <summary>开放接口前缀与认证方案名(启用 TenonAdmin.Integration 时由开放接口自身限流器接管)。</summary>
@@ -64,9 +64,9 @@ internal sealed class RateLimitMiddleware(
             }
         }
 
-        var isAuth = context.Request.Path.StartsWithSegments(AUTH_PREFIX)
-                     || context.Request.Path.StartsWithSegments(MOBILE_WF_PREFIX, StringComparison.OrdinalIgnoreCase);
-        var permit = isAuth ? snapshot.AuthPermitPerWindow : snapshot.PermitPerWindow;
+        var isAuth = context.Request.Path.StartsWithSegments(AUTH_PREFIX);
+        var isMobileWf = !isAuth && context.Request.Path.StartsWithSegments(MOBILE_WF_PREFIX, StringComparison.OrdinalIgnoreCase);
+        var permit = (isAuth || isMobileWf) ? snapshot.AuthPermitPerWindow : snapshot.PermitPerWindow;
         if (permit <= 0)   // 该档位阈值 <=0 视为不限
         {
             await next(context);
@@ -78,7 +78,8 @@ internal sealed class RateLimitMiddleware(
         var ip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
         // 窗口序号编进键 → 换窗口即换键、计数自然归零;旧键靠 TTL 回收,无需清理逻辑。
-        var key = CacheKeys.RateLimit(isAuth ? "auth" : "all", ip, nowSeconds / window);
+        var bucket = isAuth ? "auth" : isMobileWf ? "wf-mobile" : "all";
+        var key = CacheKeys.RateLimit(bucket, ip, nowSeconds / window);
         var count = await cache.IncrementAsync(key, TimeSpan.FromSeconds(window), context.RequestAborted);
 
         if (count <= permit)

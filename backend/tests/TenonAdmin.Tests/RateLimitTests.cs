@@ -91,4 +91,19 @@ public class RateLimitTests
         // 关闭后新请求不再被限(选择器读到 Enabled=false → 不限流分区)
         Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/api/v1/auth/captcha")).StatusCode);
     }
+
+    [Fact]
+    public async Task Mobile_workflow_uses_separate_strict_bucket_from_auth()
+    {
+        using var f = Enabled();
+        await SetRateLimit(f, enabled: true, authPermit: 1);
+        var c = f.CreateClient();
+
+        Assert.NotEqual(HttpStatusCode.TooManyRequests, (await c.GetAsync("/api/v1/workflow/mobile/envelope")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await c.GetAsync("/api/v1/workflow/mobile/envelope")).StatusCode);
+
+        // 独立桶:移动端匿名接口触顶后,同一 IP 的登录/验证码仍享有独立配额。
+        Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/api/v1/auth/captcha")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await c.GetAsync("/api/v1/auth/captcha")).StatusCode);
+    }
 }
