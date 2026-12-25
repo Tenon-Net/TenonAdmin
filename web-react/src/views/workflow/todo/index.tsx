@@ -1,14 +1,15 @@
 // 待我审批列表。菜单 component 填 `workflow/todo/index`。
 // 「办理」进实例详情(`/workflow/instance/:id/detail`);逾期(dueTime 已过)标警示 Tag。
-import { useCallback, useEffect, useMemo, useRef } from 'react'
-import { Button, Space, Tag } from 'antd'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { App, Button, Space, Switch, Tag } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import type { ProColumns } from '@ant-design/pro-components'
 import { DataTable, type DataTableHandle, type PageFetcher } from '@/components/DataTable'
 import { workflowTodoBus } from '@/composables/useRealtime'
 import { useCachedPageActive } from '@/layouts/CachedPageActive'
-import { wfTaskApi } from '@/api'
+import { wfMobileShareApi, wfTaskApi } from '@/api'
+import { translateError } from '@/utils/error'
 import { formatDateTime } from '@/workflow/statusLabels'
 import type { WfTodoItem } from '@/types/workflow'
 
@@ -20,10 +21,39 @@ function isOverdue(due: string | null | undefined): boolean {
 
 export default function WfTodoPage() {
   const { t } = useTranslation()
+  const { message } = App.useApp()
   const navigate = useNavigate()
   const tableRef = useRef<DataTableHandle>(null)
   const active = useCachedPageActive()
   const wasActiveRef = useRef(active)
+  const [mobileHostEnabled, setMobileHostEnabled] = useState(false)
+  const [mobileUserEnabled, setMobileUserEnabled] = useState(false)
+  const [mobilePrefSaving, setMobilePrefSaving] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    void wfMobileShareApi.getPreference()
+      .then((pref) => {
+        if (!alive) return
+        setMobileHostEnabled(Boolean(pref.hostEnabled))
+        setMobileUserEnabled(Boolean(pref.userEnabled))
+      })
+      .catch(() => undefined)
+    return () => { alive = false }
+  }, [])
+
+  const onToggleMobilePref = useCallback(async (next: boolean) => {
+    setMobilePrefSaving(true)
+    try {
+      const saved = await wfMobileShareApi.setPreference(next)
+      setMobileUserEnabled(Boolean(saved.userEnabled))
+      message.success(t(saved.userEnabled ? 'workflow.todo.mobileApprovalOn' : 'workflow.todo.mobileApprovalOff'))
+    } catch (e) {
+      message.error(translateError(e))
+    } finally {
+      setMobilePrefSaving(false)
+    }
+  }, [message, t])
   // #53:实时推送新待办/撤回/加减签时自动重拉列表,无需手动刷新。
   useEffect(() => workflowTodoBus.on(() => tableRef.current?.reload()), [])
   useEffect(() => {
@@ -102,6 +132,21 @@ export default function WfTodoPage() {
       ref={tableRef}
       rowKey="taskId"
       onRowClick={openDetail}
+      toolbar={
+        mobileHostEnabled ? (
+          <Space size={8}>
+            <span style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>
+              {t('workflow.todo.mobileApproval')}
+            </span>
+            <Switch
+              size="small"
+              checked={mobileUserEnabled}
+              loading={mobilePrefSaving}
+              onChange={(checked) => void onToggleMobilePref(checked)}
+            />
+          </Space>
+        ) : undefined
+      }
     />
   )
 }

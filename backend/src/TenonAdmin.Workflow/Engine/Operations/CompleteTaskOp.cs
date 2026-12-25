@@ -222,6 +222,7 @@ public class CompleteTaskOp(
                     {
                         InstanceId = ctx.Instance.Id,
                         DefinitionVersionId = ctx.Instance.DefinitionVersionId,
+                        TaskId = Task.Id,
                         BusinessKey = ctx.Instance.BusinessKey,
                         NodeId = Task.NodeId,
                         NodeName = ctx.CurrentNode?.Name,

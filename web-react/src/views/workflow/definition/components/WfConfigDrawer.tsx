@@ -85,6 +85,7 @@ export function loadDrawerForm(model: WfModel, node: WfNode): WfConfigDrawerForm
     timeoutHours: node.props?.timeout?.hours ?? 0,
     timeoutAction: node.props?.timeout?.action ?? 'remind',
     timeoutTransferUserId: node.props?.timeout?.transferUserId ?? null,
+    allowMobileApproval: node.props?.allowMobileApproval !== false,
     labelApprove: node.props?.buttonLabels?.approve ?? '',
     labelReject: node.props?.buttonLabels?.reject ?? '',
     labelReturn: node.props?.buttonLabels?.return ?? '',
@@ -184,6 +185,7 @@ export function buildNodeConfig(node: WfNode, form: WfConfigDrawerForm): WfEdito
             transferUserId: form.timeoutAction === 'transfer' ? form.timeoutTransferUserId ?? undefined : undefined,
           }
           : undefined,
+        allowMobileApproval: form.allowMobileApproval,
         buttonLabels: {
           approve: form.labelApprove,
           reject: form.labelReject,

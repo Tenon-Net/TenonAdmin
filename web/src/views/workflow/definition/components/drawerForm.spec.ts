@@ -79,6 +79,12 @@ describe('workflow config drawer form projection', () => {
     approvalForm.approval.mode = 'all'
     expect(buildDrawerNodeConfig(approvalModel.root, approvalForm)).toMatchObject({
       mode: 'seq', allPassRatio: 100, assignee: { params: { level: 3 } },
+      allowMobileApproval: true,
+    })
+
+    approvalForm.approval.allowMobileApproval = false
+    expect(buildDrawerNodeConfig(approvalModel.root, approvalForm)).toMatchObject({
+      allowMobileApproval: false,
     })
   })
 })

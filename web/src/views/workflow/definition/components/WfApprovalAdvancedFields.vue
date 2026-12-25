@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { NCollapse, NCollapseItem, NFormItem, NInput, NInputNumber, NSelect } from 'naive-ui'
+import { NCollapse, NCollapseItem, NFormItem, NInput, NInputNumber, NSelect, NSwitch } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import OrgTreeSelect from '@/components/OrgTreeSelect/index.vue'
 import UserSelect from '@/components/UserSelect/index.vue'
@@ -75,6 +75,9 @@ const timeoutOptions = computed(() => (['remind', 'autoPass', 'autoReject', 'tra
       </n-form-item>
       <n-form-item v-if="model.timeoutHours > 0 && model.timeoutAction === 'transfer'" :label="t('workflow.designer.timeoutTransfer')">
         <UserSelect :value="model.timeoutTransferUserId" source="workflow" @update:value="update('timeoutTransferUserId', $event)" />
+      </n-form-item>
+      <n-form-item :label="t('workflow.designer.allowMobileApproval')">
+        <n-switch :value="model.allowMobileApproval" @update:value="update('allowMobileApproval', $event)" />
       </n-form-item>
       <n-form-item :label="t('workflow.designer.labelApprove')">
         <n-input :value="model.labelApprove" :placeholder="t('workflow.detail.approve')" @update:value="update('labelApprove', $event)" />

@@ -22,6 +22,8 @@ public class WorkflowSurfaceAuthTests
             "/api/v1/workflow/definition/page",
             "/api/v1/workflow/delegation/page",
             "/api/v1/workflow/outbox/page",
+            "/api/v1/workflow/mobile-share/page",
+            "/api/v1/workflow/mobile-share/preference",
         })
             await AuthProbe.AssertUnauthorized(await anon.GetAsync(path));
     }
@@ -38,6 +40,7 @@ public class WorkflowSurfaceAuthTests
             "/api/v1/workflow/instance/startable",
             "/api/v1/workflow/task/todo",
             "/api/v1/workflow/task/done",
+            "/api/v1/workflow/mobile-share/preference",
         })
         {
             var body = await (await limited.GetAsync(path)).ReadEnvelope();
@@ -50,6 +53,7 @@ public class WorkflowSurfaceAuthTests
             "/api/v1/workflow/definition/page",
             "/api/v1/workflow/delegation/page",
             "/api/v1/workflow/outbox/page",
+            "/api/v1/workflow/mobile-share/page",
         })
             await AuthProbe.AssertForbidden(await limited.GetAsync(path));
 

@@ -7,20 +7,21 @@ import { h, onActivated, ref, shallowRef, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NButton, NDrawer, NDrawerContent, NDropdown, NEmpty, NList, NListItem,
-  NSpace, NSpin, NTag, useMessage,
+  NPopconfirm, NSpace, NSpin, NTag, useMessage,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { ProTable, type ProTableColumn, type ProTableInst } from 'tenon-naive-pro-table'
 import AppIcon from '@/components/AppIcon.vue'
 import UserSelect from '@/components/UserSelect/index.vue'
-import { wfInstanceApi, wfOutboxApi } from '@/api'
+import { wfInstanceApi, wfMobileShareApi, wfOutboxApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { translateError } from '@/utils/error'
-import type { WfInstanceListItem, WfOutboxItem } from '@/types/workflow'
+import type { WfInstanceListItem, WfMobileShareItem, WfOutboxItem } from '@/types/workflow'
 import { normalizeWfId, wfInstanceDetailPath, type WfId } from '@/workflow/id'
 import {
   displayedInstanceStatusKey,
   displayedInstanceStatusTagType,
+  formatWorkflowDateTime,
   workflowInstanceStatusOptions,
 } from '@/workflow/statusLabels'
 import WfAdminActionModal, { type WfAdminInterventionKind } from './WfAdminActionModal.vue'
@@ -109,6 +110,53 @@ async function replayOutbox(item: WfOutboxItem) {
     message.error(translateError(e))
   } finally {
     replayingId.value = null
+  }
+}
+
+// 移动端审批分享链接抽屉
+const sharesOpen = shallowRef(false)
+const sharesLoading = shallowRef(false)
+const revokingId = shallowRef<string | null>(null)
+const shareItems = ref<WfMobileShareItem[]>([])
+
+function shareStatusMeta(status: number | undefined): { key: string; type: 'success' | 'warning' | 'error' | 'default' } {
+  switch (Number(status)) {
+    case 1: return { key: 'active', type: 'success' }
+    case 2: return { key: 'locked', type: 'warning' }
+    case 3: return { key: 'revoked', type: 'error' }
+    default: return { key: 'superseded', type: 'default' }
+  }
+}
+
+async function loadShares() {
+  sharesLoading.value = true
+  try {
+    const res = await wfMobileShareApi.page({ page: 1, pageSize: 50 })
+    shareItems.value = res.items ?? []
+  } catch (e) {
+    message.error(translateError(e))
+  } finally {
+    sharesLoading.value = false
+  }
+}
+
+function openShares() {
+  sharesOpen.value = true
+  void loadShares()
+}
+
+async function revokeShare(item: WfMobileShareItem) {
+  const id = normalizeWfId(item.id)
+  if (id == null) return
+  revokingId.value = String(id)
+  try {
+    await wfMobileShareApi.revoke(id)
+    message.success(t('workflow.monitor.mobileShareRevoked'))
+    await loadShares()
+  } catch (e) {
+    message.error(translateError(e))
+  } finally {
+    revokingId.value = null
   }
 }
 
@@ -283,13 +331,22 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
     @error="(e) => message.error(translateError(e))"
   >
     <template #toolbar>
-      <n-button
-        v-if="authStore.hasPerm('GET:/api/v1/workflow/outbox/page')"
-        @click="openOutbox"
-      >
-        <template #icon><AppIcon icon="ph:warning-circle" :size="16" /></template>
-        {{ t('workflow.monitor.outbox') }}
-      </n-button>
+      <n-space size="small">
+        <n-button
+          v-if="authStore.hasPerm('GET:/api/v1/workflow/mobile-share/page')"
+          @click="openShares"
+        >
+          <template #icon><AppIcon icon="ph:link-simple" :size="16" /></template>
+          {{ t('workflow.monitor.mobileShares') }}
+        </n-button>
+        <n-button
+          v-if="authStore.hasPerm('GET:/api/v1/workflow/outbox/page')"
+          @click="openOutbox"
+        >
+          <template #icon><AppIcon icon="ph:warning-circle" :size="16" /></template>
+          {{ t('workflow.monitor.outbox') }}
+        </n-button>
+      </n-space>
     </template>
     <template #empty>
       <n-empty :description="t('workflow.monitor.empty')" size="small" />
@@ -329,6 +386,52 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
           </n-list-item>
         </n-list>
         <n-empty v-else :description="t('workflow.monitor.outboxEmpty')" size="small" />
+      </n-spin>
+    </n-drawer-content>
+  </n-drawer>
+
+  <n-drawer v-model:show="sharesOpen" :width="560" placement="right">
+    <n-drawer-content :title="t('workflow.monitor.mobileSharesTitle')" closable>
+      <n-spin :show="sharesLoading">
+        <n-list v-if="shareItems.length" bordered>
+          <n-list-item v-for="item in shareItems" :key="String(item.id)">
+            <n-space vertical size="small" style="width: 100%">
+              <n-space justify="space-between" align="center" style="width: 100%">
+                <n-space size="small" align="center" :wrap="true">
+                  <n-tag size="small" :type="shareStatusMeta(item.status).type" :bordered="false">
+                    {{ t(`workflow.monitor.mobileShareStatus.${shareStatusMeta(item.status).key}`) }}
+                  </n-tag>
+                  <span style="font-weight: 500">
+                    {{ item.definitionName || '—' }}
+                    <span v-if="item.businessKey" style="color: var(--color-text-secondary); font-weight: 400">
+                      · {{ item.businessKey }}
+                    </span>
+                  </span>
+                </n-space>
+                <n-popconfirm
+                  v-if="Number(item.status) === 1 && authStore.hasPerm('POST:/api/v1/workflow/mobile-share/revoke')"
+                  @positive-click="revokeShare(item)"
+                >
+                  <template #trigger>
+                    <n-button size="tiny" type="error" secondary :loading="revokingId === String(item.id)">
+                      {{ t('workflow.monitor.mobileShareRevoke') }}
+                    </n-button>
+                  </template>
+                  {{ t('workflow.monitor.mobileShareRevokeConfirm') }}
+                </n-popconfirm>
+              </n-space>
+              <div style="font-size: 12px; color: var(--color-text-secondary); display: flex; flex-wrap: wrap; gap: 12px">
+                <span>{{ item.nodeName || item.nodeId || '—' }}</span>
+                <span>{{ item.assigneeName || '—' }}</span>
+                <span>{{ t('workflow.monitor.mobileShareExpires') }}：{{ formatWorkflowDateTime(item.expiresAtUtc, 'minute') }}</span>
+                <span v-if="item.consumedAtUtc">
+                  {{ t('workflow.monitor.mobileShareUsed') }}：{{ formatWorkflowDateTime(item.consumedAtUtc, 'minute') }}
+                </span>
+              </div>
+            </n-space>
+          </n-list-item>
+        </n-list>
+        <n-empty v-else :description="t('workflow.monitor.mobileSharesEmpty')" size="small" />
       </n-spin>
     </n-drawer-content>
   </n-drawer>

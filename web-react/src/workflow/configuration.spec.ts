@@ -642,4 +642,44 @@ describe('workflow node configuration', () => {
     expect(result?.deduplicateAdjacentApprovers).toBe(false)
     expect(result?.root.next?.props?.deduplicateAdjacentApprovers).toBe(true)
   })
+
+  it('stores allowMobileApproval=false explicitly and omits default true', () => {
+    const model: WfModel = {
+      version: 1,
+      root: {
+        id: 'start',
+        type: 'start',
+        name: 'Start',
+        next: {
+          id: 'approval',
+          type: 'approval',
+          name: 'Approval',
+          props: { assignee: { provider: 'user', params: { userIds: [1] } }, mode: 'any' },
+          next: null,
+        },
+      },
+    }
+
+    const disabled = applyNodeConfiguration(model, 'approval', {
+      type: 'approval',
+      name: 'Approval',
+      assignee: { provider: 'user', params: { userIds: [1] } },
+      mode: 'any',
+      returnPolicy: 'prev',
+      onReject: 'terminate',
+      allowMobileApproval: false,
+    })
+    expect(disabled?.root.next?.props?.allowMobileApproval).toBe(false)
+
+    const reenabled = applyNodeConfiguration(disabled!, 'approval', {
+      type: 'approval',
+      name: 'Approval',
+      assignee: { provider: 'user', params: { userIds: [1] } },
+      mode: 'any',
+      returnPolicy: 'prev',
+      onReject: 'terminate',
+      allowMobileApproval: true,
+    })
+    expect(reenabled?.root.next?.props?.allowMobileApproval).toBeUndefined()
+  })
 })

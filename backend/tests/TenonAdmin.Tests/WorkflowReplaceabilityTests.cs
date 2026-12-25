@@ -324,6 +324,42 @@ public class WorkflowReplaceabilityTests
         Assert.IsType<FakeOutboxService>(scope.ServiceProvider.GetRequiredService<IWfOutboxService>());
     }
 
+    /// <summary>变异:WorkflowSetup 里 IWfMobileShareDelivery 的 TryAdd 改 Add → 本条红。</summary>
+    [Fact]
+    public async Task PreRegisteredMobileShareDelivery_ShouldWinOverBuiltIn()
+    {
+        await using var sp = BuildProvider(s => s.AddScoped<IWfMobileShareDelivery, FakeMobileShareDelivery>());
+        await using var scope = sp.CreateAsyncScope();
+        Assert.IsType<FakeMobileShareDelivery>(scope.ServiceProvider.GetRequiredService<IWfMobileShareDelivery>());
+    }
+
+    /// <summary>变异:WorkflowSetup 里 IWfMobileSummaryProvider 的 TryAdd 改 Add → 本条红。</summary>
+    [Fact]
+    public async Task PreRegisteredMobileSummaryProvider_ShouldWinOverBuiltIn()
+    {
+        await using var sp = BuildProvider(s => s.AddScoped<IWfMobileSummaryProvider, FakeMobileSummaryProvider>());
+        await using var scope = sp.CreateAsyncScope();
+        Assert.IsType<FakeMobileSummaryProvider>(scope.ServiceProvider.GetRequiredService<IWfMobileSummaryProvider>());
+    }
+
+    /// <summary>变异:WorkflowSetup 里 IWfMobileApprovalService 的 TryAdd 改 Add → 本条红。</summary>
+    [Fact]
+    public async Task PreRegisteredMobileApprovalService_ShouldWinOverBuiltIn()
+    {
+        await using var sp = BuildProvider(s => s.AddScoped<IWfMobileApprovalService, FakeMobileApprovalService>());
+        await using var scope = sp.CreateAsyncScope();
+        Assert.IsType<FakeMobileApprovalService>(scope.ServiceProvider.GetRequiredService<IWfMobileApprovalService>());
+    }
+
+    /// <summary>变异:WorkflowSetup 里 IWfMobileAutoDispatcher 的 TryAdd 改 Add → 本条红。</summary>
+    [Fact]
+    public async Task PreRegisteredMobileAutoDispatcher_ShouldWinOverBuiltIn()
+    {
+        await using var sp = BuildProvider(s => s.AddScoped<IWfMobileAutoDispatcher, FakeMobileAutoDispatcher>());
+        await using var scope = sp.CreateAsyncScope();
+        Assert.IsType<FakeMobileAutoDispatcher>(scope.ServiceProvider.GetRequiredService<IWfMobileAutoDispatcher>());
+    }
+
     /// <summary>
     /// 消费者前置注册 → <c>AddTenonAdminWorkflow</c> → 解析断言。
     /// 不启宿主、不挂 SqlSugar:只验 DI 描述符,不解析内置实现(它们依赖仓储)。
@@ -637,5 +673,49 @@ public class WorkflowReplaceabilityTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyDictionary<long, WfInstancePauseState>>(
                 new Dictionary<long, WfInstancePauseState>());
+    }
+
+    private sealed class FakeMobileShareDelivery : IWfMobileShareDelivery
+    {
+        public Task DeliverAsync(WfMobileShareDeliveryContext context, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+    }
+
+    private sealed class FakeMobileSummaryProvider : IWfMobileSummaryProvider
+    {
+        public Task<WfMobileSummaryProjection> BuildAsync(
+            WfMobileSummaryContext context,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new WfMobileSummaryProjection());
+    }
+
+    private sealed class FakeMobileApprovalService : IWfMobileApprovalService
+    {
+        public Task<WfMobileUserPrefOutput> GetPreferenceAsync(long userId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<WfMobileUserPrefOutput> SetPreferenceAsync(long userId, bool enabled, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<WfMobileEligibilityOutput> EvaluateEligibilityAsync(long taskId, long userId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<WfMobileShareIssuedSecret> IssueAsync(long taskId, long userId, long? issuedByUserId = null, string? baseUrlOverride = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<WfMobileShareSendOutput> SendAsync(WfMobileShareSendInput input, long callerUserId, string? requestBaseUrl = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<WfMobileEnvelopeOutput> GetEnvelopeAsync(string? rawToken, string? rawUnlockTicket, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<WfMobileUnlockOutput> UnlockAsync(string? rawToken, string? accessCode, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<WfMobileEnvelopeOutput> DecideAsync(string? rawToken, string? rawUnlockTicket, WfMobileDecideInput input, Action<long, long>? onAuthenticatedActor = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<PagedList<WfMobileShareItemOutput>> PageLinksAsync(WfMobileSharePageInput input, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task RevokeAsync(long id, long callerUserId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class FakeMobileAutoDispatcher : IWfMobileAutoDispatcher
+    {
+        public Task OnTaskAssignedAsync(WfNotifyContext ctx, IReadOnlyList<long> userIds, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
     }
 }

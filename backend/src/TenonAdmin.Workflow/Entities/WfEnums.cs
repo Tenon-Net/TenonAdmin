@@ -217,6 +217,9 @@ public enum WfHistoryEventType
 
     /// <summary>管理员跳过没有待办的阻断节点。</summary>
     AdminSkipped = 23,
+
+    /// <summary>经由移动端分享链接完成审批决断。</summary>
+    MobileShareDecision = 24,
 }
 
 /// <summary>
@@ -440,4 +443,27 @@ public enum WfOutboxStatus
 
     /// <summary>永久失败:预算耗尽或不可重试(死信,仅人工重放可回到 Pending)</summary>
     Failed = 4,
+}
+
+/// <summary>移动端分享凭证作用域（首版仅开放单任务，预留枚举扩展）。</summary>
+public enum WfMobileShareScope
+{
+    /// <summary>单任务 + 单办理人（一单一链）。</summary>
+    SingleTask = 1,
+}
+
+/// <summary>移动端分享凭证状态。</summary>
+public enum WfMobileShareStatus
+{
+    /// <summary>有效（写能力仍受任务/办理人实时状态约束）。</summary>
+    Active = 1,
+
+    /// <summary>提取码连续输错达上限，已锁定作废。</summary>
+    Locked = 2,
+
+    /// <summary>管理员人工撤销。</summary>
+    Revoked = 3,
+
+    /// <summary>重发新链接时旧链接被替换作废。</summary>
+    Superseded = 4,
 }

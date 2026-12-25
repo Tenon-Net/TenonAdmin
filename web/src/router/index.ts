@@ -34,6 +34,9 @@ export function resetRouter() {
 }
 
 router.beforeEach(async (to) => {
+  // 移动端免登审批页完全隔离后台会话，避免残留 Cookie/refresh 触发跳转或干扰审批人凭证。
+  if (to.name === 'workflow-mobile-approve') return true
+
   const user = useUserStore()
   const auth = useAuthStore()
 

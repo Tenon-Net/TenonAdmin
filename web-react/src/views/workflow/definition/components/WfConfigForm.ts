@@ -38,6 +38,7 @@ export interface WfConfigDrawerForm {
   timeoutHours: number
   timeoutAction: WfTimeoutAction
   timeoutTransferUserId: WfId | null
+  allowMobileApproval: boolean
   labelApprove: string
   labelReject: string
   labelReturn: string

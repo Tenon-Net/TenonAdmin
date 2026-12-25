@@ -4,7 +4,7 @@
  * 约定式路由:views/workflow/instance/detail.vue → /workflow/instance/:id/detail。
  */
 import { allowsWfAction } from '@/workflow/schema'
-import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NAlert,
@@ -24,7 +24,7 @@ import { useTabTitle } from '@/composables/useTabTitle'
 import { useTabsStore } from '@/stores/tabs'
 import { useAuthStore } from '@/stores/auth'
 import { useUserStore } from '@/stores/user'
-import { wfInstanceApi } from '@/api'
+import { wfInstanceApi, wfMobileShareApi } from '@/api'
 import { translateError } from '@/utils/error'
 import type {
   WfCurrentTask,
@@ -83,6 +83,13 @@ const formVariablesJson = shallowRef<string | null>(null)
 const formRuntime = useTemplateRef<{ validate: () => boolean }>('formRuntime')
 const actionModal = useTemplateRef<InstanceType<typeof WfTaskActionModal>>('actionModal')
 const adminModal = useTemplateRef<InstanceType<typeof WfAdminActionModal>>('adminModal')
+const mobileHostEnabled = shallowRef(false)
+const sendingMobileShare = shallowRef(false)
+
+onMounted(async () => {
+  const pref = await wfMobileShareApi.getPreference().catch(() => null)
+  mobileHostEnabled.value = Boolean(pref?.hostEnabled)
+})
 
 const replayModel = computed(() => projectWfRuntimeModel(detail.value?.model))
 
@@ -170,6 +177,36 @@ const buttonLabels = computed<WfButtonLabels>(() => currentNode.value?.props?.bu
 const canUrge = computed(() =>
   isStarter.value && isRunning.value && currentTasks.value.length > 0,
 )
+
+const canSendMobileShare = computed(() => {
+  if (!mobileHostEnabled.value || !isRunning.value || currentTasks.value.length === 0) return false
+  const canInvoke = isStarter.value
+    || myPendingTasks.value.length > 0
+    || auth.hasPerm('POST:/api/v1/workflow/mobile-share/send')
+    || auth.hasPerm('GET:/api/v1/workflow/instance/monitor')
+  if (!canInvoke) return false
+  const root = replayModel.value?.root
+  return currentTasks.value.some((task) => {
+    if (!root || !task.nodeId) return true
+    const node = findNode(root, task.nodeId)
+    return node?.props?.allowMobileApproval !== false
+  })
+})
+
+async function sendMobileShare() {
+  if (uid.value == null) return
+  sendingMobileShare.value = true
+  try {
+    const res = await wfMobileShareApi.send({ instanceId: uid.value })
+    message.success(t('workflow.detail.sendMobileShareOk', {
+      recipients: (res.maskedRecipients ?? []).join('、'),
+    }))
+  } catch (e) {
+    message.error(translateError(e))
+  } finally {
+    sendingMobileShare.value = false
+  }
+}
 
 const allowed = (action: WfInstanceActionKind) => allowsWfAction(detail.value?.model, action)
 const canCancel = computed(() => allowed('cancel') && isStarter.value && isRunning.value && !hasApproveHistory.value)
@@ -534,7 +571,7 @@ function openAction(kind: WfInstanceActionKind) {
 
 <template>
   <DetailPage :title="title" :loading="loading" @back="onBack">
-    <template v-if="detail && (myPendingTasks.length || canUrge || canCancel || canResubmit || canTakeBack || adminActions.length)" #actions>
+    <template v-if="detail && (myPendingTasks.length || canUrge || canCancel || canResubmit || canTakeBack || canSendMobileShare || adminActions.length)" #actions>
       <div class="wf-action-bar">
         <n-button v-if="myPendingTasks.length" type="primary" @click="openAction('approve')">
           {{ btnText('approve', 'workflow.detail.approve') }}
@@ -553,6 +590,9 @@ function openAction(kind: WfInstanceActionKind) {
         </n-button>
         <n-button v-if="canUrge && !myPendingTasks.length" @click="openAction('urge')">
           {{ btnText('urge', 'workflow.detail.urge') }}
+        </n-button>
+        <n-button v-if="canSendMobileShare" :loading="sendingMobileShare" @click="sendMobileShare">
+          {{ t('workflow.detail.sendMobileShare') }}
         </n-button>
         <n-button v-if="canCancel" @click="openAction('cancel')">
           {{ t('workflow.detail.cancel') }}

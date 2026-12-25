@@ -1,6 +1,6 @@
 /** 工作流 API：路径与协议 DTO 均来自真实后端生成的 schema.d.ts。 */
 import { client } from './client'
-import { pageParams, toPage, unwrap } from './index'
+import { ApiError, pageParams, toPage, unwrap } from './index'
 import type {
   WfAiDecisionAudit,
   WfDefinitionDetail,
@@ -15,6 +15,14 @@ import type {
   WfInstanceResubmitInput,
   WfHistoryItem,
   WfInstanceListItem,
+  WfMobileDecideInput,
+  WfMobileEnvelope,
+  WfMobileShareItem,
+  WfMobileShareSendInput,
+  WfMobileShareSendResult,
+  WfMobileShareStatus,
+  WfMobileUnlockResult,
+  WfMobileUserPref,
   WfOutboxItem,
   WfOutboxStatus,
   WfStartableDefinition,
@@ -364,4 +372,112 @@ export const wfOutboxApi = {
         params: { path: { id: workflowPathId(id) }, query: { requestId } },
       })
       .then((r) => unwrap<WfOutboxItem>(r)),
+}
+
+export const wfMobileShareApi = {
+  getPreference: () =>
+    client
+      .GET('/api/v1/workflow/mobile-share/preference', {})
+      .then((r) => unwrap<WfMobileUserPref>(r)),
+
+  setPreference: (enabled: boolean) =>
+    client
+      .PUT('/api/v1/workflow/mobile-share/preference', { body: { enabled } })
+      .then((r) => unwrap<WfMobileUserPref>(r)),
+
+  send: (body: WfMobileShareSendInput) =>
+    client
+      .POST('/api/v1/workflow/mobile-share/send', { body })
+      .then((r) => unwrap<WfMobileShareSendResult>(r)),
+
+  page: (params: { page: number; pageSize: number; instanceId?: WfId; status?: WfMobileShareStatus }) =>
+    client
+      .GET('/api/v1/workflow/mobile-share/page', {
+        params: {
+          query: {
+            ...pageParams(params),
+            InstanceId: params.instanceId,
+            Status: params.status,
+          },
+        },
+      })
+      .then((r) => toPage<WfMobileShareItem>(r)),
+
+  revoke: (id: WfId) =>
+    client
+      .POST('/api/v1/workflow/mobile-share/revoke', { body: { id: workflowPathId(id) } })
+      .then((r) => unwrap<boolean>(r)),
+}
+
+const MOBILE_API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
+
+interface MobileEnvelopeBody<T> {
+  code?: number
+  msgKey?: string
+  args?: Record<string, unknown>
+  message?: string
+  data?: T
+}
+
+async function mobileFetch<T>(
+  path: string,
+  options: {
+    method: 'GET' | 'POST'
+    token: string
+    unlockTicket?: string | null
+    body?: unknown
+  },
+): Promise<T> {
+  const headers: Record<string, string> = {
+    'X-Wf-Share-Token': options.token,
+  }
+  if (options.unlockTicket) headers['X-Wf-Share-Unlock'] = options.unlockTicket
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+
+  const response = await fetch(`${MOBILE_API_BASE}${path}`, {
+    method: options.method,
+    headers,
+    credentials: 'omit',
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  })
+
+  let payload: MobileEnvelopeBody<T> | null = null
+  try {
+    payload = (await response.json()) as MobileEnvelopeBody<T>
+  } catch {
+    throw new ApiError(response.status, undefined, undefined, response.statusText || 'Malformed API response')
+  }
+
+  if (!payload || typeof payload.code !== 'number') {
+    throw new ApiError(response.status, undefined, undefined, 'Malformed API response')
+  }
+  if (!response.ok || payload.code !== 0) {
+    throw new ApiError(payload.code, payload.msgKey, payload.args, payload.message)
+  }
+  return payload.data as T
+}
+
+/** 匿名移动端审批 API：独立 fetch（credentials: 'omit'），绝不触碰后台登录态与刷新拦截器。 */
+export const wfMobilePublicApi = {
+  envelope: (token: string, unlockTicket?: string | null) =>
+    mobileFetch<WfMobileEnvelope>('/api/v1/workflow/mobile/envelope', {
+      method: 'GET',
+      token,
+      unlockTicket,
+    }),
+
+  unlock: (token: string, accessCode: string) =>
+    mobileFetch<WfMobileUnlockResult>('/api/v1/workflow/mobile/unlock', {
+      method: 'POST',
+      token,
+      body: { accessCode },
+    }),
+
+  decide: (token: string, unlockTicket: string, body: WfMobileDecideInput) =>
+    mobileFetch<WfMobileEnvelope>('/api/v1/workflow/mobile/decide', {
+      method: 'POST',
+      token,
+      unlockTicket,
+      body,
+    }),
 }

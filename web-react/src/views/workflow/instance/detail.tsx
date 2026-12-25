@@ -21,7 +21,7 @@ import { DetailPage } from '@/components/DetailPage'
 import { useHasPerm } from '@/stores/auth'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
-import { wfInstanceApi } from '@/api'
+import { wfInstanceApi, wfMobileShareApi } from '@/api'
 import { translateError } from '@/utils/error'
 import { mergeWfFormPermissions, observerHiddenFields } from '@/workflow/formRuntime'
 import { projectWfRuntimeModel } from '@/workflow/formSchema'
@@ -102,9 +102,19 @@ export default function WfInstanceDetailPage() {
   const [history, setHistory] = useState<WfHistoryItem[]>([])
   const [formVariablesJson, setFormVariablesJson] = useState<string | null>(null)
   const [inspectedProgress, setInspectedProgress] = useState<WfApprovalNodeProgress | null>(null)
+  const [mobileHostEnabled, setMobileHostEnabled] = useState(false)
+  const [sendingMobileShare, setSendingMobileShare] = useState(false)
   const formRuntimeRef = useRef<WfFormMountHandle | null>(null)
   const actionModalRef = useRef<WfTaskActionModalHandle | null>(null)
   const adminModalRef = useRef<WfAdminActionModalHandle | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    void wfMobileShareApi.getPreference()
+      .then((pref) => { if (alive) setMobileHostEnabled(Boolean(pref.hostEnabled)) })
+      .catch(() => undefined)
+    return () => { alive = false }
+  }, [])
   // uid 连换或动作后重载时,只认最后一次请求的结果。
   const seqRef = useRef(0)
 
@@ -228,6 +238,34 @@ export default function WfInstanceDetailPage() {
 
   const buttonLabels: WfButtonLabels = currentNode?.props?.buttonLabels ?? {}
   const canUrge = isStarter && isRunning && currentTasks.length > 0
+  const canSendMobileShare = useMemo(() => {
+    if (!mobileHostEnabled || !isRunning || currentTasks.length === 0) return false
+    const canInvoke = isStarter
+      || myPendingTasks.length > 0
+      || hasPerm('POST:/api/v1/workflow/mobile-share/send')
+      || hasPerm('GET:/api/v1/workflow/instance/monitor')
+    if (!canInvoke) return false
+    const root = replayModel?.root
+    return currentTasks.some((task) => {
+      if (!root || !task.nodeId) return true
+      return findNode(root, task.nodeId)?.props?.allowMobileApproval !== false
+    })
+  }, [mobileHostEnabled, isRunning, currentTasks, isStarter, myPendingTasks.length, hasPerm, replayModel])
+
+  const sendMobileShare = useCallback(async () => {
+    if (uid === null) return
+    setSendingMobileShare(true)
+    try {
+      const res = await wfMobileShareApi.send({ instanceId: uid })
+      message.success(t('workflow.detail.sendMobileShareOk', {
+        recipients: (res.maskedRecipients ?? []).join('、'),
+      }))
+    } catch (e) {
+      message.error(translateError(e))
+    } finally {
+      setSendingMobileShare(false)
+    }
+  }, [uid, message, t])
   const allowed = (action: WfTaskActionKind) => allowsWfAction(detail?.model, action)
   const canCancel = allowed('cancel') && isStarter && isRunning && !hasApproveHistory
   const awaitingResubmit = canResubmitInstance({
@@ -307,7 +345,7 @@ export default function WfInstanceDetailPage() {
     }
   }
 
-  const hasActions = myPendingTasks.length > 0 || canUrge || canCancel || canResubmit || canTakeBack || adminItems.length > 0
+  const hasActions = myPendingTasks.length > 0 || canUrge || canCancel || canResubmit || canTakeBack || canSendMobileShare || adminItems.length > 0
 
   const latestHisTask = hisTasks.length > 0 ? hisTasks[hisTasks.length - 1] : null
   const latestAction = Number(latestHisTask?.action)
@@ -363,6 +401,11 @@ export default function WfInstanceDetailPage() {
             ) : null}
             {canUrge && myPendingTasks.length === 0 ? (
               <Button onClick={() => openAction('urge')}>{btnText('urge', 'workflow.detail.urge')}</Button>
+            ) : null}
+            {canSendMobileShare ? (
+              <Button loading={sendingMobileShare} onClick={() => void sendMobileShare()}>
+                {t('workflow.detail.sendMobileShare')}
+              </Button>
             ) : null}
             {canCancel ? <Button onClick={() => openAction('cancel')}>{t('workflow.detail.cancel')}</Button> : null}
             {canResubmit ? (

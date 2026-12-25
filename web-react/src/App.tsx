@@ -12,6 +12,7 @@ import { useMotionRuntime } from '@/motion/runtime'
 const LoginPage = lazy(() => import('@/views/login/LoginPage'))
 const CallbackPage = lazy(() => import('@/views/oauth/CallbackPage'))
 const MfaBindPage = lazy(() => import('@/views/mfa/BindPage'))
+const MobileApprovePage = lazy(() => import('@/views/mobile/ApprovePage'))
 const Protected = lazy(() => import('@/router/Protected').then((module) => ({ default: module.Protected })))
 const routeFallback = (
   <div style={{ display: 'grid', minHeight: '100vh', placeItems: 'center' }}>
@@ -57,6 +58,8 @@ export default function App() {
               <Route path="/login" element={<LoginPage />} />
               <Route path="/oauth/callback" element={<CallbackPage />} />
               <Route path="/mfa/bind" element={<MfaBindPage />} />
+              <Route path="/m/approve" element={<MobileApprovePage />} />
+              <Route path="/m/approve/:token" element={<MobileApprovePage />} />
             {/* 受保护区:登录守卫 + 强制改密守卫 + F5 深链重建 + 布局壳 + 菜单派生的动态路由。 */}
               <Route path="/*" element={<Protected />} />
             </Routes>

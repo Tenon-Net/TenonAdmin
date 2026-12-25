@@ -81,5 +81,6 @@ internal static class WfRuntimeModelProjector
                 Field = permission.Field,
                 Access = permission.Access,
             }),
+            AllowMobileApproval = props.AllowMobileApproval,
         };
 }

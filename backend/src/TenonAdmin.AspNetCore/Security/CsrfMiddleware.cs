@@ -15,10 +15,13 @@ internal sealed class CsrfMiddleware(RequestDelegate next, AuthCookieService coo
         HttpMethods.Post, HttpMethods.Put, HttpMethods.Patch, HttpMethods.Delete,
     };
 
+    private const string MOBILE_WF_PREFIX = "/api/v1/workflow/mobile";
+
     public async Task InvokeAsync(HttpContext context)
     {
         if (!cookies.IsCookieSessionEnabled
             || !StateChanging.Contains(context.Request.Method)
+            || context.Request.Path.StartsWithSegments(MOBILE_WF_PREFIX, StringComparison.OrdinalIgnoreCase)
             || !cookies.HasRefreshCookie(context))
         {
             await next(context);

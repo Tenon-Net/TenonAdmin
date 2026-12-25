@@ -183,6 +183,7 @@ public abstract class ReassignTaskOpBase(
             {
                 InstanceId = ctx.Instance.Id,
                 DefinitionVersionId = ctx.Instance.DefinitionVersionId,
+                TaskId = Task.Id,
                 BusinessKey = ctx.Instance.BusinessKey,
                 NodeId = Task.NodeId,
                 NodeName = node.Name,

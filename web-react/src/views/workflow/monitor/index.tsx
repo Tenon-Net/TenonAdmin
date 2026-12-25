@@ -2,7 +2,7 @@
 // 参与筛选(发起人/办理人/抄送人)是业务过滤,不是数据权限;行点击进同一实例详情。
 // 运行中的实例通过「更多」收拢强制转办、跳过节点与终止;工具栏提供外发死信查看与重放。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { App, Button, Drawer, Dropdown, Empty, Space, Spin, Tag, Typography } from 'antd'
+import { App, Button, Drawer, Dropdown, Empty, Popconfirm, Space, Spin, Tag, Typography } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import type { ProColumns } from '@ant-design/pro-components'
@@ -11,13 +11,13 @@ import { Can } from '@/components/Can'
 import { DataTable, type DataTableHandle, type PageFetcher } from '@/components/DataTable'
 import { UserSelect } from '@/components/UserSelect'
 import { useCachedPageActive } from '@/layouts/CachedPageActive'
-import { wfInstanceApi, wfOutboxApi } from '@/api'
+import { wfInstanceApi, wfMobileShareApi, wfOutboxApi } from '@/api'
 import { useHasPerm } from '@/stores/auth'
 import { normalizeWfId, wfInstanceDetailPath } from '@/workflow/id'
 import { formatDateTime, instanceStatusColor, normalizeInstanceStatus } from '@/workflow/statusLabels'
 import { runtimeStatusKey } from '@/workflow/runtimeStatus'
 import { translateError } from '@/utils/error'
-import type { WfInstanceListItem, WfOutboxItem } from '@/types/workflow'
+import type { WfInstanceListItem, WfMobileShareItem, WfOutboxItem } from '@/types/workflow'
 import {
   WfAdminActionModal,
   type WfAdminActionModalHandle,
@@ -52,6 +52,52 @@ export default function WfMonitorPage() {
   const [outboxLoading, setOutboxLoading] = useState(false)
   const [replayingId, setReplayingId] = useState<string | null>(null)
   const [outboxItems, setOutboxItems] = useState<WfOutboxItem[]>([])
+
+  const [sharesOpen, setSharesOpen] = useState(false)
+  const [sharesLoading, setSharesLoading] = useState(false)
+  const [revokingId, setRevokingId] = useState<string | null>(null)
+  const [shareItems, setShareItems] = useState<WfMobileShareItem[]>([])
+
+  const loadShares = useCallback(async () => {
+    setSharesLoading(true)
+    try {
+      const res = await wfMobileShareApi.page({ page: 1, pageSize: 50 })
+      setShareItems(res.items ?? [])
+    } catch (e) {
+      message.error(translateError(e))
+    } finally {
+      setSharesLoading(false)
+    }
+  }, [message])
+
+  const openShares = useCallback(() => {
+    setSharesOpen(true)
+    void loadShares()
+  }, [loadShares])
+
+  const revokeShare = useCallback(async (item: WfMobileShareItem) => {
+    const id = normalizeWfId(item.id)
+    if (id == null) return
+    setRevokingId(String(id))
+    try {
+      await wfMobileShareApi.revoke(id)
+      message.success(t('workflow.monitor.mobileShareRevoked'))
+      await loadShares()
+    } catch (e) {
+      message.error(translateError(e))
+    } finally {
+      setRevokingId(null)
+    }
+  }, [loadShares, message, t])
+
+  const shareStatusMeta = (status: number | undefined): { key: string; color: string } => {
+    switch (Number(status)) {
+      case 1: return { key: 'active', color: 'success' }
+      case 2: return { key: 'locked', color: 'warning' }
+      case 3: return { key: 'revoked', color: 'error' }
+      default: return { key: 'superseded', color: 'default' }
+    }
+  }
 
   const loadOutbox = useCallback(async () => {
     setOutboxLoading(true)
@@ -208,11 +254,18 @@ export default function WfMonitorPage() {
         rowKey="id"
         onRowClick={openDetail}
         toolbar={
-          <Can code="GET:/api/v1/workflow/outbox/page">
-            <Button icon={<AppIcon icon="ph:warning-circle" size={16} />} onClick={openOutbox}>
-              {t('workflow.monitor.outbox')}
-            </Button>
-          </Can>
+          <Space size={8}>
+            <Can code="GET:/api/v1/workflow/mobile-share/page">
+              <Button icon={<AppIcon icon="ph:link-simple" size={16} />} onClick={openShares}>
+                {t('workflow.monitor.mobileShares')}
+              </Button>
+            </Can>
+            <Can code="GET:/api/v1/workflow/outbox/page">
+              <Button icon={<AppIcon icon="ph:warning-circle" size={16} />} onClick={openOutbox}>
+                {t('workflow.monitor.outbox')}
+              </Button>
+            </Can>
+          </Space>
         }
       />
 
@@ -266,6 +319,65 @@ export default function WfMonitorPage() {
             </Space>
           ) : (
             <Empty description={t('workflow.monitor.outboxEmpty')} />
+          )}
+        </Spin>
+      </Drawer>
+
+      <Drawer
+        open={sharesOpen}
+        title={t('workflow.monitor.mobileSharesTitle')}
+        size={560}
+        onClose={() => setSharesOpen(false)}
+      >
+        <Spin spinning={sharesLoading}>
+          {shareItems.length > 0 ? (
+            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+              {shareItems.map((item) => {
+                const meta = shareStatusMeta(item.status)
+                return (
+                  <div
+                    key={String(item.id)}
+                    style={{
+                      padding: '10px 12px',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 6,
+                    }}
+                  >
+                    <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+                      <Space style={{ width: '100%', justifyContent: 'space-between' }} wrap>
+                        <Space size={6} wrap>
+                          <Tag color={meta.color}>{t(`workflow.monitor.mobileShareStatus.${meta.key}`)}</Tag>
+                          <Typography.Text strong>{item.definitionName || '—'}</Typography.Text>
+                          {item.businessKey ? (
+                            <Typography.Text type="secondary">· {item.businessKey}</Typography.Text>
+                          ) : null}
+                        </Space>
+                        {Number(item.status) === 1 && has('POST:/api/v1/workflow/mobile-share/revoke') ? (
+                          <Popconfirm
+                            title={t('workflow.monitor.mobileShareRevokeConfirm')}
+                            onConfirm={() => void revokeShare(item)}
+                          >
+                            <Button size="small" danger type="link" loading={revokingId === String(item.id)}>
+                              {t('workflow.monitor.mobileShareRevoke')}
+                            </Button>
+                          </Popconfirm>
+                        ) : null}
+                      </Space>
+                      <Space size={12} wrap style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                        <span>{item.nodeName || item.nodeId || '—'}</span>
+                        <span>{item.assigneeName || '—'}</span>
+                        <span>{t('workflow.monitor.mobileShareExpires')}：{formatDateTime(item.expiresAtUtc)}</span>
+                        {item.consumedAtUtc ? (
+                          <span>{t('workflow.monitor.mobileShareUsed')}：{formatDateTime(item.consumedAtUtc)}</span>
+                        ) : null}
+                      </Space>
+                    </Space>
+                  </div>
+                )
+              })}
+            </Space>
+          ) : (
+            <Empty description={t('workflow.monitor.mobileSharesEmpty')} />
           )}
         </Spin>
       </Drawer>

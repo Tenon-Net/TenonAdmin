@@ -87,6 +87,11 @@ public sealed class WorkflowOptions
     public AiDecisionOptions AiDecision { get; set; } = new();
 
     /// <summary>
+    /// 移动端免登分享审批配置，对应 <c>TenonAdmin:Workflow:MobileApproval</c>。默认关闭（fail-closed）。
+    /// </summary>
+    public MobileApprovalOptions MobileApproval { get; set; } = new();
+
+    /// <summary>
     /// 空审批人全局默认策略:<c>block</c>(停在当前节点并记入历史,出厂默认) /
     /// <c>transfer</c>(转指定人) / <c>autoPass</c>(仅显式选择时自动通过)。
     /// 节点 <c>props.nobody</c> 与流程 <c>nobody</c> 优先于本项。未识别的值按 <c>block</c> 处理。
@@ -305,6 +310,11 @@ internal static class WorkflowOptionsValidation
             throw new InvalidOperationException("TenonAdmin:Workflow:AiDecision:OpenAiCompatible 配置无效:不能为 null。");
         }
 
+        if (options.MobileApproval is null)
+        {
+            throw new InvalidOperationException("TenonAdmin:Workflow:MobileApproval 配置无效:不能为 null。");
+        }
+
         try
         {
             options.AiDecision.Policy.Validate();
@@ -321,6 +331,84 @@ internal static class WorkflowOptionsValidation
         catch (ArgumentException)
         {
             throw new InvalidOperationException("TenonAdmin:Workflow:AiDecision:OpenAiCompatible 配置无效。");
+        }
+
+        try
+        {
+            options.MobileApproval.Validate();
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException($"TenonAdmin:Workflow:MobileApproval 配置无效:{ex.Message}");
+        }
+    }
+}
+
+/// <summary>移动端免登分享审批配置（默认关闭，宿主显式启用后才签发与受理分享凭证）。</summary>
+public sealed class MobileApprovalOptions
+{
+    public const int DefaultExpireHours = 24;
+    public const int DefaultMaxVerifyFailures = 5;
+    public const int DefaultUnlockSessionMinutes = 15;
+    public const int DefaultSendCooldownMinutes = 5;
+
+    /// <summary>是否启用移动端免登分享审批。默认 <c>false</c>。</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>外部可达站点根地址（如 <c>https://admin.example.com</c>）；为空时自动发码跳过或由手动请求来源兜底。</summary>
+    public string? PublicBaseUrl { get; set; }
+
+    /// <summary>前端分享审批路由路径，默认 <c>/m/approve</c>。</summary>
+    public string RoutePath { get; set; } = "/m/approve";
+
+    /// <summary>分享链接有效期（小时），范围 1–168。</summary>
+    public int ExpireHours { get; set; } = DefaultExpireHours;
+
+    /// <summary>提取码连续输错上限，达上限后立即锁定作废，范围 1–20。</summary>
+    public int MaxVerifyFailures { get; set; } = DefaultMaxVerifyFailures;
+
+    /// <summary>解锁后当前浏览器会话票据有效期（分钟），范围 1–120。</summary>
+    public int UnlockSessionMinutes { get; set; } = DefaultUnlockSessionMinutes;
+
+    /// <summary>手动发送/催发冷却时间（分钟），范围 0–60。</summary>
+    public int SendCooldownMinutes { get; set; } = DefaultSendCooldownMinutes;
+
+    /// <summary>任务到达时是否自动为满足两层开关的办理人签发并投递分享凭证。</summary>
+    public bool AutoIssueOnTaskAssigned { get; set; } = true;
+
+    /// <summary>校验配置合法性。</summary>
+    public void Validate()
+    {
+        if (ExpireHours is < 1 or > 168)
+            throw new ArgumentException("ExpireHours 必须在 1 到 168 之间。", nameof(ExpireHours));
+        if (MaxVerifyFailures is < 1 or > 20)
+            throw new ArgumentException("MaxVerifyFailures 必须在 1 到 20 之间。", nameof(MaxVerifyFailures));
+        if (UnlockSessionMinutes is < 1 or > 120)
+            throw new ArgumentException("UnlockSessionMinutes 必须在 1 到 120 之间。", nameof(UnlockSessionMinutes));
+        if (SendCooldownMinutes is < 0 or > 60)
+            throw new ArgumentException("SendCooldownMinutes 必须在 0 到 60 之间。", nameof(SendCooldownMinutes));
+
+        if (string.IsNullOrWhiteSpace(RoutePath)
+            || !RoutePath.StartsWith('/')
+            || RoutePath.Any(char.IsControl)
+            || RoutePath.Contains('?')
+            || RoutePath.Contains('#'))
+        {
+            throw new ArgumentException("RoutePath 必须以 / 开头且不含控制字符、query 或 fragment。", nameof(RoutePath));
+        }
+
+        if (!string.IsNullOrWhiteSpace(PublicBaseUrl))
+        {
+            if (PublicBaseUrl.Any(char.IsControl)
+                || !Uri.TryCreate(PublicBaseUrl, UriKind.Absolute, out var uri)
+                || !uri.IsWellFormedOriginalString()
+                || string.IsNullOrEmpty(uri.Host)
+                || !string.IsNullOrEmpty(uri.UserInfo)
+                || !string.IsNullOrEmpty(uri.Fragment)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                throw new ArgumentException("PublicBaseUrl 必须是无 userinfo/fragment 的绝对 HTTP/HTTPS 地址。", nameof(PublicBaseUrl));
+            }
         }
     }
 }

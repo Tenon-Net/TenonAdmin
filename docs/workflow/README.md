@@ -10,6 +10,16 @@ TenonAdmin.Workflow 以 **AI 原生审批**为产品方向：M1–M2 建立可�
 
 **菜单归属（schema ≥ 6）**：员工侧「审批中心」挂 **业务中心**；治理侧「流程管理」挂 **系统**。测试人员入口见 [`vue-preview-qa-guide.md`](./vue-preview-qa-guide.md)。
 
+## 移动端免登分享审批（Issue #101）
+
+卫星包内置默认关闭（`TenonAdmin:Workflow:MobileApproval:Enabled = false`）的**一单一链 + 4 位随机数字提取码**免登审批能力，适合高管在邮件或消息中点开单据快速办理：
+
+- **凭证与信封锁**：对外链接凭证为 24 字节 CSPRNG Base64Url 随机串，数据库 `wf_mobile_share_link` 仅落 SHA-256 哈希（`TokenHash`、加盐 `CodeHash`、`UnlockTicketHash`），明文仅存在于签发投递瞬间。匿名接口通过请求头 `X-Wf-Share-Token` / `X-Wf-Share-Unlock` 传递凭证，避免进入操作日志路径与反向代理访问日志。未解锁 `GET /api/v1/workflow/mobile/envelope` 仅返回流程名、节点名、脱敏办理人、到期时间与剩余尝试次数，不泄露金额、业务键、字段或附件；连续 5 次输错提取码自动锁定（`48060`），解锁后签发短时 `unlockTicket`（默认 15 分钟，前端仅存 `sessionStorage` 并立即 `history.replaceState` 清理地址栏）。
+- **两层开关**：须同时满足宿主 `MobileApproval:Enabled = true`、审批节点 `props.allowMobileApproval !== false`（默认允许）与办理人个人偏好 `wf_mobile_user_pref.Enabled = true`（默认关闭，可在「待我审批」页随时切换）。会签/或签下一人一链独立隔离；任务离开当前办理人 `Pending` 状态后立即可写失效，过期前解锁仅返回精简只读回执（`actedByMe` / `handledByOther` / `returned` / `instanceClosed`）。
+- **表单守卫与附件预览**：节点存在未满足的 `Required` 且显式 `Editable` 内置字段时，移动端禁止 `Approve`（`48065`）并提示前往电脑端办理；摘要投影与签名附件预览直链（`IFileUrlSigner`）均自动剔除 `Hidden` 字段。v1 不做匿名待办列表、表单编辑、附件上传或选人转办/加签。
+- **可替换 SPI（均 `TryAddScoped`）**：`IWfMobileShareDelivery`（默认 `EmailWfMobileShareDelivery`，复用内核 `IEmailSender`）、`IWfMobileSummaryProvider`（默认 `DefaultWfMobileSummaryProvider`）、`IWfMobileApprovalService`（默认 `WfMobileApprovalService`；`SendAsync` 不回显明文链接或提取码，冷却默认 5 分钟）、`IWfMobileAutoDispatcher`（默认 `WfMobileAutoDispatcher`，提交后异步触发并延迟解析 `IWfMobileApprovalService` 避免作用域循环依赖）。
+- **审计与管理面**：免登决断以不含 `sid` 声明的办理人主体身份（`sub = userId` + `wf_share_link_id`）委托 `IWfTaskService` 执行，记录 `SysOpLog` 并追加 `WfHistoryEventType.MobileShareDecision`（`source = "shareLink"`、`shareLinkId`）。双前端独立提供公开路由 `/m/approve/:token?`、设计器节点开关、待办页个人开关、实例详情手动发送按钮，以及流程监控页分享链接查询/作废抽屉（`GET:/api/v1/workflow/mobile-share/page`、`POST:/api/v1/workflow/mobile-share/revoke`）。
+
 ## 0.8.5 扩展契约
 
 参见[公开接口与接入示例](../upgrades/0.8.5.md)。引擎自有事务在提交后派发即时通知，复用外部事务时由调用方负责提交、回滚与后续通知。多模块表单挂载点按注册顺序在命令事务内执行。流程动作开关默认开启，按实例绑定的发布快照生效。只读补充策略仅用于实例详情与历史，AI 审计继续执行原有参与者和监控授权检查。
