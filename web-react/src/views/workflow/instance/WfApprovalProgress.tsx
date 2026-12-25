@@ -131,22 +131,6 @@ function RoundContent({ round }: { round: WfApprovalRound }) {
       {!participants.length && !round.history.length ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('workflow.detail.approvalProgress.noRoundData')} />
       ) : null}
-
-      {(round.task || round.history.some((item) => item.taskId != null || item.tokenId != null || item.nodeVisitId != null)) ? (
-        <Collapse
-          ghost
-          size="small"
-          items={[{
-            key: 'technical',
-            label: t('workflow.detail.approvalProgress.technical'),
-            children: (
-              <Typography.Text type="secondary" copyable>
-                {`Task #${round.task?.taskId ?? round.history[0]?.taskId ?? '—'} · Token #${round.task?.tokenId ?? round.history[0]?.tokenId ?? '—'} · NodeVisit #${round.task?.nodeVisitId ?? round.history[0]?.nodeVisitId ?? '—'}`}
-              </Typography.Text>
-            ),
-          }]}
-        />
-      ) : null}
     </Space>
   )
 }

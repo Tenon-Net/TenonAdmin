@@ -33,11 +33,18 @@ const HISTORY_EVENT: Record<number, string> = {
   2: 'instanceCompleted',
   3: 'nodeEnter',
   4: 'nodeLeave',
+  5: 'gatewayTaken',
+  6: 'timeoutFired',
   7: 'taskCreated',
   8: 'taskCompleted',
+  9: 'ccSent',
+  10: 'taskUrged',
+  11: 'duplicateApproverSkipped',
   12: 'resubmitted',
   13: 'rejectRouted',
   14: 'taskReturned',
+  15: 'signChanged',
+  16: 'takeBack',
   17: 'parallelFork',
   18: 'parallelArmCompleted',
   19: 'parallelJoined',
@@ -45,6 +52,7 @@ const HISTORY_EVENT: Record<number, string> = {
   21: 'nobodyHandled',
   22: 'adminForceTransferred',
   23: 'adminSkipped',
+  24: 'mobileShareDecision',
 }
 
 /** 流程实例详情中的并行分支状态卡片。 */
@@ -95,7 +103,7 @@ export function WfParallelForksCard({ forks, model }: { forks: WfParallelFork[];
                         </Tag>
                         <Typography.Text type="secondary">
                           {arm.currentNodeId
-                            ? `${arm.currentNodeName || arm.currentNodeId} · ${t('workflow.detail.parallel.token')} #${arm.childTokenId}`
+                            ? (arm.currentNodeName || arm.currentNodeId)
                             : t('workflow.detail.parallel.emptyArm')}
                         </Typography.Text>
                         {arm.reason ? <Typography.Text type="secondary">{arm.reason}</Typography.Text> : null}
@@ -214,7 +222,7 @@ export function WfEventTimelineCard({
                 <Space size={8} wrap>
                   <span>{t(`workflow.detail.historyEvent.${HISTORY_EVENT[Number(item.eventType)] ?? 'unknown'}`, { type: item.eventType ?? '—' })}</span>
                   <Typography.Text type="secondary">
-                    {`#${item.sequence || '—'} · ${t('workflow.detail.parallel.token')} #${item.tokenId ?? '—'} · NodeVisit #${item.nodeVisitId ?? '—'}${item.nodeId ? ` · ${resolveNodeTitle(item.nodeId)}` : ''}`}
+                    {`#${item.sequence || '—'}${item.nodeId ? ` · ${resolveNodeTitle(item.nodeId)}` : ''}`}
                   </Typography.Text>
                   <Typography.Text type="secondary">{formatDateTime(item.createTime)}</Typography.Text>
                 </Space>

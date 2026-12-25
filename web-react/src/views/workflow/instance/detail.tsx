@@ -324,6 +324,7 @@ export default function WfInstanceDetailPage() {
     return fromModel || t('workflow.detail.parallel.unknown')
   }
 
+  const canViewEventTimeline = hasPerm('GET:/api/v1/workflow/instance/monitor')
   const returnedToStarter = Boolean(detail?.returnedToStarter)
   const adminItems: NonNullable<MenuProps['items']> = []
   if (isRunning) {
@@ -547,7 +548,9 @@ export default function WfInstanceDetailPage() {
 
           <WfInstanceTimelineCard hisTasks={hisTasks} resolveNodeTitle={nodeTitle} />
 
-          <WfEventTimelineCard history={history} resolveNodeTitle={nodeTitle} />
+          {canViewEventTimeline ? (
+            <WfEventTimelineCard history={history} resolveNodeTitle={nodeTitle} />
+          ) : null}
         </Space>
       ) : null}
 

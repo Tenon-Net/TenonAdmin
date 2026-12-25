@@ -8,6 +8,7 @@ import type { WfId } from '@/workflow/id'
 import type { WfHistoryItem, WfInstanceDetail } from '@/types/workflow'
 
 let currentRouteId = '5'
+const permState = vi.hoisted(() => ({ allowAll: true }))
 
 vi.mock('@/components/AppIcon', () => ({ AppIcon: () => null }))
 vi.mock('@/components/UserSelect', () => ({
@@ -65,7 +66,7 @@ vi.mock('@/stores/tabs', () => ({
 vi.mock('@/stores/user', () => ({
   useUserStore: (selector: (s: { userInfo: { userId: number } }) => unknown) => selector({ userInfo: { userId: 100 } }),
 }))
-vi.mock('@/stores/auth', () => ({ useHasPerm: () => () => true }))
+vi.mock('@/stores/auth', () => ({ useHasPerm: () => () => permState.allowAll }))
 // 真 useConfirm 的 run 会吞异常并 toast;这里保留「执行 + 成败布尔」语义,不弹框。
 vi.mock('@/hooks/useConfirm', () => ({
   useConfirm: () => ({
@@ -125,6 +126,7 @@ const waitOkIdle = () => waitFor(() => expect(okButton().className).not.toContai
 
 beforeEach(() => {
   currentRouteId = '5'
+  permState.allowAll = true
   vi.clearAllMocks()
 })
 afterEach(cleanup)
@@ -356,7 +358,7 @@ describe('WfInstanceDetailPage 动词', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /同\s*意/ }))
     fireEvent.mouseDown(document.querySelector('.ant-modal .ant-select-content')!)
-    fireEvent.click(await screen.findByTitle(/B 臂审批.*#78/))
+    fireEvent.click(await screen.findByTitle('B 臂审批'))
     fireEvent.click(okButton())
 
     await waitFor(() => expect(wfTaskApi.approve).toHaveBeenCalled())
@@ -549,19 +551,47 @@ describe('WfInstanceDetailPage 动词', () => {
     expect(vi.mocked(wfTaskApi.urge).mock.calls[0]![0]).toEqual({ taskId: 90 })
   })
 
-  it('当前任务默认隐藏技术编号，催办目标仍用 NodeVisitId 消歧', async () => {
+  it('当前任务与催办目标均隐藏底层技术编号，同名节点按办理人或序号区分', async () => {
     mount(detailOf({
       currentTasks: [
-        { taskId: '9000000000000000001', tokenId: '9000000000000000002', nodeVisitId: '9000000000000000003', nodeId: 'ap1', nodeName: '经理审批', approvalMode: 'any', participants: [] },
-        { taskId: '9000000000000000004', tokenId: '9000000000000000005', nodeVisitId: '9000000000000000006', nodeId: 'ap2', nodeName: '财务审批', approvalMode: 'any', participants: [] },
+        {
+          taskId: '9000000000000000001',
+          tokenId: '9000000000000000002',
+          nodeVisitId: '9000000000000000003',
+          nodeId: 'ap1',
+          nodeName: '经理审批',
+          approvalMode: 'any',
+          participants: [{ actorId: 1, userId: 101, displayName: '张三', status: 1, sort: 0 }],
+        },
+        {
+          taskId: '9000000000000000004',
+          tokenId: '9000000000000000005',
+          nodeVisitId: '9000000000000000006',
+          nodeId: 'ap2',
+          nodeName: '财务审批',
+          approvalMode: 'any',
+          participants: [],
+        },
+        {
+          taskId: '9000000000000000007',
+          tokenId: '9000000000000000008',
+          nodeVisitId: '9000000000000000009',
+          nodeId: 'ap2',
+          nodeName: '财务审批',
+          approvalMode: 'any',
+          participants: [],
+        },
       ],
     }))
 
     expect(await screen.findByText('当前待审批')).toBeTruthy()
-    expect(screen.queryByText(/NodeVisit #9000000000000000003/)).toBeNull()
+    expect(screen.queryByText(/NodeVisit #/)).toBeNull()
+    expect(screen.queryByText(/Token #/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /催\s*办/ }))
     fireEvent.mouseDown(document.querySelector('.ant-modal .ant-select-content')!)
-    expect(await screen.findByTitle(/NodeVisit #9000000000000000006/)).toBeTruthy()
+    expect(await screen.findByTitle('财务审批 (2)')).toBeTruthy()
+    expect(screen.getAllByTitle('经理审批：张三').length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByTitle(/NodeVisit #|Token #|9000000000000000006/)).toBeNull()
   })
 
   it('退回事件是最新生命周期且无活动并行分叉时显示重提', async () => {
@@ -734,7 +764,8 @@ describe('WfInstanceDetailPage 动词', () => {
     const heading = await screen.findByText('并行分支')
     const card = within(heading.closest('.ant-card') as HTMLElement)
     expect(card.getByText('并行会签')).toBeTruthy()
-    expect(card.getByText(/财务审批.*#21/)).toBeTruthy()
+    expect(card.getByText('财务审批')).toBeTruthy()
+    expect(card.queryByText(/#21/)).toBeNull()
     expect(card.getByText('条件不满足')).toBeTruthy()
     expect(card.getByText('财务会签')).toBeTruthy()
     expect(card.queryByText('finance')).toBeNull()
@@ -792,5 +823,52 @@ describe('WfInstanceDetailPage 动词', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '发送手机审批' }))
     await waitFor(() => expect(wfMobileShareApi.send).toHaveBeenCalledWith({ instanceId: '5' }))
+  })
+
+  it('节点审批详情弹窗隐藏技术信息与底层引擎编号', async () => {
+    mount(detailOf({
+      currentTasks: [{
+        taskId: '884722876444672',
+        tokenId: '884716991287296',
+        nodeVisitId: '884722876399617',
+        nodeId: 'ap1',
+        nodeName: '经理审批',
+        approvalMode: 'any',
+        participants: [{ actorId: 1, userId: 101, displayName: '张三', status: 1, sort: 0 }],
+      }],
+    }))
+
+    await waitFor(() => expect(document.querySelector('[data-wf-node-id="ap1"]')).toBeTruthy())
+    fireEvent.click(document.querySelector<HTMLElement>('[data-wf-node-id="ap1"]')!)
+    const modal = await waitFor(() => {
+      const el = document.querySelector('[data-wf-approval-detail="ap1"]')
+      expect(el).toBeTruthy()
+      return el!
+    })
+    expect(modal.textContent).not.toContain('技术信息')
+    expect(modal.textContent).not.toContain('Task #')
+    expect(modal.textContent).not.toContain('Token #')
+    expect(modal.textContent).not.toContain('NodeVisit #')
+    expect(modal.textContent).not.toContain('884722876444672')
+  })
+
+  it('普通用户隐藏运维事件流，有监控权限的管理员可见友好事件名且不暴露底层编号', async () => {
+    const historyRows = [
+      { id: 1, sequence: 1, eventType: 1, nodeId: 'start', tokenId: '884716991287296', nodeVisitId: '884722876399617' },
+      { id: 2, sequence: 2, eventType: 24, nodeId: 'ap1', tokenId: '884716991287296', nodeVisitId: '884722876399618' },
+    ] as WfHistoryItem[]
+
+    permState.allowAll = false
+    mount(detailOf(), historyRows)
+    await screen.findByText('请假')
+    expect(screen.queryByText('事件流（运维）')).toBeNull()
+    cleanup()
+
+    permState.allowAll = true
+    mount(detailOf(), historyRows)
+    const header = await screen.findByText('事件流（运维）')
+    fireEvent.click(header)
+    expect(await screen.findByText('手机免登审批')).toBeTruthy()
+    expect(screen.queryByText(/Token #|NodeVisit #|884716991287296/)).toBeNull()
   })
 })

@@ -272,10 +272,36 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
       }
     }
 
-    const pendingTaskText = (task: WfTodoItem) =>
-      `${task.nodeName || task.nodeId || t('workflow.detail.parallel.unknown')} · #${task.taskId}`
-    const currentTaskText = (task: WfCurrentTask) =>
-      `${task.nodeName || task.nodeId || t('workflow.detail.parallel.unknown')} · #${task.taskId} · ${t('workflow.detail.parallel.token')} #${task.tokenId}${task.nodeVisitId == null ? '' : ` · NodeVisit #${task.nodeVisitId}`}`
+    const pendingTaskLabel = (task: WfTodoItem) =>
+      task.nodeName || task.nodeId || t('workflow.detail.parallel.unknown')
+    const currentTaskLabel = (task: WfCurrentTask) => {
+      const node = task.nodeName || task.nodeId || t('workflow.detail.parallel.unknown')
+      const pending = (task.participants ?? [])
+        .filter((person) => Number(person.status) === 1)
+        .map((person) => person.displayName?.trim() || t('workflow.detail.userFallback', { id: person.userId }))
+      return pending.length ? `${node}：${pending.join('、')}` : node
+    }
+    const buildTaskOptions = <T extends { taskId?: WfId | null }>(
+      items: readonly T[],
+      getLabel: (item: T) => string,
+    ) => {
+      const counts = new Map<string, number>()
+      for (const item of items) {
+        const label = getLabel(item)
+        counts.set(label, (counts.get(label) ?? 0) + 1)
+      }
+      const seen = new Map<string, number>()
+      return items.map((item) => {
+        const base = getLabel(item)
+        const total = counts.get(base) ?? 0
+        const index = (seen.get(base) ?? 0) + 1
+        seen.set(base, index)
+        return {
+          label: total > 1 ? `${base} (${index})` : base,
+          value: item.taskId as WfId,
+        }
+      })
+    }
 
     return (
       <Modal
@@ -321,7 +347,7 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
               <Select
                 value={selectedPendingTaskId}
                 placeholder={t('workflow.detail.targetTask')}
-                options={pendingTasks.map((task) => ({ label: pendingTaskText(task), value: task.taskId }))}
+                options={buildTaskOptions(pendingTasks, pendingTaskLabel)}
                 onChange={(next: WfId) => { requestKey.reset(); setSelectedPendingTaskId(next) }}
               />
             </Form.Item>
@@ -331,7 +357,7 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
               <Select
                 value={urgeTaskId}
                 placeholder={t('workflow.detail.targetTask')}
-                options={currentTasks.map((task) => ({ label: currentTaskText(task), value: task.taskId }))}
+                options={buildTaskOptions(currentTasks, currentTaskLabel)}
                 onChange={(next: WfId) => { requestKey.reset(); setUrgeTaskId(next) }}
               />
             </Form.Item>
