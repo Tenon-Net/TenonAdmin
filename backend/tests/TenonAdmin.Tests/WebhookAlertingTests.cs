@@ -588,7 +588,7 @@ public class WebhookAlertingTests
         Assert.Empty(rawHttpActivities);
 
         // 2. 即使消费方用自定义 HttpClientHandler 覆写 PrimaryHandler 并启用 OpenTelemetry，FilterHttpRequestMessage 仍阻断敏感 span 导出
-        var exportedActivities = new List<Activity>();
+        var exportedActivities = new InMemoryTelemetryCollection<Activity>();
         var otelServices = new ServiceCollection();
         otelServices.AddLogging();
         otelServices.AddTenonAdminOpenTelemetry(

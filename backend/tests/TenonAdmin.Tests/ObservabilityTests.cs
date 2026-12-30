@@ -123,8 +123,8 @@ public class ObservabilityTests
     [Fact]
     public void 真实SqlSugar执行_导出查询耗时与慢SQL与错误Span且不导出SqlStatement或参数明文()
     {
-        var activities = new List<Activity>();
-        var metrics = new List<Metric>();
+        var activities = new InMemoryTelemetryCollection<Activity>();
+        var metrics = new InMemoryTelemetryCollection<Metric>();
         const string secretProbe = "SuperSecretSqlParam998877";
         const string uniqueDupSecret = "SecretDupEmail9988@example.com";
         var uniqueComment = $"otel_sql_probe_{Guid.NewGuid():N}";
@@ -240,8 +240,8 @@ public class ObservabilityTests
     [Fact]
     public async Task 定时任务执行_导出JobActivity与耗时结果指标()
     {
-        var activities = new List<Activity>();
-        var metrics = new List<Metric>();
+        var activities = new InMemoryTelemetryCollection<Activity>();
+        var metrics = new InMemoryTelemetryCollection<Metric>();
         var jobCode = $"otel-job-{Guid.NewGuid():N}";
         var dbFile = Path.Combine(Path.GetTempPath(), $"tenon-{jobCode}.db");
         var clock = new MutableTime(new DateTimeOffset(2026, 12, 8, 5, 0, 0, TimeSpan.Zero));
@@ -291,8 +291,8 @@ public class ObservabilityTests
     [Fact]
     public async Task 工作流与集成出站埋点_导出Activity与Metrics()
     {
-        var activities = new List<Activity>();
-        var metrics = new List<Metric>();
+        var activities = new InMemoryTelemetryCollection<Activity>();
+        var metrics = new InMemoryTelemetryCollection<Metric>();
         var targetName = $"otel-target-{Guid.NewGuid():N}";
         var cmdName = $"ProbeCmd_{Guid.NewGuid():N}";
         var nodeType = $"probe.node.{Guid.NewGuid():N}";
@@ -397,8 +397,8 @@ public class ObservabilityTests
         using var customMeter = new Meter(customMeterName);
         var customCounter = customMeter.CreateCounter<long>("custom.probe.count");
 
-        var activities = new List<Activity>();
-        var metrics = new List<Metric>();
+        var activities = new InMemoryTelemetryCollection<Activity>();
+        var metrics = new InMemoryTelemetryCollection<Metric>();
         TracerProvider? capturedTracer = null;
 
         await using var factory = new AdminAppFactory
@@ -448,6 +448,25 @@ public class ObservabilityTests
         Assert.Equal("tenon-custom-host", attrs["service.name"]);
         Assert.Equal("staging", attrs["deployment.environment"]);
         Assert.Equal("cn-east-1", attrs["cloud.region"]);
+    }
+
+    [Fact]
+    public async Task InMemoryTelemetryCollection_并发写入与遍历不抛集合修改异常()
+    {
+        var collection = new InMemoryTelemetryCollection<int>();
+        var writer = Task.Run(() =>
+        {
+            for (var i = 0; i < 10_000; i++)
+                collection.Add(i);
+        });
+
+        for (var round = 0; round < 200; round++)
+        {
+            _ = collection.Count(x => x >= 0);
+        }
+
+        await writer;
+        Assert.Equal(10_000, collection.Count);
     }
 
     private static bool HasMetricTag(Metric metric, string key, string expectedValue)

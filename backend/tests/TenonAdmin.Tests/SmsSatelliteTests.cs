@@ -355,7 +355,7 @@ public class SmsSatelliteTests
 
         var endpoint = $"http://127.0.0.1:{unusedPort}/";
         var loggerProvider = new CapturingLoggerProvider();
-        var exportedActivities = new List<Activity>();
+        var exportedActivities = new InMemoryTelemetryCollection<Activity>();
 
         var rawHttpActivities = new ConcurrentQueue<Activity>();
         using var rawListener = new ActivityListener
