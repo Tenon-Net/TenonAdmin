@@ -7,12 +7,16 @@ import { useTranslation } from 'react-i18next'
 import { useLocation, useParams } from 'react-router-dom'
 import { ApiError } from '@/api'
 import { wfMobilePublicApi } from '@/api/workflow'
+import {
+  extractMobileShareTokenFromHash,
+  persistMobileShareToken,
+  readStoredMobileShareToken,
+} from '@/utils/mobileShareToken'
 import { formatDateTime } from '@/workflow/statusLabels'
 import { translateError } from '@/utils/error'
 import type { WfMobileAttachment, WfMobileEnvelope } from '@/types/workflow'
 import './ApprovePage.css'
 
-const TOKEN_STORAGE_KEY = 'tenon_wf_mobile_token'
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
 
 type MobileAction = 'approve' | 'return' | 'reject'
@@ -40,41 +44,22 @@ function ticketStorageKey(rawToken: string): string {
 }
 
 function readTokenFromLocation(paramToken: string | undefined, search: string, hash: string): string {
+  const rawHash = hash || (typeof window !== 'undefined' ? window.location.hash : '')
+  const fromHash = extractMobileShareTokenFromHash(rawHash)
+  if (fromHash) return fromHash
   if (paramToken?.trim()) return paramToken.trim()
   const queryToken = new URLSearchParams(search).get('t')?.trim()
   if (queryToken) return queryToken
-  const rawHash = hash || (typeof window !== 'undefined' ? window.location.hash : '')
-  if (rawHash) {
-    const match = rawHash.match(/[#&?]t=([^&]+)/)
-    if (match?.[1]) {
-      try {
-        return decodeURIComponent(match[1]).trim()
-      } catch {
-        return match[1].trim()
-      }
-    }
-  }
   return ''
 }
 
 function resolveInitialToken(paramToken: string | undefined, search: string, hash: string): string {
   const fromUrl = readTokenFromLocation(paramToken, search, hash)
   if (fromUrl) {
-    try {
-      sessionStorage.setItem(TOKEN_STORAGE_KEY, fromUrl)
-    } catch {
-      // sessionStorage 不可用时仅在内存持有。
-    }
-    if (typeof window !== 'undefined' && typeof window.history?.replaceState === 'function') {
-      window.history.replaceState(null, '', '/m/approve')
-    }
+    persistMobileShareToken(fromUrl)
     return fromUrl
   }
-  try {
-    return sessionStorage.getItem(TOKEN_STORAGE_KEY)?.trim() ?? ''
-  } catch {
-    return ''
-  }
+  return readStoredMobileShareToken()
 }
 
 function readStoredTicket(rawToken: string): string | null {
@@ -642,12 +627,14 @@ export default function MobileApprovePage() {
               <img
                 src={resolveAssetUrl(previewItem.viewUrl)}
                 alt={previewItem.originalName}
+                referrerPolicy="no-referrer"
                 className="wf-mob-preview-img"
               />
             ) : previewItem.previewKind === 'pdf' ? (
               <iframe
                 src={resolveAssetUrl(previewItem.viewUrl)}
                 title={previewItem.originalName}
+                referrerPolicy="no-referrer"
                 className="wf-mob-preview-pdf"
               />
             ) : null}

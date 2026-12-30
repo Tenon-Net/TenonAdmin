@@ -17,7 +17,11 @@ import '@/styles/code.css'
 import '@/locales'
 import { setupIcons } from '@/lib/icons'
 import { setupMarkdown } from '@/lib/markdown'
+import { captureMobileShareTokenFromWindow } from '@/utils/mobileShareToken'
 import App from './App'
+
+// 在 BrowserRouter 与懒加载 ApprovePage chunk 拉取前，先同步提取并清理地址栏中的免登分享令牌。
+captureMobileShareTokenFromWindow()
 
 // 首屏同步注册常用图标子集，完整离线集按需加载。
 setupIcons()

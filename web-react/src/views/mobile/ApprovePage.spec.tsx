@@ -44,7 +44,29 @@ function renderPage() {
 }
 
 describe('MobileApprovePage', () => {
-  it('提取链接令牌后立即清理地址栏并展示脱敏信封', async () => {
+  it('提取 #t= fragment 令牌并清理地址栏后加载信封', async () => {
+    mockState.params = { token: undefined }
+    mockState.search = ''
+    mockState.hash = '#t=frag-abcdefghijklmnopqrstuvwxyz'
+    window.history.replaceState(null, '', '/m/approve#t=frag-abcdefghijklmnopqrstuvwxyz')
+    const replaceSpy = vi.spyOn(window.history, 'replaceState')
+    mockState.envelope.mockResolvedValueOnce({
+      state: 'locked',
+      definitionName: '差旅报销',
+      nodeName: '总经理审批',
+      maskedAssigneeName: '王*',
+      attemptsLeft: 5,
+      expiresAtUtc: '2026-12-26T00:00:00Z',
+    })
+
+    renderPage()
+    expect(await screen.findByText('输入 4 位提取码')).toBeTruthy()
+    expect(replaceSpy).toHaveBeenCalledWith(null, '', '/m/approve')
+    expect(mockState.envelope).toHaveBeenCalledWith('frag-abcdefghijklmnopqrstuvwxyz', null)
+    replaceSpy.mockRestore()
+  })
+
+  it('兼容提取历史路径令牌后立即清理地址栏并展示脱敏信封', async () => {
     const replaceSpy = vi.spyOn(window.history, 'replaceState')
     mockState.envelope.mockResolvedValueOnce({
       state: 'locked',

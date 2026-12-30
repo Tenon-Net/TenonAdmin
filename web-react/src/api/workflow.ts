@@ -438,6 +438,7 @@ async function mobileFetch<T>(
     method: options.method,
     headers,
     credentials: 'omit',
+    referrerPolicy: 'no-referrer',
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   })
 
