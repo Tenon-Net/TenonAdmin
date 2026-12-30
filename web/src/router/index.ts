@@ -5,7 +5,11 @@ import { useAuthStore } from '@/stores/auth'
 import { useTabsStore } from '@/stores/tabs'
 import { loadingBar } from '@/lib/loadingBar'
 import { ensureAccessToken } from '@/api/client'
+import { captureMobileShareTokenFromWindow } from '@/utils/mobileShareToken'
 import { resolveInitializationFailure } from './initialization'
+
+// 在 createWebHistory 解析路由与懒加载 approve.vue chunk 前，先同步提取并清理地址栏中的免登分享令牌。
+captureMobileShareTokenFromWindow()
 
 export const router = createRouter({
   history: createWebHistory(),

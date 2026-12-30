@@ -20,11 +20,15 @@ import {
 import { useI18n } from 'vue-i18n'
 import { ApiError } from '@/api'
 import { wfMobilePublicApi } from '@/api/workflow'
+import {
+  extractMobileShareTokenFromHash,
+  persistMobileShareToken,
+  readStoredMobileShareToken,
+} from '@/utils/mobileShareToken'
 import { formatWorkflowDateTime, taskActionKey } from '@/workflow/statusLabels'
 import { translateError } from '@/utils/error'
 import type { WfMobileAttachment, WfMobileEnvelope } from '@/types/workflow'
 
-const TOKEN_STORAGE_KEY = 'tenon_wf_mobile_token'
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
 
 type MobileAction = 'approve' | 'return' | 'reject'
@@ -59,42 +63,23 @@ function ticketStorageKey(rawToken: string): string {
 }
 
 function readTokenFromUrl(): string {
+  const hash = route.hash || (typeof window !== 'undefined' ? window.location.hash : '')
+  const fromHash = extractMobileShareTokenFromHash(hash)
+  if (fromHash) return fromHash
   const paramToken = typeof route.params.token === 'string' ? route.params.token.trim() : ''
   if (paramToken) return paramToken
   const queryToken = typeof route.query.t === 'string' ? route.query.t.trim() : ''
   if (queryToken) return queryToken
-  const hash = route.hash || (typeof window !== 'undefined' ? window.location.hash : '')
-  if (hash) {
-    const match = hash.match(/[#&?]t=([^&]+)/)
-    if (match?.[1]) {
-      try {
-        return decodeURIComponent(match[1]).trim()
-      } catch {
-        return match[1].trim()
-      }
-    }
-  }
   return ''
 }
 
 function resolveInitialToken(): string {
   const fromUrl = readTokenFromUrl()
   if (fromUrl) {
-    try {
-      sessionStorage.setItem(TOKEN_STORAGE_KEY, fromUrl)
-    } catch {
-      // sessionStorage 不可用时仅在内存持有。
-    }
-    if (typeof window !== 'undefined' && typeof window.history?.replaceState === 'function') {
-      window.history.replaceState(null, '', '/m/approve')
-    }
+    persistMobileShareToken(fromUrl)
     return fromUrl
   }
-  try {
-    return sessionStorage.getItem(TOKEN_STORAGE_KEY)?.trim() ?? ''
-  } catch {
-    return ''
-  }
+  return readStoredMobileShareToken()
 }
 
 function readStoredTicket(rawToken: string): string | null {
@@ -638,12 +623,14 @@ onMounted(() => {
           v-if="previewItem.previewKind === 'image'"
           :src="resolveAssetUrl(previewItem.viewUrl)"
           :alt="previewItem.originalName"
+          referrerpolicy="no-referrer"
           class="wf-mob-preview-img"
         >
         <iframe
           v-else-if="previewItem.previewKind === 'pdf'"
           :src="resolveAssetUrl(previewItem.viewUrl)"
           :title="previewItem.originalName"
+          referrerpolicy="no-referrer"
           class="wf-mob-preview-pdf"
         />
       </div>
