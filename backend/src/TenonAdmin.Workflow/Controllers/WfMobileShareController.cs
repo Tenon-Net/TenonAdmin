@@ -34,12 +34,9 @@ public class WfMobileShareController(
     [OperationLog("发送移动端审批链接")]
     public async Task<Result<WfMobileShareSendOutput>> Send(
         WfMobileShareSendInput input,
-        CancellationToken cancellationToken)
-    {
-        var requestBaseUrl = Request.Host.HasValue ? $"{Request.Scheme}://{Request.Host}" : null;
-        return Result<WfMobileShareSendOutput>.Ok(
-            await service.SendAsync(input, CurrentUserId, requestBaseUrl, cancellationToken));
-    }
+        CancellationToken cancellationToken) =>
+        Result<WfMobileShareSendOutput>.Ok(
+            await service.SendAsync(input, CurrentUserId, requestBaseUrl: null, cancellationToken));
 
     /// <summary>分页查看分享链接（继承实例机构数据范围）。</summary>
     [HttpGet("page")]

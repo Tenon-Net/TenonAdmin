@@ -39,7 +39,7 @@ public class WfMobileAutoDispatcher(
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(options.MobileApproval.PublicBaseUrl))
+        if (!MobileApprovalOptions.TryNormalizePublicBaseUrl(options.MobileApproval.PublicBaseUrl, out _))
         {
             logger.LogWarning(
                 "工作流移动端自动发码跳过：未配置 TenonAdmin:Workflow:MobileApproval:PublicBaseUrl。InstanceId={InstanceId} TaskId={TaskId}",

@@ -25,6 +25,7 @@ public interface IWfMobileApprovalService
 
     /// <summary>
     /// 服务端签发单任务凭证（同时作废该任务 + 办理人此前的活跃旧链）；返回的明文链接与提取码仅限通知编排层使用。
+    /// 默认实现忽略 <paramref name="baseUrlOverride"/>，强制使用已校验的 <see cref="MobileApprovalOptions.PublicBaseUrl"/>。
     /// </summary>
     Task<WfMobileShareIssuedSecret> IssueAsync(
         long taskId,
@@ -33,7 +34,10 @@ public interface IWfMobileApprovalService
         string? baseUrlOverride = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>由已登录用户触发投递（通过 <see cref="IWfMobileShareDelivery"/> 直达审批人本人，不回显链接或提取码）。</summary>
+    /// <summary>
+    /// 由已登录用户触发投递（通过 <see cref="IWfMobileShareDelivery"/> 直达审批人本人，不回显链接或提取码）。
+    /// 默认实现忽略不可信的 <paramref name="requestBaseUrl"/>，强制使用已校验的 <see cref="MobileApprovalOptions.PublicBaseUrl"/>。
+    /// </summary>
     Task<WfMobileShareSendOutput> SendAsync(
         WfMobileShareSendInput input,
         long callerUserId,

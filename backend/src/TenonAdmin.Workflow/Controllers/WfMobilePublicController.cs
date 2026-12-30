@@ -26,6 +26,7 @@ public class WfMobilePublicController(IWfMobileApprovalService service) : Contro
     [HttpGet("envelope")]
     public async Task<Result<WfMobileEnvelopeOutput>> Envelope(CancellationToken cancellationToken)
     {
+        ApplyNoLeakHeaders();
         var token = Request.Headers[ShareTokenHeader].FirstOrDefault();
         var unlock = Request.Headers[UnlockTicketHeader].FirstOrDefault();
         return Result<WfMobileEnvelopeOutput>.Ok(
@@ -38,6 +39,7 @@ public class WfMobilePublicController(IWfMobileApprovalService service) : Contro
         WfMobileUnlockInput input,
         CancellationToken cancellationToken)
     {
+        ApplyNoLeakHeaders();
         var token = Request.Headers[ShareTokenHeader].FirstOrDefault();
         return Result<WfMobileUnlockOutput>.Ok(
             await service.UnlockAsync(token, input.AccessCode, cancellationToken));
@@ -50,6 +52,7 @@ public class WfMobilePublicController(IWfMobileApprovalService service) : Contro
         WfMobileDecideInput input,
         CancellationToken cancellationToken)
     {
+        ApplyNoLeakHeaders();
         var token = Request.Headers[ShareTokenHeader].FirstOrDefault();
         var unlock = Request.Headers[UnlockTicketHeader].FirstOrDefault();
         var result = await service.DecideAsync(
@@ -69,5 +72,12 @@ public class WfMobilePublicController(IWfMobileApprovalService service) : Contro
             },
             cancellationToken);
         return Result<WfMobileEnvelopeOutput>.Ok(result);
+    }
+
+    private void ApplyNoLeakHeaders()
+    {
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["Pragma"] = "no-cache";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
     }
 }

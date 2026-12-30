@@ -355,7 +355,7 @@ public sealed class MobileApprovalOptions
     /// <summary>是否启用移动端免登分享审批。默认 <c>false</c>。</summary>
     public bool Enabled { get; set; }
 
-    /// <summary>外部可达站点根地址（如 <c>https://admin.example.com</c>）；为空时自动发码跳过或由手动请求来源兜底。</summary>
+    /// <summary>外部可达站点根地址（如 <c>https://admin.example.com</c>）；启用 <see cref="Enabled"/> 时必须显式配置，不再回退到请求 Host 头。</summary>
     public string? PublicBaseUrl { get; set; }
 
     /// <summary>前端分享审批路由路径，默认 <c>/m/approve</c>。</summary>
@@ -397,18 +397,37 @@ public sealed class MobileApprovalOptions
             throw new ArgumentException("RoutePath 必须以 / 开头且不含控制字符、query 或 fragment。", nameof(RoutePath));
         }
 
-        if (!string.IsNullOrWhiteSpace(PublicBaseUrl))
+        if (Enabled && string.IsNullOrWhiteSpace(PublicBaseUrl))
         {
-            if (PublicBaseUrl.Any(char.IsControl)
-                || !Uri.TryCreate(PublicBaseUrl, UriKind.Absolute, out var uri)
-                || !uri.IsWellFormedOriginalString()
-                || string.IsNullOrEmpty(uri.Host)
-                || !string.IsNullOrEmpty(uri.UserInfo)
-                || !string.IsNullOrEmpty(uri.Fragment)
-                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            {
-                throw new ArgumentException("PublicBaseUrl 必须是无 userinfo/fragment 的绝对 HTTP/HTTPS 地址。", nameof(PublicBaseUrl));
-            }
+            throw new ArgumentException("启用移动端免登分享审批时必须配置 PublicBaseUrl。", nameof(PublicBaseUrl));
         }
+
+        if (!string.IsNullOrWhiteSpace(PublicBaseUrl) && !TryNormalizePublicBaseUrl(PublicBaseUrl, out _))
+        {
+            throw new ArgumentException("PublicBaseUrl 必须是无 userinfo/query/fragment 的绝对 HTTP/HTTPS 地址。", nameof(PublicBaseUrl));
+        }
+    }
+
+    internal static bool TryNormalizePublicBaseUrl(string? raw, out string normalized)
+    {
+        normalized = "";
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        var trimmed = raw.Trim();
+        if (trimmed.Any(char.IsControl)
+            || !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            || !uri.IsWellFormedOriginalString()
+            || string.IsNullOrEmpty(uri.Host)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return false;
+        }
+
+        normalized = trimmed.TrimEnd('/');
+        return true;
     }
 }

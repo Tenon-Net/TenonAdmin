@@ -143,6 +143,8 @@ public class WfMobileApprovalService(
         if (!MobileOptions.Enabled)
             throw WorkflowErrorCode.Exception(WorkflowErrorCode.MobileApprovalDisabled);
 
+        var trustedBaseUrl = RequireTrustedPublicBaseUrl();
+
         var loaded = await LoadTaskBundleAsync(taskId, cancellationToken)
             ?? throw WorkflowErrorCode.Exception(WorkflowErrorCode.TaskNotFound);
         if (loaded.Instance.Status != WfInstanceStatus.Running)
@@ -191,7 +193,7 @@ public class WfMobileApprovalService(
         var codeHash = ComputeSaltedCodeHash(codeSalt, accessCode);
         var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
         var expiresAtUtc = nowUtc.AddHours(MobileOptions.ExpireHours);
-        var shareUrl = BuildShareUrl(rawToken, baseUrlOverride);
+        var shareUrl = BuildShareUrl(rawToken, trustedBaseUrl);
 
         var link = new WfMobileShareLink
         {
@@ -262,6 +264,8 @@ public class WfMobileApprovalService(
         cancellationToken.ThrowIfCancellationRequested();
         if (!MobileOptions.Enabled)
             throw WorkflowErrorCode.Exception(WorkflowErrorCode.MobileApprovalDisabled);
+
+        _ = RequireTrustedPublicBaseUrl();
 
         var instance = await instances.AsQueryable()
             .ClearFilter<IOrgScoped>()
@@ -374,7 +378,7 @@ public class WfMobileApprovalService(
                 actor.TaskId,
                 actor.UserId,
                 issuedByUserId: callerUserId,
-                baseUrlOverride: requestBaseUrl,
+                baseUrlOverride: null,
                 cancellationToken);
             await delivery.DeliverAsync(issued.DeliveryContext, cancellationToken);
             expiresAtUtc = issued.DeliveryContext.ExpiresAtUtc;
@@ -1101,14 +1105,23 @@ public class WfMobileApprovalService(
         || value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.GetString())
         || value.ValueKind == JsonValueKind.Array && value.GetArrayLength() == 0;
 
-    private string BuildShareUrl(string rawToken, string? baseUrlOverride)
+    private string RequireTrustedPublicBaseUrl()
     {
-        var baseUrl = !string.IsNullOrWhiteSpace(MobileOptions.PublicBaseUrl)
-            ? MobileOptions.PublicBaseUrl!.TrimEnd('/')
-            : baseUrlOverride?.TrimEnd('/') ?? "";
+        if (!MobileApprovalOptions.TryNormalizePublicBaseUrl(MobileOptions.PublicBaseUrl, out var normalized))
+        {
+            throw WorkflowErrorCode.Exception(
+                WorkflowErrorCode.MobileApprovalDisabled,
+                new Dictionary<string, object?> { ["reason"] = "publicBaseUrlMissing" });
+        }
+
+        return normalized;
+    }
+
+    protected virtual string BuildShareUrl(string rawToken, string trustedBaseUrl)
+    {
         var route = MobileOptions.RoutePath.StartsWith('/') ? MobileOptions.RoutePath : $"/{MobileOptions.RoutePath}";
         route = route.TrimEnd('/');
-        return $"{baseUrl}{route}/{Uri.EscapeDataString(rawToken)}";
+        return $"{trustedBaseUrl}{route}#t={Uri.EscapeDataString(rawToken)}";
     }
 
     private static bool IsUnlockTicketValid(WfMobileShareLink link, string? rawUnlockTicket, DateTime nowUtc)

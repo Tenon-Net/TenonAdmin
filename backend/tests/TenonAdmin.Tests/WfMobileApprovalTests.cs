@@ -103,7 +103,7 @@ public class WfMobileApprovalTests
         Assert.Equal(alice.Id, aliceMsg.UserId);
         Assert.Equal(taskId, aliceMsg.TaskId);
         Assert.Equal(4, aliceMsg.AccessCode.Length);
-        Assert.StartsWith($"{BaseUrl}/m/approve/", aliceMsg.ShareUrl);
+        Assert.Equal($"{BaseUrl}/m/approve#t={Uri.EscapeDataString(aliceMsg.ShareToken)}", aliceMsg.ShareUrl);
 
         // 确认数据库不落明文 token 与明文 4 位提取码。
         using (var scope = factory.Services.CreateScope())
@@ -116,9 +116,13 @@ public class WfMobileApprovalTests
             Assert.Equal(64, stored.CodeHash.Length);
         }
 
-        // 未解锁信封严禁泄露金额、事由、业务键和附件。
+        // 未解锁信封严禁泄露金额、事由、业务键和附件，且响应头禁止缓存与泄露 Referer。
         var aliceAnon = CreateMobileClient(factory, aliceMsg.ShareToken);
-        var lockedEnv = await (await aliceAnon.GetAsync("/api/v1/workflow/mobile/envelope")).ReadEnvelope();
+        var lockedResp = await aliceAnon.GetAsync("/api/v1/workflow/mobile/envelope");
+        Assert.Contains("no-store", lockedResp.Headers.CacheControl?.ToString() ?? "", StringComparison.OrdinalIgnoreCase);
+        Assert.True(lockedResp.Headers.TryGetValues("Referrer-Policy", out var refValues));
+        Assert.Equal("no-referrer", Assert.Single(refValues));
+        var lockedEnv = await lockedResp.ReadEnvelope();
         Assert.Equal(0, lockedEnv.GetProperty("code").GetInt32());
         var lockedData = lockedEnv.GetProperty("data");
         Assert.Equal("locked", lockedData.GetProperty("state").GetString());
@@ -352,7 +356,7 @@ public class WfMobileApprovalTests
             NodeName = "财务终审",
             StarterName = "张三",
             ShareToken = "token-abc",
-            ShareUrl = "https://approval.example.test/m/approve/token-abc",
+            ShareUrl = "https://approval.example.test/m/approve#t=token-abc",
             AccessCode = "0427",
             ExpiresAtUtc = DateTime.UtcNow.AddHours(24),
             IsManualReminder = true,
@@ -362,15 +366,88 @@ public class WfMobileApprovalTests
         Assert.Equal(["boss@example.test"], mail.To);
         Assert.Contains("0427", mail.Subject);
         Assert.Contains("0 4 2 7", mail.HtmlBody);
-        Assert.Contains("https://approval.example.test/m/approve/token-abc", mail.HtmlBody);
+        Assert.Contains("https://approval.example.test/m/approve#t=token-abc", mail.HtmlBody);
         Assert.DoesNotContain("<script>", mail.HtmlBody);
         Assert.Contains("&lt;script&gt;", mail.HtmlBody);
+    }
+
+    [Fact]
+    public async Task Missing_public_base_url_rejects_send_and_ignores_spoofed_host_header()
+    {
+        Assert.Throws<ArgumentException>(() => new MobileApprovalOptions
+        {
+            Enabled = true,
+            PublicBaseUrl = null,
+        }.Validate());
+        Assert.Throws<ArgumentException>(() => new MobileApprovalOptions
+        {
+            Enabled = true,
+            PublicBaseUrl = "   ",
+        }.Validate());
+        Assert.Throws<ArgumentException>(() => new MobileApprovalOptions
+        {
+            Enabled = true,
+            PublicBaseUrl = "https://approval.example.test/?a=1",
+        }.Validate());
+
+        var missingDelivery = new CapturingDelivery();
+        using (var missingFactory = CreateEnabledFactory(missingDelivery, publicBaseUrl: null))
+        {
+            var (starter, approver) = await SeedUsersAsync(missingFactory, "mob-nourl");
+            var starterClient = await LoginClientAsync(missingFactory, starter.Account);
+            var approverClient = await LoginClientAsync(missingFactory, approver.Account);
+            await SetMobilePrefAsync(approverClient, true);
+
+            var (defId, _) = await PublishModelAsync(missingFactory, "无基址流程", SingleApproverModel(approver.Id, requireExtraField: false));
+            var (instanceId, taskId) = await StartInstanceAsync(starterClient, defId, "NOURL-1", new { amount = 100 });
+
+            using var spoofedReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/workflow/mobile-share/send")
+            {
+                Content = JsonContent.Create(new { instanceId, taskId }),
+            };
+            spoofedReq.Headers.Host = "evil.attacker.test";
+            var sendEnv = await (await starterClient.SendAsync(spoofedReq)).ReadEnvelope();
+            Assert.Equal(WorkflowErrorCode.MobileApprovalDisabled, sendEnv.GetProperty("code").GetInt32());
+            Assert.Equal("publicBaseUrlMissing", sendEnv.GetProperty("args").GetProperty("reason").GetString());
+            Assert.Empty(missingDelivery.Messages);
+
+            using var scope = missingFactory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ISqlSugarClient>();
+            var count = await db.Queryable<WfMobileShareLink>().CountAsync();
+            Assert.Equal(0, count);
+        }
+
+        var okDelivery = new CapturingDelivery();
+        using (var okFactory = CreateEnabledFactory(okDelivery, cooldownMinutes: 0, publicBaseUrl: BaseUrl))
+        {
+            var (starter, approver) = await SeedUsersAsync(okFactory, "mob-host");
+            var starterClient = await LoginClientAsync(okFactory, starter.Account);
+            var approverClient = await LoginClientAsync(okFactory, approver.Account);
+            await SetMobilePrefAsync(approverClient, true);
+
+            var (defId, _) = await PublishModelAsync(okFactory, "防伪Host流程", SingleApproverModel(approver.Id, requireExtraField: false));
+            var (instanceId, taskId) = await StartInstanceAsync(starterClient, defId, "HOST-1", new { amount = 100 });
+            okDelivery.Messages.Clear();
+
+            using var spoofedReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/workflow/mobile-share/send")
+            {
+                Content = JsonContent.Create(new { instanceId, taskId }),
+            };
+            spoofedReq.Headers.Host = "evil.attacker.test";
+            var sendEnv = await (await starterClient.SendAsync(spoofedReq)).ReadEnvelope();
+            Assert.Equal(0, sendEnv.GetProperty("code").GetInt32());
+
+            var msg = Assert.Single(okDelivery.Messages);
+            Assert.StartsWith($"{BaseUrl}/m/approve#t=", msg.ShareUrl);
+            Assert.DoesNotContain("evil.attacker.test", msg.ShareUrl, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     private static WorkflowAppFactory CreateEnabledFactory(
         CapturingDelivery delivery,
         int maxFailures = 5,
-        int cooldownMinutes = 5) => new()
+        int cooldownMinutes = 5,
+        string? publicBaseUrl = BaseUrl) => new()
     {
         Overrides = services =>
         {
@@ -380,7 +457,7 @@ public class WfMobileApprovalTests
                 MobileApproval = new MobileApprovalOptions
                 {
                     Enabled = true,
-                    PublicBaseUrl = BaseUrl,
+                    PublicBaseUrl = publicBaseUrl,
                     RoutePath = "/m/approve",
                     ExpireHours = 24,
                     MaxVerifyFailures = maxFailures,
