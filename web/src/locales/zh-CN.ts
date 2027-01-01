@@ -214,6 +214,7 @@ export default {
     captchaPlaceholder: '请输入验证码',
     captchaMathPlaceholder: '请输入计算结果',
     captchaRequired: '请输入验证码',
+    devDefaults: '本地开发默认值',
     remember: '记住我',
     submit: '登 录',
     success: '登录成功',

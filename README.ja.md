@@ -109,7 +109,13 @@ dotnet run --project backend/samples/MinimalHost
 
 バックエンドは既定で `http://localhost:5100` を待ち受け、ローカル SQLite のテーブル作成と `superAdmin` アカウントの初期化を自動で行います。
 
-コンソールに初期ランダムパスワードが出力されます。**初回アカウント作成時に一度だけ表示される**ため、ログイン用にコピーして控えてください。
+ローカル開発環境での初回作成時にのみ使用します。
+
+| 既定のアカウント | 既定のパスワード |
+| --- | --- |
+| `superAdmin` | `Tenon@123456` |
+
+`TenonAdmin:Seed:AdminPassword` を設定した場合は、その値を使います。フロントエンドの開発モードでは既定のパスワードが入力済みです。既存のデータベースでは現在のパスワードを使います。[サンプルホストの設定](backend/samples/MinimalHost/Program.cs)
 
 別のターミナルを開き、リポジトリルートからいずれかのフロントエンドを起動します（同じバックエンドプロセスを共有します）。
 
@@ -121,7 +127,7 @@ npm install
 npm run dev
 ```
 
-`http://localhost:5173` を開き、`superAdmin` とコンソールのパスワードでログインします。
+`http://localhost:5175` を開いてログインします。
 
 **React（`web-react/`）：**
 
@@ -131,7 +137,7 @@ npm install
 npm run dev
 ```
 
-`http://localhost:5174` を開き、同じアカウントでログインします。初回ログイン後は速やかに初期パスワードを変更してください。
+`http://localhost:5174` を開き、同じアカウントでログインします。
 
 ### 2. 自分の ASP.NET Core プロジェクトに導入
 

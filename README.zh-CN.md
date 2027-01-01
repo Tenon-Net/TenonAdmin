@@ -109,7 +109,13 @@ dotnet run --project backend/samples/MinimalHost
 
 后端默认监听 `http://localhost:5100`，使用本地 SQLite 自动建表并初始化 `superAdmin` 账号。
 
-控制台会输出初始随机密码，**仅在首次创建账号时打印一次**，请复制保存用于登录。
+仅用于本地开发环境首次建号。
+
+| 默认账号 | 默认密码 |
+| --- | --- |
+| `superAdmin` | `Tenon@123456` |
+
+若已配置 `TenonAdmin:Seed:AdminPassword`，请使用配置值。开发模式下，前端会预填默认开发密码。已有数据库沿用原密码。[示例宿主配置](backend/samples/MinimalHost/Program.cs)
 
 另开一个终端，在仓库根目录任选一套前端启动（共用同一个后端进程）：
 
@@ -121,7 +127,7 @@ npm install
 npm run dev
 ```
 
-打开 `http://localhost:5173`，使用 `superAdmin` 与控制台输出的密码登录。
+打开 `http://localhost:5175` 并登录。
 
 **React（`web-react/`）：**
 
@@ -131,7 +137,7 @@ npm install
 npm run dev
 ```
 
-打开 `http://localhost:5174`，使用同一账号登录。首次登录后请及时修改初始密码。
+打开 `http://localhost:5174`，使用同一账号登录。
 
 ### 2. 接入自己的 ASP.NET Core 项目
 

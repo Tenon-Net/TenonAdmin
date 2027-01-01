@@ -109,7 +109,13 @@ dotnet run --project backend/samples/MinimalHost
 
 The backend listens at `http://localhost:5100`, creates a local SQLite database and tables, and initializes the `superAdmin` account.
 
-The console prints a random initial password **only once when the account is first created**—copy it for sign-in.
+These defaults apply only when the sample host creates a new account in local development.
+
+| Default account | Default password |
+| --- | --- |
+| `superAdmin` | `Tenon@123456` |
+
+If you set `TenonAdmin:Seed:AdminPassword`, use that value. The frontend prefills the default password in development mode. Existing databases keep their current password. [Sample host configuration](backend/samples/MinimalHost/Program.cs)
 
 Open a second terminal at the repository root and start either frontend (both connect to the same running backend process):
 
@@ -121,7 +127,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` and sign in with `superAdmin` and the console password.
+Open `http://localhost:5175` and sign in.
 
 **React (`web-react/`):**
 
@@ -131,7 +137,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5174` and sign in with the same account. Change the initial password promptly after your first login.
+Open `http://localhost:5174` and sign in with the same account.
 
 ### 2. Add to your own ASP.NET Core project
 

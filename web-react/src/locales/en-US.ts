@@ -186,6 +186,7 @@ export default {
     captchaPlaceholder: 'Enter captcha',
     captchaMathPlaceholder: 'Enter the result',
     captchaRequired: 'Enter the captcha',
+    devDefaults: 'Local dev defaults',
     remember: 'Remember me',
     submit: 'Sign in',
     success: 'Signed in',

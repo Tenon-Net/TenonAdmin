@@ -44,12 +44,29 @@ if (enableMcp)
     builder.Services.AddTenonAdminMcp(builder.Configuration, o =>
         o.EnableDiagnostics ??= builder.Environment.IsDevelopment());
 
+const string developmentPassword = "Tenon@123456";
+var showDevelopmentLogin = false;
 builder.Services.AddTenonAdmin(builder.Configuration, o =>
 {
+    // 仅供本地示例首次建号，沿用 Docker 示例的默认值，显式配置优先。
+    if (builder.Environment.IsDevelopment() && o.Seed.AdminPassword is null)
+    {
+        o.Seed.AdminPassword = developmentPassword;
+        showDevelopmentLogin = o.Seed.AdminAccount == "superAdmin";
+    }
+
     o.UseWorkflow();
     o.UseIntegration();
     if (enableMcp) o.UseMcp();
 });
 var app = builder.Build();
 app.MapTenonAdmin();
+if (showDevelopmentLogin)
+{
+    app.Lifetime.ApplicationStarted.Register(() =>
+    {
+        Console.WriteLine($"[MinimalHost DEV] API {string.Join(", ", app.Urls)} | Vue http://localhost:5175 | React http://localhost:5174");
+        Console.WriteLine($"[MinimalHost DEV] 本地首次建号默认账号 superAdmin，默认密码 {developmentPassword}。已有账号请使用当前密码。");
+    });
+}
 app.Run();

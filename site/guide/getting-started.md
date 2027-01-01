@@ -23,22 +23,13 @@ dotnet run --project backend/samples/MinimalHost
 
 Keep this terminal running. Once the console prints the `http://localhost:5100` listening address, the backend is ready. SQLite data files are stored under `backend/samples/MinimalHost/data/`.
 
-On the first launch when the user table is empty, the console prints the super administrator account `superAdmin` along with a 16-character random password (excluding easily confused characters such as `0/O` and `1/l/I`):
+These defaults apply only when the sample host creates a new account in local development.
 
-```text
-╔══════════════════════════════════════════════════════╗
-║  TenonAdmin 首次启动,已创建超级管理员                  ║
-║  账号: superAdmin
-║  密码: xxxxxxxxxxxxxxxx
-║  此密码仅本次显示,请登录后立即修改!                    ║
-╚══════════════════════════════════════════════════════╝
-```
+| Default account | Default password |
+| --- | --- |
+| `superAdmin` | `Tenon@123456` |
 
-::: warning The random password is printed only once
-Copy and save this password right away. As long as at least one user exists in the database, subsequent restarts will neither generate another password nor overwrite existing accounts.
-
-If you missed the password in a throwaway local test environment, stop the server, delete the database files under `backend/samples/MinimalHost/data/`, and run `dotnet run` again to reinitialize. Never delete databases in production—reset the password using an existing administrator account, and always take a backup first.
-:::
+Sign in with the configured value if you set `TenonAdmin:Seed:AdminPassword`. For an existing database, use its current password. [Sample host configuration](https://github.com/Tenon-Net/TenonAdmin/blob/dev/backend/samples/MinimalHost/Program.cs)
 
 ### 2. Start a frontend and sign in
 
@@ -65,7 +56,7 @@ Once started, open the matching URL in your browser:
 - Vue template: `http://localhost:5175`
 - React template: `http://localhost:5174`
 
-Sign in with `superAdmin` and the password you saved, and change the initial password after signing in. Open **User Management** in the left menu—seeing the administrator account listed confirms that the frontend and backend are wired up.
+In development mode, the frontend prefills `superAdmin` and the default development password. Replace the prefilled password if you set your own. Open **User Management** in the left menu to confirm that the administrator account is listed.
 
 [![Vue User Management page, click to view full image](/screenshots/vue-admin.png)](/screenshots/vue-admin.png)
 
@@ -163,12 +154,12 @@ curl http://localhost:5100/openapi/v1.json
 
 The first two endpoints return `Healthy` when everything is working; `/openapi/v1.json` returns the OpenAPI specification JSON. In production, OpenAPI is disabled by default, so receiving `404` there is expected security behavior.
 
-### 2. Set a fixed initial password for local development or CI
+### 2. Set a custom initial password
 
-In shared team environments, CI pipelines, or workflows where you frequently reset the local database, you can avoid copying the random password from the console by creating a local config file from the example:
+Use the sample configuration to set your own initial password for local development or CI.
 
 1. Copy `backend/samples/MinimalHost/appsettings.Development.json.example` and rename it to `appsettings.Development.json`.
-2. Set `Seed:AdminPassword` inside it:
+2. Set `TenonAdmin:Seed:AdminPassword` in the file.
 
 ```json
 {
@@ -181,7 +172,7 @@ In shared team environments, CI pipelines, or workflows where you frequently res
 }
 ```
 
-`appsettings.Development.json` is listed in `.gitignore` and will not be committed to version control. With this set, first launch skips random password generation and creates the super administrator with your configured credentials. As before, this setting only runs when the `sys_user` table is empty and cannot reset an existing account's password.
+`appsettings.Development.json` is listed in `.gitignore` and will not be committed to version control. The sample host gives this configuration precedence when it creates the administrator. Seeding runs only when the `sys_user` table is empty.
 
 ### 3. Sign in and call a protected endpoint with curl
 

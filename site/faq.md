@@ -6,8 +6,8 @@ When sign-in fails, start by checking how you launched the app and where the ini
 
 The default super administrator account is `superAdmin`, and its initial password depends on how you started the backend:
 
-- **Running MinimalHost from a fresh repository clone**: the repo only commits `appsettings.Development.json.example`; the real `appsettings.Development.json` is listed in `.gitignore`. Because of that, a fresh clone generates a random password on first launch (see next bullet). If you prefer a fixed local password, copy the example file to `appsettings.Development.json` and set `Seed:AdminPassword` (the repo's local dev convention is `Aa123456`, which the frontend dev mode pre-fills automatically). Once configured, no random password is printed and the console only logs `已按配置创建超级管理员`.
-- **Zero-config or production first launch (no `Seed:AdminPassword` configured)**: the backend generates a 16-character random password (excluding easily confused characters such as `0/O` and `1/l/I`) and prints it in a bordered `Warning`-level banner. **This password is displayed only on the initial launch that creates the admin account**:
+- **Local MinimalHost** uses the initial password `Tenon@123456` when it creates a database in `Development`. Set `TenonAdmin:Seed:AdminPassword` to choose your own. [Sample host configuration](https://github.com/Tenon-Net/TenonAdmin/blob/dev/backend/samples/MinimalHost/Program.cs)
+- **Kernel default** applies when the host supplies no initial password and the user table is empty. The backend generates a 16-character random password (excluding easily confused characters such as `0/O` and `1/l/I`) and prints it in a bordered `Warning`-level banner. **This password is displayed only on the initial launch that creates the admin account**:
 
 ```text
 ╔══════════════════════════════════════════════════════╗
@@ -33,7 +33,7 @@ For CI or automated tests that need a predictable password, set `Seed:AdminPassw
 }
 ```
 
-Random generation only triggers when `AdminPassword` is left blank. In addition, admin seeding runs only once when the `sys_user` table is empty—as soon as any user exists in the table, changing this setting will not overwrite or reset existing passwords.
+Admin seeding runs only when the `sys_user` table is empty. Existing accounts keep their current passwords.
 
 ## What if I missed the first-run log and lost the random password?
 
@@ -46,7 +46,7 @@ The database stores only password hashes, so the plaintext password cannot be re
 
 It is excluded by `.gitignore` so developers do not accidentally commit local database connection strings, JWT secrets, or other sensitive settings to version control.
 
-You do not need this file to run the app: it defaults to local SQLite and automatically initializes tables and seed data. Whenever you want a fixed password, a local MySQL connection, or custom debug secrets, copy `backend/samples/MinimalHost/appsettings.Development.json.example` and rename it.
+You do not need this file to run the app: it defaults to local SQLite and automatically initializes tables and seed data. To override the development password, connect to local MySQL, or set other debugging secrets, copy `backend/samples/MinimalHost/appsettings.Development.json.example` and rename it.
 
 ## Where do I find guides on databases, frontend type generation, CORS, and deployment?
 

@@ -22,8 +22,16 @@ mkdir -p .dev
 echo "[api] 启动后端 http://localhost:$API_PORT ..."
 # --no-launch-profile：跳过 Properties/launchSettings.json（避免其 applicationUrl 覆盖下面的 URL）。
 # 该配置文件同时设置的 Development 环境需要手动恢复（OpenAPI 仅在开发环境可用）。
-( cd backend && ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="http://localhost:$API_PORT" \
-    dotnet run --no-launch-profile --project samples/MinimalHost ) > .dev/api.log 2>&1 &
+(
+  if [[ -t 1 ]]; then
+    exec > >(tee .dev/api.log | grep --line-buffered '^\[MinimalHost DEV\]') 2>&1
+  else
+    exec > .dev/api.log 2>&1
+  fi
+  cd backend
+  ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="http://localhost:$API_PORT" \
+    exec dotnet run --no-launch-profile --project samples/MinimalHost
+) &
 echo $! > .dev/api.pid
 
 echo "[web] 启动 Vue 前端 http://localhost:5175 ..."
@@ -37,5 +45,4 @@ echo $! > .dev/web-react.pid
 echo
 echo "三个服务已在后台运行。"
 echo "  日志：tail -f .dev/api.log   |   tail -f .dev/web.log   |   tail -f .dev/web-react.log"
-echo "  首次运行的超级管理员密码输出在 .dev/api.log 中（grep -i password .dev/api.log）"
 echo "  停止：./stop.sh"

@@ -52,6 +52,7 @@ export function LoginForm({
   const setSession = useUserStore((s) => s.setSession)
   const year = new Date().getFullYear()
 
+  const devPassword = import.meta.env.DEV ? 'Tenon@123456' : ''
   const pendingLink = searchParams.get('pendingLink') ?? ''
   const pendingProvider = searchParams.get('provider') ?? ''
   const pendingDisplayName = searchParams.get('displayName') ?? ''
@@ -431,7 +432,7 @@ export function LoginForm({
               import.meta.env.DEV
                 ? {
                     account: 'superAdmin',
-                    password: pendingLink ? '' : 'Aa123456',
+                    password: pendingLink ? '' : devPassword,
                     remember: true,
                   }
                 : { account: '', password: '', remember: true }
@@ -527,6 +528,11 @@ export function LoginForm({
               {t('login.submit')}
             </Button>
           </Form>
+          {devPassword && !pendingLink && mode === 'account' ? (
+            <p className="lf-dev-login">
+              {t('login.devDefaults')} <code>superAdmin</code> / <code>{devPassword}</code>
+            </p>
+          ) : null}
 
           {/* 第三方登录：仅展示后端启用的提供方。 */}
           {ssoProviders.length > 0 ? (

@@ -58,9 +58,10 @@ const pendingClaimToken = shallowRef('')
 
 // ponytail: 开发环境预填超管账号密码,免得每次手敲;生产(build)下 import.meta.env.DEV 为 false,留空。
 // SSO pending-link 场景故意不预填密码:解绑后 GitHub 会落到本页,预填+一点就 claim 看起来像「SSO 直接进了」。
+const devPassword = import.meta.env.DEV ? 'Tenon@123456' : ''
 const model = reactive(
   import.meta.env.DEV && !pendingLink.value
-    ? { account: 'superAdmin', password: 'Aa123456', remember: true }
+    ? { account: 'superAdmin', password: devPassword, remember: true }
     : {
         account: import.meta.env.DEV ? 'superAdmin' : '',
         password: '',
@@ -455,6 +456,9 @@ async function onSmsSubmit() {
           {{ loading ? t('common.loading') : t('login.submit') }}
         </button>
       </n-form>
+      <p v-if="devPassword && !pendingLink && mode === 'account'" class="lf-dev-login">
+        {{ t('login.devDefaults') }} <code>superAdmin</code> / <code>{{ devPassword }}</code>
+      </p>
 
       <!-- 第三方登录：仅展示后端启用的提供方。 -->
       <template v-if="ssoProviders.length">
@@ -691,6 +695,12 @@ async function onSmsSubmit() {
 .hero-btn:disabled {
   opacity: 0.7;
   cursor: not-allowed;
+}
+.lf-dev-login {
+  margin: 12px 0 0;
+  text-align: center;
+  font-size: var(--font-size-sm, 12px);
+  color: var(--lf-hint, var(--color-text-secondary));
 }
 /* 第三方登录:分隔线 + 等宽按钮(设计稿 §Variant A) */
 .lf-divider {

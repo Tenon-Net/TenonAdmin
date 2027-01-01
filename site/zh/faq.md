@@ -6,8 +6,8 @@
 
 超级管理员账号默认是 `superAdmin`，初始密码取决于启动方式：
 
-- **本地克隆仓库运行 MinimalHost**：仓库中只提供 `appsettings.Development.json.example` 示例文件，真正的 `appsettings.Development.json` 已被 `.gitignore` 忽略。因此全新克隆后首次运行，默认会生成随机密码（见下一条）。如果想使用固定密码，可以把示例文件复制并改名为 `appsettings.Development.json`，填入 `Seed:AdminPassword`（仓库约定的本地开发值为 `Aa123456`，前端在开发模式下会自动预填该值）。配置完成后不再打印随机密码，控制台仅输出「已按配置创建超级管理员」。
-- **零配置或生产环境首次启动（未配置 `Seed:AdminPassword`）**：系统会生成一个 16 位随机密码（已剔除 `0/O`、`1/l/I` 等易混淆字符），并以 `Warning` 级别在控制台用边框醒目打印。**该密码只在首次创建管理员账号那一次启动时显示**：
+- **本地运行 MinimalHost** 在 `Development` 环境首次建库时，默认使用开发密码 `Tenon@123456`。你可以通过 `TenonAdmin:Seed:AdminPassword` 指定自己的密码。[示例宿主配置](https://github.com/Tenon-Net/TenonAdmin/blob/dev/backend/samples/MinimalHost/Program.cs)
+- **内核的随机密码策略** 在宿主未配置初始密码且用户表为空时生效。系统会生成一个 16 位随机密码（已剔除 `0/O`、`1/l/I` 等易混淆字符），并以 `Warning` 级别在控制台用边框醒目打印。**该密码只在首次创建管理员账号那一次启动时显示**：
 
 ```text
 ╔══════════════════════════════════════════════════════╗
@@ -33,7 +33,7 @@
 }
 ```
 
-留空时才会走随机生成逻辑。另外，初始账号种子只在 `sys_user` 表为空时执行一次；只要表里已有任意用户，修改该配置不会覆盖或重置已有账号的密码。
+初始账号种子只在 `sys_user` 表为空时执行。已有账号继续使用各自的当前密码。
 
 ## 漏看了首次启动日志，找不回随机密码怎么办？
 
@@ -46,7 +46,7 @@
 
 它被 `.gitignore` 排除了，以防止开发者误把本地数据库连接串、JWT 密钥等敏感配置提交到代码仓库。
 
-缺少这个文件并不影响运行：默认使用本地 SQLite，并自动建表和初始化基础数据。需要配置固定密码、连接本地 MySQL 或填写其他调试密钥时，从 `backend/samples/MinimalHost/appsettings.Development.json.example` 复制一份并改名即可。
+缺少这个文件并不影响运行：默认使用本地 SQLite，并自动建表和初始化基础数据。需要覆盖开发密码、连接本地 MySQL 或填写其他调试密钥时，从 `backend/samples/MinimalHost/appsettings.Development.json.example` 复制一份并改名即可。
 
 ## 换数据库、生成前端类型、跨域和部署问题去哪查？
 

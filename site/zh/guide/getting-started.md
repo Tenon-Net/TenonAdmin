@@ -23,22 +23,13 @@ dotnet run --project backend/samples/MinimalHost
 
 保持这个终端运行。控制台输出 `http://localhost:5100` 监听地址，说明后端已启动。SQLite 数据文件保存在 `backend/samples/MinimalHost/data/` 目录下。
 
-首次启动且用户表为空时，控制台会打印超级管理员账号 `superAdmin` 和一个 16 位随机密码（已剔除 `0/O`、`1/l/I` 等易混淆字符）：
+仅用于本地开发环境首次建号。
 
-```text
-╔══════════════════════════════════════════════════════╗
-║  TenonAdmin 首次启动,已创建超级管理员                  ║
-║  账号: superAdmin
-║  密码: xxxxxxxxxxxxxxxx
-║  此密码仅本次显示,请登录后立即修改!                    ║
-╚══════════════════════════════════════════════════════╝
-```
+| 默认账号 | 默认密码 |
+| --- | --- |
+| `superAdmin` | `Tenon@123456` |
 
-::: warning 随机密码只打印一次
-请立即复制保存这个密码。只要数据库中已存在用户，后续重启都不会再次生成密码，也不会覆盖已有账号。
-
-若在不需要保留数据的本地实验环境中漏看了密码，可停止服务后删掉 `backend/samples/MinimalHost/data/` 下的数据库文件，重新运行 `dotnet run` 即可重新初始化。生产环境严禁删库，需通过已有管理员账号重置密码，操作前务必先备份。
-:::
+如果配置了 `TenonAdmin:Seed:AdminPassword`，请用配置值登录。已有数据库继续使用当前密码。[示例宿主配置](https://github.com/Tenon-Net/TenonAdmin/blob/dev/backend/samples/MinimalHost/Program.cs)
 
 ### 2. 启动前端并登录后台
 
@@ -65,7 +56,7 @@ npm run dev
 - Vue 模板：`http://localhost:5175`
 - React 模板：`http://localhost:5174`
 
-用 `superAdmin` 和刚保存的密码登录，登录后建议顺手修改初始密码。进入左侧「用户管理」看到管理员账号列表，就说明前后端已经完全连通。
+前端在开发模式下会预填 `superAdmin` 和默认开发密码。如果你设置过密码，请替换预填值后再登录。进入左侧「用户管理」看到管理员账号列表，就说明前后端已经完全连通。
 
 [![Vue 用户管理页面，点击查看原图](/screenshots/vue-admin.png)](/screenshots/vue-admin.png)
 
@@ -163,12 +154,12 @@ curl http://localhost:5100/openapi/v1.json
 
 前两个端点正常返回 `Healthy`；`/openapi/v1.json` 返回接口描述 JSON。生产环境默认关闭 OpenAPI 文档，线上请求返回 `404` 属于正常安全行为。
 
-### 2. 为本地开发或 CI 配置固定初始密码
+### 2. 配置自定义初始密码
 
-在团队共享环境、CI 测试或频繁删库重跑时，如果不想每次去控制台抄随机密码，可以复制示例配置模板：
+要为本地开发或 CI 指定自己的初始密码，可以使用示例配置模板。
 
 1. 将 `backend/samples/MinimalHost/appsettings.Development.json.example` 复制并重命名为 `appsettings.Development.json`。
-2. 在其中设置 `Seed:AdminPassword`：
+2. 在其中设置 `TenonAdmin:Seed:AdminPassword`。
 
 ```json
 {
@@ -181,7 +172,7 @@ curl http://localhost:5100/openapi/v1.json
 }
 ```
 
-`appsettings.Development.json` 已被 `.gitignore` 排除，不会提交到版本库。配置后首次启动不再打印随机密码，直接按你填写的账号密码创建超级管理员。同样注意，该配置只在 `sys_user` 表为空时生效，无法用来重置已有账号的密码。
+`appsettings.Development.json` 已被 `.gitignore` 排除，不会提交到版本库。首次建号时，示例宿主优先使用此配置。种子初始化仅在 `sys_user` 表为空时运行。
 
 ### 3. 用 curl 登录并调用受保护接口
 
