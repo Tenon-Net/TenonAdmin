@@ -386,7 +386,7 @@ const columns: ProTableColumn<MenuTreeNode>[] = [
       <n-space v-else vertical :size="6" style="max-height: 55vh; overflow: auto">
         <div v-for="r in filteredBatchRows" :key="r.code" style="display: flex; align-items: center; gap: 10px">
         <n-checkbox v-model:checked="r.checked" />
-        <span style="width: 210px; color: var(--color-text-secondary, #888); font-size: 12px">{{ r.method }} {{ r.path }}</span>
+        <span style="width: 210px; color: var(--color-text-secondary, #888); font-size: var(--font-size-xs)">{{ r.method }} {{ r.path }}</span>
         <n-input v-model:value="r.title" size="small" :disabled="!r.checked" style="width: 160px" />
         </div>
       </n-space>

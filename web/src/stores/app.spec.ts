@@ -69,6 +69,7 @@ describe('useAppStore.resetSettings', () => {
     app.setThemeScheme('dark')
     app.setAccent('#123456')
     app.setDensity('compact')
+    app.setFontSize(19)
     app.setLayoutMode('horizontal')
     app.motionMode = 'off'
 
@@ -77,6 +78,7 @@ describe('useAppStore.resetSettings', () => {
     expect(app.themeScheme).toBe('auto')
     expect(app.accent).toBe(ACCENTS[0])
     expect(app.density).toBe('comfortable')
+    expect(app.fontSize).toBe(14)
     expect(app.layoutMode).toBe('vertical')
     expect(app.motionMode).toBe('standard')
     expect(app.locale).toBe('en-US') // 未被重置
@@ -126,6 +128,20 @@ function mountAppStore(pinia: ReturnType<typeof createPinia>) {
 }
 
 describe('useAppStore persist.afterHydrate 迁移', () => {
+  it('字号偏好可重新水合，缺失或非法字号回落 14', async () => {
+    vi.stubGlobal('localStorage', makeMemoryStorage())
+    const app = mountAppStore(createPinia())
+    expect(app.fontSize).toBe(14)
+    app.setFontSize(17)
+    await Promise.resolve()
+    expect(mountAppStore(createPinia()).fontSize).toBe(17)
+
+    for (const invalid of [11, 21, 14.5, '16', null]) {
+      localStorage.setItem('app', JSON.stringify({ fontSize: invalid }))
+      expect(mountAppStore(createPinia()).fontSize).toBe(14)
+    }
+  })
+
   it('localStorage 里的旧 layoutMode 值不在合法集合内 → 回落 vertical;合法值不动', () => {
     vi.stubGlobal('localStorage', makeMemoryStorage())
 

@@ -443,7 +443,7 @@ export const WfTaskActionModal = forwardRef<WfTaskActionModalHandle, WfTaskActio
               required={action === 'reject' || action === 'return'}
               extra={quickPresets.length > 0 ? (
                 <Space size={4} wrap style={{ marginTop: 6 }}>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  <Typography.Text type="secondary" style={{ fontSize: 'var(--font-size-xs)' }}>
                     {t('workflow.detail.quickComments')}：
                   </Typography.Text>
                   {quickPresets.map((preset) => (

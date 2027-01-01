@@ -19,7 +19,7 @@
 .bind-hint {
   margin: 0;
   max-width: 520px;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   line-height: 1.55;
   color: var(--color-text-secondary, rgba(0, 0, 0, 0.65));
 }
@@ -30,7 +30,7 @@
   padding: 8px 12px;
   border-radius: 10px;
   background: var(--color-fill, rgba(0, 0, 0, 0.04));
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary, rgba(0, 0, 0, 0.65));
   flex-shrink: 0;
 }
@@ -148,7 +148,7 @@
 }
 .bind-code {
   display: inline-block;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary, rgba(0, 0, 0, 0.45));
   background: var(--color-fill, rgba(0, 0, 0, 0.04));
   padding: 1px 6px;
@@ -158,7 +158,7 @@
 .bind-free-tip,
 .bind-disabled-tip {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   line-height: 1.45;
   color: var(--color-text-tertiary, rgba(0, 0, 0, 0.45));
 }
@@ -175,6 +175,6 @@
   min-height: 36px;
 }
 .bind-na {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary, rgba(0, 0, 0, 0.45));
 }

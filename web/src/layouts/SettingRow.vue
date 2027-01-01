@@ -20,13 +20,15 @@ defineProps<{ label: string }>()
   min-height: 40px;
 }
 .lbl {
+  min-width: 0;
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .ctl {
   display: flex;
   align-items: center;
   min-width: 0;
+  flex-shrink: 0;
 }
 </style>

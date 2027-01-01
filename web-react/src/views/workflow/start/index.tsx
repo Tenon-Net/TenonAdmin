@@ -205,7 +205,7 @@ export default function WfStartPage() {
           <div style={{ marginBottom: 16 }}>
             {groupedDefs.map(([group, items]) => (
               <div key={group} style={{ marginBottom: 12 }}>
-                <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12, marginBottom: 6 }}>
+                <Typography.Text type="secondary" style={{ display: 'block', fontSize: 'var(--font-size-xs)', marginBottom: 6 }}>
                   {group}
                 </Typography.Text>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 8 }}>

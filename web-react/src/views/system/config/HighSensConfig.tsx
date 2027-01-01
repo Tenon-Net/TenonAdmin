@@ -71,7 +71,7 @@ export default function HighSensConfig() {
 
   return (
     <div>
-      <p style={{ margin: '0 0 12px', color: 'var(--color-text-tertiary)', fontSize: 13 }}>
+      <p style={{ margin: '0 0 12px', color: 'var(--color-text-tertiary)', fontSize: 'var(--font-size-sm)' }}>
         {t('config.security.highSens.hint')}
       </p>
       <div style={{ marginBottom: 12 }}>

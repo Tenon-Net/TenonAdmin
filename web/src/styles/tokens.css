@@ -65,12 +65,18 @@
   --font-family-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 
   /* 字号阶梯(px / 行高px / 字重),正文默认 14/22 */
-  --font-size-xs:   12px;  --line-height-xs:   18px;  /* 角标 / 表格次要信息  w400 */
-  --font-size-sm:   13px;  --line-height-sm:   20px;  /* 次级说明 / 密集表格  w400 */
-  --font-size-base: 14px;  --line-height-base: 22px;  /* 正文(默认)         w400 */
-  --font-size-md:   16px;  --line-height-md:   24px;  /* 强调正文 / 卡片标题  w500 */
-  --font-size-lg:   20px;  --line-height-lg:   28px;  /* 小标题 / 弹窗标题    w600 */
-  --font-size-xl:   24px;  --line-height-xl:   32px;  /* 页面主标题          w600 */
+  --font-size-base: 14px;
+  --font-size-xs: max(12px, calc(var(--font-size-base) - 2px));
+  --font-size-sm: max(12px, calc(var(--font-size-base) - 1px));
+  --font-size-md: calc(var(--font-size-base) + 2px);
+  --font-size-lg: calc(var(--font-size-base) + 6px);
+  --font-size-xl: calc(var(--font-size-base) + 10px);
+  --line-height-xs: calc(var(--font-size-xs) + 6px);
+  --line-height-sm: calc(var(--font-size-sm) + 7px);
+  --line-height-base: calc(var(--font-size-base) + 8px);
+  --line-height-md: calc(var(--font-size-md) + 8px);
+  --line-height-lg: calc(var(--font-size-lg) + 8px);
+  --line-height-xl: calc(var(--font-size-xl) + 8px);
 
   --font-weight-normal:   400;
   --font-weight-medium:   500;

@@ -204,7 +204,7 @@ async function save() {
 /* 短信节的通道提示:弱化色说明行,置于开关与下一分组之间 */
 .sms-hint {
   margin: -6px 0 12px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
 </style>

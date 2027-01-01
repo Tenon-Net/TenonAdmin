@@ -19,7 +19,7 @@ import type { ApiId, SysJobLog } from '@/types/api'
 
 const preStyle: CSSProperties = {
   margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all',
-  fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 12, lineHeight: 1.5, color: 'var(--color-danger)',
+  fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 'var(--font-size-xs)', lineHeight: 1.5, color: 'var(--color-danger)',
 }
 
 /** ISO 时刻截到秒、去 T;空显 —。 */
@@ -267,7 +267,7 @@ export default function JobLogPage() {
             <div>
               <Typography.Text type="secondary">{t('job.log.attempts')}</Typography.Text>
               {attempts.length > 1 && (
-                <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #999)', marginTop: 2 }}>
+                <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary, #999)', marginTop: 2 }}>
                   {t('job.log.attemptSelectHint')}
                 </div>
               )}

@@ -198,11 +198,11 @@ function downloadCs() {
   gap: 4px;
 }
 .field-label {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-secondary, #666);
 }
 .switch-label {
-  font-size: 13px;
+  font-size: var(--font-size-sm);
 }
 .empty-box {
   padding: 24px 0;
@@ -217,7 +217,7 @@ function downloadCs() {
   background: var(--color-fill);
   color: var(--color-text-primary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   line-height: 1.55;
   white-space: pre;
 }

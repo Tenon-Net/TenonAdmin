@@ -9,8 +9,8 @@ import type { ServerInfoOutput } from '@/types/api'
 import { fmtBytes, pct, uptimeParts, usageColor } from './monitorFormat'
 
 const metric: CSSProperties = { fontSize: 28, fontWeight: 600, lineHeight: 1.2, marginBottom: 10 }
-const unit: CSSProperties = { fontSize: 16, marginLeft: 2, color: 'var(--color-text-secondary, #999)' }
-const sub: CSSProperties = { marginTop: 8, fontSize: 12, color: 'var(--color-text-secondary, #999)' }
+const unit: CSSProperties = { fontSize: 'var(--font-size-md)', marginLeft: 2, color: 'var(--color-text-secondary, #999)' }
+const sub: CSSProperties = { marginTop: 8, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary, #999)' }
 const keyCell: CSSProperties = { display: 'inline-block', width: 88, color: 'var(--color-text-secondary, #999)' }
 
 export default function MonitorPage() {
@@ -64,7 +64,7 @@ export default function MonitorPage() {
             </Col>
             <Col xs={24} lg={12}>
               <Card size="small" title={t('monitor.runtime')}>
-                <div style={{ display: 'grid', gap: 8, fontSize: 13 }}>
+                <div style={{ display: 'grid', gap: 8, fontSize: 'var(--font-size-sm)' }}>
                   <div><span style={keyCell}>{t('monitor.machineName')}</span><span style={{ wordBreak: 'break-all' }}>{info.machineName}</span></div>
                   <div><span style={keyCell}>{t('monitor.framework')}</span><span style={{ wordBreak: 'break-all' }}>{info.frameworkDescription}</span></div>
                   <div><span style={keyCell}>{t('monitor.os')}</span><span style={{ wordBreak: 'break-all' }}>{info.osDescription}</span></div>

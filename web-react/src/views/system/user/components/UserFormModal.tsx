@@ -231,7 +231,7 @@ export function UserFormModal({
                           flexWrap: 'wrap',
                         }}
                       >
-                        <Typography.Text strong style={{ fontSize: 13 }}>
+                        <Typography.Text strong style={{ fontSize: 'var(--font-size-sm)' }}>
                           {item.label}
                         </Typography.Text>
                         <Space size={6} wrap>

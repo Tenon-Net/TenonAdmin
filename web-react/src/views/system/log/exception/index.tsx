@@ -13,7 +13,7 @@ import { operatorText } from '../logFormat'
 
 const preStyle: CSSProperties = {
   margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all',
-  fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 12, lineHeight: 1.5, color: 'var(--color-danger)',
+  fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 'var(--font-size-xs)', lineHeight: 1.5, color: 'var(--color-danger)',
 }
 
 export default function ExceptionLogPage() {

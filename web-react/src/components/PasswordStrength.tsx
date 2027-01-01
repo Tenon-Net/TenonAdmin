@@ -117,12 +117,12 @@ export function PasswordStrength({ value }: { value: string }) {
           <span key={i} style={{ flex: 1, height: 4, borderRadius: 2, background: i <= strength ? color : 'var(--color-border)', transition: 'background var(--transition-fast)' }} />
         ))}
       </div>
-      <div style={{ marginTop: 6, fontSize: 12, color }}>
+      <div style={{ marginTop: 6, fontSize: 'var(--font-size-xs)', color }}>
         {t('changePassword.strength.label')}:{label}
       </div>
       <ul style={rulesWrap}>
         {rules.map((r) => (
-          <li key={r.key} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: r.ok ? '#5aa86e' : 'var(--color-text-tertiary)' }}>
+          <li key={r.key} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-size-xs)', color: r.ok ? '#5aa86e' : 'var(--color-text-tertiary)' }}>
             <AppIcon icon={r.ok ? 'ph:check-circle-fill' : 'ph:circle'} size={14} />
             {r.text}
           </li>

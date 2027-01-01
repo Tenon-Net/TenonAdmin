@@ -194,7 +194,7 @@ function cardClass(row: BindingRow) {
 .bind-hint {
   margin: 0;
   max-width: 520px;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   line-height: 1.55;
   color: var(--color-text-secondary, #666);
 }
@@ -205,7 +205,7 @@ function cardClass(row: BindingRow) {
   padding: 8px 12px;
   border-radius: 10px;
   background: var(--color-fill, #f5f5f5);
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary, #666);
   flex-shrink: 0;
 }
@@ -321,7 +321,7 @@ function cardClass(row: BindingRow) {
 }
 .bind-code {
   display: inline-block;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary, #999);
   background: var(--color-fill, #f5f5f5);
   padding: 1px 6px;
@@ -331,7 +331,7 @@ function cardClass(row: BindingRow) {
 .bind-free-tip,
 .bind-disabled-tip {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   line-height: 1.45;
   color: var(--color-text-tertiary, #999);
 }
@@ -348,7 +348,7 @@ function cardClass(row: BindingRow) {
   min-height: 36px;
 }
 .bind-na {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary, #999);
 }
 </style>

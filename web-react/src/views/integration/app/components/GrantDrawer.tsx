@@ -341,7 +341,7 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
               extra={
                 <Space size={8} align="center">
                   {endpoints.length > 0 && (
-                    <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                    <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
                       {t('integration.grant.selectedCount', { checked: checked.length, total: endpoints.length })}
                     </span>
                   )}
@@ -354,7 +354,7 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
                   type="warning"
                   style={{ marginBottom: 12 }}
                   title={t('integration.grant.staleHint')}
-                  description={stale.map((s) => <div key={s} style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 12 }}>{s}</div>)}
+                  description={stale.map((s) => <div key={s} style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 'var(--font-size-xs)' }}>{s}</div>)}
                 />
               )}
               {missingOwnerOrgForWrite && (
@@ -401,7 +401,7 @@ export const GrantDrawer = forwardRef<GrantDrawerHandle, { onSaved: () => void }
                       <span style={{ fontWeight: 600 }}>{p.name}</span>
                       <Tag variant="filled">{key}</Tag>
                       <Switch size="small" checked={s.bound} disabled={!canSaveScopes} onChange={(v) => patchScope(key, { bound: v })} />
-                      <span style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>
+                      <span style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)' }}>
                         {s.bound ? t('integration.grant.bound') : t('integration.grant.unbound')}
                       </span>
                     </Space>

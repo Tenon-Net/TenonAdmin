@@ -12,7 +12,7 @@ import { buildJobTrendOption, heartbeatAge } from './jobMonitorFormat'
 import { useCachedPageActive } from '@/layouts/CachedPageActive'
 
 const metric: CSSProperties = { fontSize: 28, fontWeight: 600, lineHeight: 1.2 }
-const sub: CSSProperties = { marginTop: 8, fontSize: 12, color: 'var(--color-text-secondary, #999)' }
+const sub: CSSProperties = { marginTop: 8, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary, #999)' }
 
 /** ISO 时刻截到秒、去 T。 */
 const fmtTime = (s?: string | null): string => (s ? s.replace('T', ' ').slice(0, 19) : '—')

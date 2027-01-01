@@ -340,7 +340,7 @@ export default function MenuPage() {
               />
             </Form.Item>
             {typeVal === MenuType.Menu && (
-              <div style={{ gridColumn: '1 / 3', marginBottom: 12, fontSize: 12, color: 'var(--color-text-tertiary, #999)', lineHeight: 1.5 }}>
+              <div style={{ gridColumn: '1 / 3', marginBottom: 12, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary, #999)', lineHeight: 1.5 }}>
                 {t('menu.linkHint')}
               </div>
             )}

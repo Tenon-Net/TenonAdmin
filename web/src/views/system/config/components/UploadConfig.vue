@@ -64,7 +64,7 @@ async function save() {
         <n-dynamic-tags v-model:value="exts" :input-props="{ placeholder: t('config.upload.extPlaceholder') }" />
       </n-form-item>
       <n-form-item :label="' '" :show-feedback="false">
-        <n-text depth="3" style="font-size: 12px">{{ t('config.upload.extTip') }}</n-text>
+        <n-text depth="3" style="font-size: var(--font-size-xs)">{{ t('config.upload.extTip') }}</n-text>
       </n-form-item>
       <n-form-item :label="' '" :show-feedback="false">
         <n-button v-auth="'PUT:/api/v1/sys/config/batch'" type="primary" :loading="saving" @click="save">

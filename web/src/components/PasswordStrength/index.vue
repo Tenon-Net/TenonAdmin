@@ -90,7 +90,7 @@ const ruleList = computed(() => {
 }
 .pw-level {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
 }
 .pw-rules {
   margin: 8px 0 0;
@@ -104,7 +104,7 @@ const ruleList = computed(() => {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
 .pw-rules li.ok {

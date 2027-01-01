@@ -52,5 +52,5 @@ function goBind(mode?: 'recovery') {
 
 <style scoped>
 .sec-desc { margin: 0 0 16px; color: var(--color-text-2, #666); line-height: 1.5; }
-.sec-note { margin: 20px 0 0; font-size: 12px; color: var(--color-text-3, #999); line-height: 1.5; }
+.sec-note { margin: 20px 0 0; font-size: var(--font-size-xs); color: var(--color-text-3, #999); line-height: 1.5; }
 </style>

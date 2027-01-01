@@ -214,7 +214,7 @@ export default function BindPage() {
                 />
               </Form.Item>
             ) : null}
-            <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 16 }}>
+            <Typography.Paragraph type="secondary" style={{ fontSize: 'var(--font-size-xs)', marginBottom: 16 }}>
               {t('mfaBind.manualSetupHint')}
             </Typography.Paragraph>
             <Form layout="vertical" onFinish={complete}>

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, type App } from 'vue'
+import { createPinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { NMessageProvider } from 'naive-ui'
 import zhCN from '@/locales/zh-CN'
@@ -46,6 +47,7 @@ async function mountPage() {
   app = createApp({
     render: () => h(NMessageProvider, null, { default: () => h(ApprovePage) }),
   })
+  app.use(createPinia())
   app.use(createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhCN } }))
   app.mount(host)
   await flush()

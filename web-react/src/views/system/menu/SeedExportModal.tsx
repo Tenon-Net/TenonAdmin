@@ -147,23 +147,23 @@ export function SeedExportModal({
       <Space vertical size={12} style={{ width: '100%' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 12, color: 'var(--color-text-secondary, #666)' }}>{t('menu.seedScope')}</span>
+            <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary, #666)' }}>{t('menu.seedScope')}</span>
             <Select value={scope} onChange={setScope} options={scopeOptions} />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 12, color: 'var(--color-text-secondary, #666)' }}>{t('menu.seedIdStrategy')}</span>
+            <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary, #666)' }}>{t('menu.seedIdStrategy')}</span>
             <Select value={idStrategy} onChange={setIdStrategy} options={idStrategyOptions} />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 12, color: 'var(--color-text-secondary, #666)' }}>{t('menu.seedNamespace')}</span>
+            <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary, #666)' }}>{t('menu.seedNamespace')}</span>
             <Input value={namespaceName} onChange={(e) => setNamespaceName(e.target.value)} placeholder="MyApp.Seed" />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 12, color: 'var(--color-text-secondary, #666)' }}>{t('menu.seedClassName')}</span>
+            <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary, #666)' }}>{t('menu.seedClassName')}</span>
             <Input value={className} onChange={(e) => setClassName(e.target.value)} placeholder="AppMenuSeed" />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span title={t('menu.seedStartIdHint')} style={{ fontSize: 12, color: 'var(--color-text-secondary, #666)' }}>
+            <span title={t('menu.seedStartIdHint')} style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary, #666)' }}>
               {t('menu.seedStartId')}
             </span>
             <InputNumber
@@ -180,7 +180,7 @@ export function SeedExportModal({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <Space align="center" size={8}>
             <Switch checked={excludeBuiltIn} onChange={setExcludeBuiltIn} />
-            <span style={{ fontSize: 13 }}>{t('menu.seedExcludeBuiltIn')}</span>
+            <span style={{ fontSize: 'var(--font-size-sm)' }}>{t('menu.seedExcludeBuiltIn')}</span>
             <Tag variant="filled" color="blue">
               {t('menu.seedSummary', { count: seedResult.itemCount, skipped: seedResult.skippedBuiltInCount })}
             </Tag>
@@ -222,7 +222,7 @@ export function SeedExportModal({
               background: 'var(--color-fill)',
               color: 'var(--color-text-primary)',
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-              fontSize: 12,
+              fontSize: 'var(--font-size-xs)',
               lineHeight: 1.55,
               whiteSpace: 'pre',
             }}

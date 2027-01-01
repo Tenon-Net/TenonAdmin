@@ -89,5 +89,5 @@
 .dash-notice-time {
   flex-shrink: 0;
   color: var(--color-text-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
 }

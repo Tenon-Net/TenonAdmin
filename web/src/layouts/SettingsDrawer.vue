@@ -16,6 +16,7 @@ import {
 } from 'naive-ui'
 import { computed } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
+import FontSizeControl from '@/components/FontSizeControl.vue'
 import { useI18n } from 'vue-i18n'
 import { useMessage } from 'naive-ui'
 import { useWindowSize, useClipboard } from '@vueuse/core'
@@ -92,6 +93,9 @@ const transitionOptions = computed(() => [
             :swatches="[...ACCENTS]"
             @update:value="app.setAccent"
           />
+
+          <n-divider title-placement="left">{{ t('settings.fontSize') }}</n-divider>
+          <FontSizeControl />
 
           <n-divider title-placement="left">{{ t('app.density') }}</n-divider>
           <n-radio-group v-model:value="app.density" size="small" class="seg">
@@ -209,12 +213,24 @@ const transitionOptions = computed(() => [
 .seg {
   display: flex;
   width: 100%;
+  height: auto;
 }
 .seg :deep(.n-radio-button) {
-  flex: 1;
+  flex: 1 1 0;
   display: flex;
   align-items: center;
   justify-content: center;
+  min-width: 0;
+  min-height: var(--n-height);
+  height: auto;
+  padding-inline: var(--space-8);
+  line-height: 1.35;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.seg :deep(.n-radio-group__splitor) {
+  height: auto;
 }
 
 /* 精致色板 */

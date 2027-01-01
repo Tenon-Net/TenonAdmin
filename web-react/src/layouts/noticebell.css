@@ -11,7 +11,7 @@
 }
 .notice-title {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--font-size-base);
 }
 .notice-scroll {
   max-height: 360px;
@@ -72,7 +72,7 @@
 .notice-body .item-title {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -81,7 +81,7 @@
   font-weight: 600;
 }
 .notice-body .item-snippet {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   line-height: 1.4;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -90,7 +90,7 @@
   overflow: hidden;
 }
 .notice-body .item-time {
-  font-size: 11px;
+  font-size: var(--font-size-xs);
 }
 .notice-foot {
   display: flex;

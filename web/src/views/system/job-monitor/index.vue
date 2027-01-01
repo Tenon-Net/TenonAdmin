@@ -198,7 +198,7 @@ const nodeColumns: DataTableColumns<JobNodeItem> = [
 }
 .stat-sub {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
 .stat-panic {

@@ -480,7 +480,7 @@ const statusTag = computed(() => (status.value == null ? null : STATUS_TAG[statu
             <n-list-item v-for="ver in versions" :key="String(ver.id ?? ver.version)">
               <n-space justify="space-between" align="center" style="width: 100%">
                 <n-tag size="small" type="info" :bordered="false">v{{ ver.version }}</n-tag>
-                <span style="font-size: 12px; color: var(--color-text-secondary)">
+                <span style="font-size: var(--font-size-xs); color: var(--color-text-secondary)">
                   {{ t('workflow.designer.publishedAt') }}：{{ formatWorkflowDateTime(ver.publishTime) }}
                 </span>
               </n-space>

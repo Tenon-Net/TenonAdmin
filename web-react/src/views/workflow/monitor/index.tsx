@@ -293,7 +293,7 @@ export default function WfMonitorPage() {
                     <Space style={{ width: '100%', justifyContent: 'space-between' }}>
                       <Space size={6}>
                         <Tag color="error">{item.messageType || '—'}</Tag>
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        <Typography.Text type="secondary" style={{ fontSize: 'var(--font-size-xs)' }}>
                           #{item.instanceId} · {t('workflow.monitor.attempts')} {item.attemptCount ?? 0}
                         </Typography.Text>
                       </Space>
@@ -309,7 +309,7 @@ export default function WfMonitorPage() {
                       ) : null}
                     </Space>
                     {item.lastError ? (
-                      <Typography.Text type="danger" style={{ fontSize: 12, wordBreak: 'break-all' }}>
+                      <Typography.Text type="danger" style={{ fontSize: 'var(--font-size-xs)', wordBreak: 'break-all' }}>
                         {t('workflow.monitor.lastError')}：{item.lastError}
                       </Typography.Text>
                     ) : null}
@@ -363,7 +363,7 @@ export default function WfMonitorPage() {
                           </Popconfirm>
                         ) : null}
                       </Space>
-                      <Space size={12} wrap style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                      <Space size={12} wrap style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
                         <span>{item.nodeName || item.nodeId || '—'}</span>
                         <span>{item.assigneeName || '—'}</span>
                         <span>{t('workflow.monitor.mobileShareExpires')}：{formatDateTime(item.expiresAtUtc)}</span>

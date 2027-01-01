@@ -156,7 +156,7 @@ export default function JobPage() {
         render: (_, r) => (
           <div>
             <div>{r.name}</div>
-            <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #999)' }}>{r.code}</div>
+            <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary, #999)' }}>{r.code}</div>
           </div>
         ),
       },
@@ -177,7 +177,7 @@ export default function JobPage() {
       },
       {
         title: t('job.trigger.title'), dataIndex: 'triggerKind', search: false, ellipsis: true,
-        render: (_, r) => <span style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 12 }}>{describeTrigger(r, t)}</span>,
+        render: (_, r) => <span style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 'var(--font-size-xs)' }}>{describeTrigger(r, t)}</span>,
       },
       {
         title: t('common.status'), dataIndex: 'status', width: 130, valueType: 'select',
@@ -252,7 +252,7 @@ export default function JobPage() {
     wrapperCol: { flex: '1 1 0', style: { minWidth: 0 } },
   }
   const inlineHint = (text: string) => (
-    <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap', flexShrink: 0 }}>
+    <Typography.Text type="secondary" style={{ fontSize: 'var(--font-size-xs)', whiteSpace: 'nowrap', flexShrink: 0 }}>
       {text}
     </Typography.Text>
   )
@@ -309,7 +309,7 @@ export default function JobPage() {
             items={[
               {
                 key: SEC.basic,
-                label: <span style={{ fontWeight: 600, fontSize: 13 }}>{t('job.section.basic')}</span>,
+                label: <span style={{ fontWeight: 600, fontSize: 'var(--font-size-sm)' }}>{t('job.section.basic')}</span>,
                 children: (
                   <Row gutter={16}>
                     <Col xs={24} sm={12}>
@@ -335,7 +335,7 @@ export default function JobPage() {
               },
               {
                 key: SEC.trigger,
-                label: <span style={{ fontWeight: 600, fontSize: 13 }}>{t('job.section.trigger')}</span>,
+                label: <span style={{ fontWeight: 600, fontSize: 'var(--font-size-sm)' }}>{t('job.section.trigger')}</span>,
                 children: (
                   <Row gutter={16}>
                     <Col xs={24} sm={12}>
@@ -375,7 +375,7 @@ export default function JobPage() {
               },
               {
                 key: SEC.handler,
-                label: <span style={{ fontWeight: 600, fontSize: 13 }}>{t('job.section.handler')}</span>,
+                label: <span style={{ fontWeight: 600, fontSize: 'var(--font-size-sm)' }}>{t('job.section.handler')}</span>,
                 children: (
                   <Row gutter={16}>
                     <Col span={24}>
@@ -503,8 +503,8 @@ export default function JobPage() {
                 key: SEC.advanced,
                 label: (
                   <>
-                    <span style={{ fontWeight: 600, fontSize: 13 }}>{t('job.section.advanced')}</span>
-                    <Typography.Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
+                    <span style={{ fontWeight: 600, fontSize: 'var(--font-size-sm)' }}>{t('job.section.advanced')}</span>
+                    <Typography.Text type="secondary" style={{ marginLeft: 8, fontSize: 'var(--font-size-xs)' }}>
                       {t('job.section.advancedHint')}
                     </Typography.Text>
                   </>

@@ -2,6 +2,7 @@ import { type ReactNode } from 'react'
 import { App, Button, ColorPicker, Divider, Drawer, Input, Popconfirm, Segmented, Select, Switch, Tabs } from 'antd'
 import { CheckOutlined, CopyOutlined, DesktopOutlined, MoonOutlined, ReloadOutlined, SunOutlined } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
+import { FontSizeControl } from '@/components/FontSizeControl'
 import { useAppStore, type Density, type FormStyle, type MotionMode, type PageTransition, type ThemeScheme } from '@/stores/app'
 import { ACCENTS } from '@/theme/accents'
 import { LayoutModeCards } from './LayoutModeCards'
@@ -90,6 +91,9 @@ export function SettingsDrawer({ open, onClose }: { open: boolean; onClose: () =
         presets={[{ label: t('settings.custom'), colors: [...ACCENTS] }]}
         onChange={(_, css) => setAccent(css)}
       />
+
+      <Divider titlePlacement="start">{t('settings.fontSize')}</Divider>
+      <FontSizeControl />
 
       <Divider titlePlacement="start">{t('app.density')}</Divider>
       <Segmented

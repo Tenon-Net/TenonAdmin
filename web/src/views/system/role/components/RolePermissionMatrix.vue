@@ -577,7 +577,7 @@ function jumpRoleInsight(roleId: ApiId) {
   border: none;
   background: transparent;
   color: var(--color-text-tertiary);
-  font-size: 14px;
+  font-size: var(--font-size-base);
   line-height: 1;
   padding: 0 3px;
   border-radius: 4px;

@@ -73,7 +73,7 @@ export function CodeBlock({ code, language = 'json', wordWrap = true, copyable =
     wordBreak: wordWrap ? 'break-all' : 'normal',
   }
   return (
-    <div style={{ position: 'relative', fontSize: 12, lineHeight: 1.5 }}>
+    <div style={{ position: 'relative', fontSize: 'var(--font-size-xs)', lineHeight: 1.5 }}>
       <pre style={preStyle}>
         <code className="hljs" dangerouslySetInnerHTML={{ __html: highlightCode(code, language) }} />
       </pre>

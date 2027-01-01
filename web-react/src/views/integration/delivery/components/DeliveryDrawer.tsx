@@ -37,7 +37,7 @@ const needsNote = (a: DeliveryAction) => a === DeliveryActions.ConfirmSucceeded 
 /** 服务端判定「当前状态不允许」(49045)或「记录已被改动」(49046):页面所见已过期,须刷新后重新审视。 */
 const STALE_VIEW_CODES = [49045, 49046]
 
-const sectionTitle = { margin: '16px 0 8px', fontSize: 14, fontWeight: 600 } as const
+const sectionTitle = { margin: '16px 0 8px', fontSize: 'var(--font-size-base)', fontWeight: 600 } as const
 
 export const DeliveryDrawer = forwardRef<DeliveryDrawerHandle, { onChanged: () => void }>(function DeliveryDrawer({ onChanged }, ref) {
   const { t, i18n } = useTranslation()
@@ -182,10 +182,10 @@ export const DeliveryDrawer = forwardRef<DeliveryDrawerHandle, { onChanged: () =
               {has(PERM.outboundLog) ? (
                 <Button type="link" size="small" style={{ padding: 0 }} onClick={() => viewCalls({ callId: full })}>{short}</Button>
               ) : (
-                <code style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 12 }}>{short}</code>
+                <code style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 'var(--font-size-xs)' }}>{short}</code>
               )}
             </Tooltip>
-            <Button type="link" size="small" style={{ padding: 0, fontSize: 12 }} onClick={() => void copyCallId(full)}>
+            <Button type="link" size="small" style={{ padding: 0, fontSize: 'var(--font-size-xs)' }} onClick={() => void copyCallId(full)}>
               {t('integration.credential.copy')}
             </Button>
           </Space>
@@ -261,7 +261,7 @@ export const DeliveryDrawer = forwardRef<DeliveryDrawerHandle, { onChanged: () =
                   children: (
                     <>
                       {t('integration.delivery.attemptsValue', { count: detail.attemptsInBudget, max: detail.maxAttempts })}
-                      <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>
+                      <span style={{ color: 'var(--color-text-secondary)', fontSize: 'var(--font-size-xs)' }}>
                         {' · '}{t('integration.delivery.attemptsTotal', { n: detail.attemptCount })}
                       </span>
                     </>

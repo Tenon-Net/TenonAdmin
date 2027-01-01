@@ -6,6 +6,8 @@ export type Density = 'comfortable' | 'compact'
 export type FormStyle = 'modal' | 'drawer'
 export type Locale = 'zh-CN' | 'en-US'
 export const LOCALES: Locale[] = ['zh-CN', 'en-US']
+export const MIN_FONT_SIZE = 12
+export const MAX_FONT_SIZE = 20
 export type ThemeScheme = 'light' | 'dark' | 'auto'
 export type PageTransition = 'fade' | 'fade-slide' | 'none'
 export type MotionMode = 'standard' | 'light' | 'off'
@@ -32,6 +34,7 @@ const DEFAULTS = {
   themeScheme: 'auto' as ThemeScheme,
   accent: ACCENTS[0] as string,
   density: 'comfortable' as Density,
+  fontSize: 14,
   layoutMode: 'vertical' as LayoutMode,
   showBreadcrumb: true,
   showTabs: true,
@@ -54,6 +57,10 @@ export const MOTION_MODES: MotionMode[] = ['standard', 'light', 'off']
 /** 外观项的类型 = DEFAULTS 的形状,免得同一组字段写两遍(加一项只改 DEFAULTS)。 */
 type AppSettings = typeof DEFAULTS
 
+function normalizeFontSize(size: number) {
+  return Number.isInteger(size) && size >= MIN_FONT_SIZE && size <= MAX_FONT_SIZE ? size : DEFAULTS.fontSize
+}
+
 export interface AppState extends AppSettings {
   collapsed: boolean
   locale: Locale
@@ -68,10 +75,11 @@ export interface AppState extends AppSettings {
   toggleDark: () => void
   setAccent: (hex: string) => void
   setDensity: (d: Density) => void
+  setFontSize: (size: number) => void
   setLocale: (l: Locale) => void
   setLayoutMode: (m: LayoutMode) => void
   /** 设置抽屉里各界面开关(showBreadcrumb/showTabs/fixedHeader/pageTransition/grayscale/watermark/watermarkText/formStyle)的统一写入口。 */
-  setSetting: <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => void
+  setSetting: <K extends Exclude<keyof AppSettings, 'fontSize'>>(key: K, value: AppSettings[K]) => void
   toggleCollapsed: () => void
   resetSettings: () => void
   /** 导出当前外观配置(DEFAULTS 同名键的现值);设置抽屉「复制配置」用,粘回 DEFAULTS 即为新默认。 */
@@ -100,6 +108,7 @@ export const useAppStore = create<AppState>()(
       toggleDark: () => set((s) => ({ themeScheme: isDark(s) ? 'light' : 'dark' })),
       setAccent: (hex) => set({ accent: hex }),
       setDensity: (d) => set({ density: d }),
+      setFontSize: (size) => set({ fontSize: normalizeFontSize(size) }),
       setLocale: (l) => set({ locale: l }),
       setLayoutMode: (m) => set({ layoutMode: m }),
       // 计算键的对象 TS 只能推成 { [x: string]: 值联合 },与 Partial<AppState> 不重叠 —— 经 unknown 收窄(值已由签名约束)。
@@ -122,6 +131,7 @@ export const useAppStore = create<AppState>()(
         themeScheme: s.themeScheme,
         accent: s.accent,
         density: s.density,
+        fontSize: s.fontSize,
         layoutMode: s.layoutMode,
         showBreadcrumb: s.showBreadcrumb,
         showTabs: s.showTabs,
@@ -146,6 +156,7 @@ export const useAppStore = create<AppState>()(
         if (!LAYOUT_MODES.includes(s.layoutMode)) s.layoutMode = 'vertical'
         if (!MOTION_MODES.includes(s.motionMode)) s.motionMode = 'standard'
         if (!LOCALES.includes(s.locale)) s.locale = 'zh-CN'
+        s.fontSize = normalizeFontSize(s.fontSize)
         return s
       },
     },

@@ -316,7 +316,7 @@ async function handleSubmit() {
   width: 100%;
 }
 .selected-hint {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-secondary, #666);
 }
 .route-list {
@@ -343,7 +343,7 @@ async function handleSubmit() {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
 }
 .title-input {
   width: 150px;

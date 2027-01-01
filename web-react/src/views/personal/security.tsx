@@ -33,7 +33,7 @@ export default function SecurityPage() {
         <Button type="primary" onClick={() => goBind()}>{t('personalSecurity.setupAuthenticator')}</Button>
         <Button type="link" onClick={() => goBind('recovery')}>{t('personalSecurity.useRecovery')}</Button>
       </Space>
-      <Typography.Paragraph type="secondary" style={{ marginTop: 20, marginBottom: 0, fontSize: 12 }}>
+      <Typography.Paragraph type="secondary" style={{ marginTop: 20, marginBottom: 0, fontSize: 'var(--font-size-xs)' }}>
         {t('personalSecurity.note')}
       </Typography.Paragraph>
     </Card>

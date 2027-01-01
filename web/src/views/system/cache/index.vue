@@ -82,14 +82,14 @@ async function trigger(a: CacheAction) {
 }
 .desc {
   margin: 10px 0 14px;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   line-height: 1.6;
   color: var(--color-text-secondary, #999);
   min-height: 42px;
 }
 .note {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   line-height: 1.6;
   color: var(--color-text-secondary, #999);
 }

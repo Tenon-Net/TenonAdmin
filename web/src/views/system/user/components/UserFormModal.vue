@@ -420,7 +420,7 @@ async function save() {
   flex-wrap: wrap;
 }
 .role-expiry-name {
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   font-weight: 500;
 }
 .secondary-org-list {

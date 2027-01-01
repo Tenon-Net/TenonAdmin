@@ -12,8 +12,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 44px;
-  padding: 0 12px;
+  min-height: 44px;
+  padding: 4px 12px;
   border-radius: var(--radius-md);
   cursor: pointer;
   color: var(--color-text-primary);
@@ -23,7 +23,8 @@
   color: var(--color-primary);
 }
 .palette-title {
-  font-size: 14px;
+  font-size: var(--font-size-base);
+  overflow-wrap: anywhere;
 }
 .palette-title mark {
   background: transparent;
@@ -32,7 +33,9 @@
 }
 .palette-path {
   margin-left: auto;
-  font-size: 12px;
+  min-width: 0;
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
   color: var(--color-text-tertiary);
 }
 .palette-empty {
@@ -41,6 +44,6 @@
 .palette-hint {
   padding: 8px 16px;
   border-top: 1px solid var(--color-border);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }

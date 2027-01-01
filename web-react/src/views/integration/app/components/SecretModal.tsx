@@ -95,7 +95,7 @@ export const SecretModal = forwardRef<SecretModalHandle>(function SecretModal(_,
         style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)' }}
         suffix={<Button type="link" size="small" onClick={() => void copy()}>{t('integration.credential.copy')}</Button>}
       />
-      <p style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--color-text-secondary)' }}>{t('integration.credential.usageHint')}</p>
+      <p style={{ margin: '8px 0 0', fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)' }}>{t('integration.credential.usageHint')}</p>
     </FormContainer>
   )
 })

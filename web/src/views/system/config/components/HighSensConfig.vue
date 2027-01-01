@@ -86,7 +86,7 @@ onMounted(() => void load())
 
 <template>
   <div>
-    <p style="margin: 0 0 12px; color: var(--n-text-color-3); font-size: 13px">
+    <p style="margin: 0 0 12px; color: var(--n-text-color-3); font-size: var(--font-size-sm)">
       {{ t('config.security.highSens.hint') }}
     </p>
     <div style="margin-bottom: 12px">

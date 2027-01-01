@@ -501,7 +501,7 @@ async function saveCopy() {
       <n-form-item :label="t('role.copyDataScope')">
         <n-switch v-model:value="copyForm.copyDataScope" />
       </n-form-item>
-      <div style="font-size: 12px; color: var(--n-text-color-3); padding-left: 4px">
+      <div style="font-size: var(--font-size-xs); color: var(--n-text-color-3); padding-left: 4px">
         {{ t('role.copyHint') }}
       </div>
     </n-form>

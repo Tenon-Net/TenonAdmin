@@ -50,7 +50,7 @@ const { copy, copied } = useClipboard()
 <style scoped>
 .code-block {
   position: relative;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   line-height: 1.5;
 }
 .copy-btn {

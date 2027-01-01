@@ -114,7 +114,7 @@ export default function SecurityConfig() {
             </Form.Item>
           </Col>
         </Row>
-        <p style={{ margin: '-6px 0 12px', fontSize: 12, color: 'var(--color-text-tertiary)' }}>
+        <p style={{ margin: '-6px 0 12px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>
           {t('config.security.totp.hint')}
         </p>
 
@@ -124,7 +124,7 @@ export default function SecurityConfig() {
           {boolItem(SMS_LOGIN_KEY)}
         </Row>
         {/* 短信通道提示:内核默认 LoggingSmsSender 只写日志,生产须注册真实 ISmsSender */}
-        <p style={{ margin: '-6px 0 12px', fontSize: 12, color: 'var(--color-text-tertiary)' }}>
+        <p style={{ margin: '-6px 0 12px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>
           {t('config.security.sms.hint')}
         </p>
 

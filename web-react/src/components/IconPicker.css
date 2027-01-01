@@ -21,7 +21,7 @@
 .icon-picker-val {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -80,6 +80,6 @@
 .icon-picker-more {
   padding: 4px 0 8px;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-tertiary, #999);
 }

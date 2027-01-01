@@ -64,12 +64,12 @@ export interface UserPickerProps {
 
 const panelHeader: CSSProperties = {
   display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-  fontSize: 13, fontWeight: 600, padding: '0 0 8px',
+  fontSize: 'var(--font-size-sm)', fontWeight: 600, padding: '0 0 8px',
   borderBottom: '1px solid var(--color-border, #e0e0e6)', marginBottom: 8,
 }
 const rowItem: CSSProperties = {
   display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-  padding: '4px 0', fontSize: 13, borderBottom: '1px solid var(--color-border, #e0e0e6)',
+  padding: '4px 0', fontSize: 'var(--font-size-sm)', borderBottom: '1px solid var(--color-border, #e0e0e6)',
 }
 
 /**
@@ -200,7 +200,7 @@ export const UserPicker = forwardRef<UserPickerHandle, UserPickerProps>(function
               <div key={u.id} style={rowItem}>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {u.name}
-                  <span style={{ color: 'var(--color-text-3, #999)', fontSize: 12, marginLeft: 2 }}>({u.account})</span>
+                  <span style={{ color: 'var(--color-text-3, #999)', fontSize: 'var(--font-size-xs)', marginLeft: 2 }}>({u.account})</span>
                 </span>
                 <Button type="link" size="small" danger onClick={() => setSelected((cur) => removeUser(cur, u.id))}>
                   {t('common.delete')}

@@ -103,6 +103,15 @@ describe('buildAntdTheme(无 tokens.css)', () => {
     expect(theme.getDesignToken(compact).controlHeight).toBeLessThan(theme.getDesignToken(roomy).controlHeight)
   })
 
+  it.each([12, 17, 20])('两种密度共用用户选择的 %i px 字号', (fontSize) => {
+    const opts = { dark: false, accent: '#646CFF', fontSize }
+    const roomy = theme.getDesignToken(buildAntdTheme({ ...opts, density: 'comfortable' }))
+    const compact = theme.getDesignToken(buildAntdTheme({ ...opts, density: 'compact' }))
+    expect(roomy.fontSize).toBe(fontSize)
+    expect(compact.fontSize).toBe(fontSize)
+    expect(compact.controlHeight).toBeLessThan(roomy.controlHeight)
+  })
+
   it('切换动效档位不关闭 rc-motion 引擎', () => {
     const standard = buildAntdTheme({ dark: false, accent: '#646CFF', density: 'comfortable', motionMode: 'standard' })
     const off = buildAntdTheme({ dark: false, accent: '#646CFF', density: 'comfortable', motionMode: 'off' })

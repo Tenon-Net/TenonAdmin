@@ -18,6 +18,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import FontSizeControl from '@/components/FontSizeControl.vue'
 import { ApiError } from '@/api'
 import { wfMobilePublicApi } from '@/api/workflow'
 import {
@@ -363,7 +364,13 @@ onMounted(() => {
 <template>
   <main class="wf-mob-page">
     <div class="wf-mob-shell">
-      <div class="wf-mob-brand">{{ t('workflow.mobile.title') }}</div>
+      <details class="wf-mob-font">
+        <summary>
+          <span class="wf-mob-brand">{{ t('workflow.mobile.title') }}</span>
+          <span>{{ t('settings.fontSize') }}</span>
+        </summary>
+        <FontSizeControl />
+      </details>
 
       <n-spin :show="loading">
         <div v-if="pageError" class="wf-mob-card">
@@ -650,14 +657,42 @@ onMounted(() => {
 .wf-mob-shell {
   width: 100%;
   max-width: 480px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wf-mob-font {
+  margin-bottom: 14px;
+}
+.wf-mob-font summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  cursor: pointer;
+  color: var(--color-primary);
+}
+.wf-mob-font summary::-webkit-details-marker {
+  display: none;
+}
+.wf-mob-font summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  margin: 0 4px 3px 0;
+}
+.wf-mob-font[open] summary::after {
+  transform: rotate(225deg);
+  margin-bottom: -3px;
 }
 .wf-mob-brand {
-  text-align: center;
-  font-size: 13px;
+  flex: 1;
+  font-size: var(--font-size-sm);
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--color-text-secondary, #64748b);
-  margin-bottom: 14px;
 }
 .wf-mob-card {
   background: var(--color-surface, #ffffff);
@@ -668,6 +703,7 @@ onMounted(() => {
 }
 .wf-mob-pending {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .wf-mob-lock {
@@ -680,19 +716,19 @@ onMounted(() => {
   border-radius: 999px;
   background: var(--color-fill, #eef2ff);
   color: var(--color-primary, #2563eb);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   font-weight: 600;
   margin-bottom: 12px;
 }
 .wf-mob-heading {
   margin: 0 0 8px;
-  font-size: 20px;
+  font-size: var(--font-size-lg);
   line-height: 1.3;
   color: var(--color-text-primary, #0f172a);
 }
 .wf-mob-hint {
   margin: 0 0 22px;
-  font-size: 14px;
+  font-size: var(--font-size-base);
   color: var(--color-text-secondary, #475569);
 }
 .wf-mob-code-row {
@@ -703,11 +739,12 @@ onMounted(() => {
 }
 .wf-mob-code-box {
   width: 54px;
+  min-width: 0;
   height: 62px;
   border-radius: 12px;
   border: 1.5px solid var(--color-border, #cbd5e1);
   background: var(--color-bg, #f8fafc);
-  font-size: 28px;
+  font-size: calc(var(--font-size-xl) + 4px);
   font-weight: 700;
   text-align: center;
   color: var(--color-text-primary, #0f172a);
@@ -721,12 +758,12 @@ onMounted(() => {
 }
 .wf-mob-subhint {
   margin: 0 0 18px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary, #94a3b8);
 }
 .wf-mob-error {
   margin: 0 0 18px;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   color: var(--color-danger, #dc2626);
 }
 .wf-mob-primary-btn {
@@ -739,18 +776,25 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary, #94a3b8);
 }
 .wf-mob-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
 }
+.wf-mob-header .n-tag {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  line-height: 1.5;
+}
 .wf-mob-title {
   margin: 0;
-  font-size: 19px;
+  font-size: calc(var(--font-size-lg) - 1px);
   line-height: 1.3;
   color: var(--color-text-primary, #0f172a);
 }
@@ -759,12 +803,12 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary, #64748b);
 }
 .wf-mob-wait {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary, #94a3b8);
 }
 .wf-mob-alert {
@@ -789,25 +833,26 @@ onMounted(() => {
 }
 .wf-mob-field dt {
   margin: 0;
+  max-width: 45%;
   flex-shrink: 0;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary, #64748b);
 }
 .wf-mob-field dd {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--font-size-base);
   color: var(--color-text-primary, #0f172a);
   text-align: right;
   word-break: break-word;
 }
 .wf-mob-field.is-money dd {
-  font-size: 20px;
+  font-size: var(--font-size-lg);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 .wf-mob-section-title {
   margin: 0 0 12px;
-  font-size: 14px;
+  font-size: var(--font-size-base);
   font-weight: 600;
   color: var(--color-text-primary, #0f172a);
 }
@@ -817,6 +862,7 @@ onMounted(() => {
 }
 .wf-mob-att-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
@@ -831,7 +877,7 @@ onMounted(() => {
   gap: 2px;
 }
 .wf-mob-att-name {
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   font-weight: 500;
   color: var(--color-text-primary, #0f172a);
   overflow: hidden;
@@ -839,13 +885,13 @@ onMounted(() => {
   white-space: nowrap;
 }
 .wf-mob-att-meta {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary, #94a3b8);
 }
 .wf-mob-att-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
-  flex-shrink: 0;
 }
 .wf-mob-footer {
   position: fixed;
@@ -854,20 +900,22 @@ onMounted(() => {
   bottom: 0;
   display: flex;
   justify-content: center;
-  gap: 10px;
-  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  gap: 6px;
+  padding: 12px 10px calc(12px + env(safe-area-inset-bottom));
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(10px);
   border-top: 1px solid var(--color-border, #e5e7eb);
 }
-.wf-mob-action-btn {
+.wf-mob-footer .wf-mob-action-btn {
   height: 48px;
-  min-width: 88px;
+  min-width: 0;
+  padding-inline: clamp(4px, 4vw - 8px, 16px);
+  font-size: var(--font-size-base);
   border-radius: 12px;
   font-weight: 600;
 }
 .wf-mob-action-grow {
-  flex: 1;
+  flex: 1 0 auto;
   max-width: 240px;
 }
 .wf-mob-receipt-list {
@@ -876,7 +924,7 @@ onMounted(() => {
 .wf-mob-receipt-node {
   margin: 14px 0 0;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary, #64748b);
 }
 .wf-mob-sheet {
@@ -888,7 +936,7 @@ onMounted(() => {
   gap: 6px;
 }
 .wf-mob-sheet-label {
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary, #64748b);
 }
 .wf-mob-chips {
@@ -902,7 +950,7 @@ onMounted(() => {
   border: 1px solid var(--color-border, #cbd5e1);
   background: var(--color-fill, #f8fafc);
   color: var(--color-text-primary, #0f172a);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   cursor: pointer;
 }
 .wf-mob-preview {

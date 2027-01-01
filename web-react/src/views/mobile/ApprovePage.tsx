@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type Key
 import { Alert, App, Button, Input, Modal, Result, Select, Spin, Tag } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useParams } from 'react-router-dom'
+import { FontSizeControl } from '@/components/FontSizeControl'
 import { ApiError } from '@/api'
 import { wfMobilePublicApi } from '@/api/workflow'
 import {
@@ -337,7 +338,13 @@ export default function MobileApprovePage() {
   return (
     <main className="wf-mob-page">
       <div className="wf-mob-shell">
-        <div className="wf-mob-brand">{t('workflow.mobile.title')}</div>
+        <details className="wf-mob-font">
+          <summary>
+            <span className="wf-mob-brand">{t('workflow.mobile.title')}</span>
+            <span>{t('settings.fontSize')}</span>
+          </summary>
+          <FontSizeControl />
+        </details>
 
         <Spin spinning={loading}>
           {pageError ? (

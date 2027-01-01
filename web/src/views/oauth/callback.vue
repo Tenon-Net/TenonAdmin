@@ -146,7 +146,7 @@ onMounted(async () => {
   color: var(--color-text-primary);
 }
 .oauth-sub {
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-tertiary);
 }
 .oauth-err-icon {

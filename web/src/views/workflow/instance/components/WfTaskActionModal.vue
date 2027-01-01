@@ -442,7 +442,7 @@ async function submit() {
             @keydown="onCommentKeydown"
           />
           <n-space v-if="quickPresets.length" size="small" align="center" wrap>
-            <span style="font-size: 12px; color: var(--color-text-secondary)">
+            <span style="font-size: var(--font-size-xs); color: var(--color-text-secondary)">
               {{ t('workflow.detail.quickComments') }}：
             </span>
             <n-tag

@@ -362,7 +362,7 @@ export default function RolePage() {
           <Form.Item name="copyDataScope" label={t('role.copyDataScope')} valuePropName="checked">
             <Switch />
           </Form.Item>
-          <div style={{ fontSize: 12, color: 'var(--ant-color-text-tertiary)', paddingLeft: 4 }}>
+          <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--ant-color-text-tertiary)', paddingLeft: 4 }}>
             {t('role.copyHint')}
           </div>
         </Form>

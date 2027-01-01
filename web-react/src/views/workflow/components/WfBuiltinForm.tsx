@@ -454,7 +454,7 @@ export const WfBuiltinForm = forwardRef<WfBuiltinFormHandle, WfBuiltinFormProps>
                       </Space>
                       {err ? (
                         <div>
-                          <Typography.Text type="danger" style={{ fontSize: 12 }}>{err}</Typography.Text>
+                          <Typography.Text type="danger" style={{ fontSize: 'var(--font-size-xs)' }}>{err}</Typography.Text>
                         </div>
                       ) : null}
                     </div>

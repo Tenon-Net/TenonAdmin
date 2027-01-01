@@ -133,19 +133,19 @@ function usageStatus(p: number): 'success' | 'warning' | 'error' {
   font-size: 18px;
 }
 .unit {
-  font-size: 16px;
+  font-size: var(--font-size-md);
   margin-left: 2px;
   color: var(--color-text-secondary, #999);
 }
 .sub {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-secondary, #999);
 }
 .rows {
   display: grid;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
 }
 .rows .k {
   display: inline-block;

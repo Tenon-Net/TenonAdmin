@@ -394,7 +394,7 @@ watch([expr, () => props.previewCount], ([value], _previous, onCleanup) => {
 }
 .cron-hint {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
 .cron-preview {
@@ -426,7 +426,7 @@ watch([expr, () => props.previewCount], ([value], _previous, onCleanup) => {
 }
 .cron-code {
   font-family: var(--font-family-mono, ui-monospace, monospace);
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   line-height: 22px;
 }
 /* 横向 wrap 而非一行一个:5 个时刻竖排要占 110px 高,在任务表单里这是纯浪费 */
@@ -437,7 +437,7 @@ watch([expr, () => props.previewCount], ([value], _previous, onCleanup) => {
 }
 .cron-occurrence {
   font-family: var(--font-family-mono, ui-monospace, monospace);
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   line-height: 22px;
   font-variant-numeric: tabular-nums;
 }

@@ -276,7 +276,7 @@ export function UnmountedRoutesImportModal({
                 <Button size="small" onClick={selectVisible}>{t('menu.selectVisible')}</Button>
                 <Button size="small" type="text" onClick={clearSelection}>{t('menu.clearSelection')}</Button>
               </Space>
-              <span style={{ fontSize: 12, color: 'var(--color-text-secondary, #666)' }}>
+              <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary, #666)' }}>
                 {t('menu.selectedCount', { n: checkedRows.length })}
               </span>
             </div>
@@ -300,7 +300,7 @@ export function UnmountedRoutesImportModal({
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
                         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                        fontSize: 12,
+                        fontSize: 'var(--font-size-xs)',
                       }}
                     >
                       {r.path}

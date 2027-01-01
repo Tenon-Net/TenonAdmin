@@ -122,7 +122,7 @@ export default function ModuleChooser() {
                   <AppIcon icon={m.icon} size={28} fallback="ph:app-window-duotone" style={{ color: 'var(--color-primary)' }} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 600 }}>{m.title}</div>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    <Typography.Text type="secondary" style={{ fontSize: 'var(--font-size-xs)' }}>
                       {m.code}
                     </Typography.Text>
                   </div>

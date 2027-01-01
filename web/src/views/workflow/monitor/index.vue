@@ -364,7 +364,7 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
               <n-space justify="space-between" align="center" style="width: 100%">
                 <n-space size="small" align="center">
                   <n-tag size="small" type="error" :bordered="false">{{ item.messageType || '—' }}</n-tag>
-                  <span style="font-size: 12px; color: var(--color-text-secondary)">
+                  <span style="font-size: var(--font-size-xs); color: var(--color-text-secondary)">
                     #{{ item.instanceId }} · {{ t('workflow.monitor.attempts') }} {{ item.attemptCount ?? 0 }}
                   </span>
                 </n-space>
@@ -379,7 +379,7 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
                   {{ t('workflow.monitor.outboxReplay') }}
                 </n-button>
               </n-space>
-              <div v-if="item.lastError" style="font-size: 12px; color: var(--color-danger); word-break: break-all">
+              <div v-if="item.lastError" style="font-size: var(--font-size-xs); color: var(--color-danger); word-break: break-all">
                 {{ t('workflow.monitor.lastError') }}：{{ item.lastError }}
               </div>
             </n-space>
@@ -420,7 +420,7 @@ const columns: ProTableColumn<WfInstanceListItem>[] = [
                   {{ t('workflow.monitor.mobileShareRevokeConfirm') }}
                 </n-popconfirm>
               </n-space>
-              <div style="font-size: 12px; color: var(--color-text-secondary); display: flex; flex-wrap: wrap; gap: 12px">
+              <div style="font-size: var(--font-size-xs); color: var(--color-text-secondary); display: flex; flex-wrap: wrap; gap: 12px">
                 <span>{{ item.nodeName || item.nodeId || '—' }}</span>
                 <span>{{ item.assigneeName || '—' }}</span>
                 <span>{{ t('workflow.monitor.mobileShareExpires') }}：{{ formatWorkflowDateTime(item.expiresAtUtc, 'minute') }}</span>

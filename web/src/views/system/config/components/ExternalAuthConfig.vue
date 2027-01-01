@@ -194,7 +194,7 @@ function onToggle(code: string, registered: boolean, v: boolean) {
   flex-wrap: wrap;
 }
 .ea-summary {
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary, #666);
 }
 .ea-toolbar-actions {
@@ -270,7 +270,7 @@ function onToggle(code: string, registered: boolean, v: boolean) {
   line-height: 1.3;
 }
 .ea-code {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary, #999);
   background: var(--color-fill, #f5f5f5);
   padding: 1px 6px;
@@ -278,7 +278,7 @@ function onToggle(code: string, registered: boolean, v: boolean) {
 }
 .ea-na-tip {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   line-height: 1.45;
   color: var(--color-text-tertiary, #999);
 }
@@ -291,7 +291,7 @@ function onToggle(code: string, registered: boolean, v: boolean) {
   border-top: 1px dashed var(--color-border, #e8e8e8);
 }
 .ea-switch-label {
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary, #666);
 }
 </style>

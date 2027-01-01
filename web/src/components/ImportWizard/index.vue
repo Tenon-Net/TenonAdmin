@@ -314,7 +314,7 @@ function close() {
             <div class="import-upload-icon">
               <AppIcon icon="ph:file-xls" :size="40" />
             </div>
-            <n-text style="font-size: 16px">{{ t('import.dropHint') }}</n-text>
+            <n-text style="font-size: var(--font-size-md)">{{ t('import.dropHint') }}</n-text>
             <n-text depth="3" style="display: block; margin-top: 8px">{{ t('import.dropSub') }}</n-text>
           </n-upload-dragger>
         </n-upload>
@@ -495,7 +495,7 @@ function close() {
 }
 .import-mapping-head {
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   margin-bottom: 8px;
   color: var(--n-text-color-2);
 }
@@ -506,7 +506,7 @@ function close() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
 }
 .import-strategy {
   margin-top: 16px;

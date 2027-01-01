@@ -497,11 +497,11 @@ async function save() {
   align-items: center;
 }
 .kv-hint {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
 .job-hint {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
   white-space: nowrap;
   line-height: 1.4;

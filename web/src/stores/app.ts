@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { usePreferredDark, usePreferredReducedMotion } from '@vueuse/core'
 import { ACCENTS } from '@/theme/accents'
+import { DEFAULT_FONT_SIZE, normalizeFontSize } from '@/theme/typography'
 import { SUPPORTED_LOCALES, syncLocale, type SupportedLocale } from '@/locales'
 
 // 模块级:建一次 matchMedia 监听;isDark getter 内响应式读取 → auto 下随系统实时翻。
@@ -35,6 +36,7 @@ export const LAYOUT_MODES: LayoutMode[] = [
 const DEFAULTS = {
   themeScheme: 'auto' as ThemeScheme,
   accent: ACCENTS[0] as string,
+  fontSize: DEFAULT_FONT_SIZE,
   density: 'comfortable' as Density,
   layoutMode: 'vertical' as LayoutMode,
   showBreadcrumb: true,
@@ -77,6 +79,9 @@ export const useAppStore = defineStore('app', {
     setAccent(hex: string) {
       this.accent = hex
     },
+    setFontSize(size: number) {
+      this.fontSize = normalizeFontSize(size)
+    },
     setDensity(d: Density) {
       this.density = d
     },
@@ -106,6 +111,7 @@ export const useAppStore = defineStore('app', {
     afterHydrate: ({ store }) => {
       if (!LAYOUT_MODES.includes(store.layoutMode)) store.layoutMode = 'vertical'
       if (!(ACCENTS as readonly string[]).includes(store.accent)) store.accent = ACCENTS[0]
+      store.fontSize = normalizeFontSize(store.fontSize)
       if (!(['standard', 'light', 'off'] as const).includes(store.motionMode)) store.motionMode = 'standard'
       if (!SUPPORTED_LOCALES.includes(store.locale)) store.locale = 'zh-CN'
       syncLocale(store.locale)

@@ -49,7 +49,7 @@ export default function CachePage() {
           <Can key={a.key} code={a.perm}>
             <Col xs={24} lg={12}>
               <Card size="small" title={t(`cache.${a.key}Title`)} style={{ height: '100%' }}>
-                <p style={{ margin: '0 0 14px', fontSize: 13, lineHeight: 1.6, color: 'var(--color-text-secondary, #999)', minHeight: 42 }}>
+                <p style={{ margin: '0 0 14px', fontSize: 'var(--font-size-sm)', lineHeight: 1.6, color: 'var(--color-text-secondary, #999)', minHeight: 42 }}>
                   {t(`cache.${a.key}Desc`)}
                 </p>
                 <Button type="primary" loading={busy === a.key} onClick={() => trigger(a)}>
@@ -60,7 +60,7 @@ export default function CachePage() {
           </Can>
         ))}
       </Row>
-      <p style={{ margin: '12px 0 0', fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary, #999)' }}>{t('cache.note')}</p>
+      <p style={{ margin: '12px 0 0', fontSize: 'var(--font-size-xs)', lineHeight: 1.6, color: 'var(--color-text-secondary, #999)' }}>{t('cache.note')}</p>
     </>
   )
 }

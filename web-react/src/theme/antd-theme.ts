@@ -51,6 +51,7 @@ export interface ThemeOpts {
   dark: boolean
   accent: string
   density: Density
+  fontSize?: number
   motionMode?: MotionMode
 }
 
@@ -78,7 +79,10 @@ export function buildAntdTheme(opts: ThemeOpts): ThemeConfig {
 
   // 暗色/亮色二选一,紧凑档再叠一层。antd 的 algorithm 支持数组,按顺序合成。
   const algorithm = [opts.dark ? theme.darkAlgorithm : theme.defaultAlgorithm]
-  if (opts.density === 'compact') algorithm.push(theme.compactAlgorithm)
+  if (opts.density === 'compact') {
+    // 紧凑算法用小号令牌生成字号阶梯，传入所选字号以保留密度和字号的独立设置。
+    algorithm.push((seed, mapped) => theme.compactAlgorithm(seed, mapped && { ...mapped, fontSizeSM: seed.fontSize }))
+  }
 
   return {
     algorithm,
@@ -149,7 +153,8 @@ export function buildAntdTheme(opts: ThemeOpts): ThemeConfig {
       borderRadius: num(v('--radius-md')),
       borderRadiusLG: num(v('--radius-lg')),
       borderRadiusSM: num(v('--radius-sm')),
-      fontSize: num(v('--font-size-base')),
+      fontSize: opts.fontSize ?? num(v('--font-size-base')),
+      controlHeight: opts.fontSize === undefined ? undefined : 32 + 2 * Math.max(0, opts.fontSize - 14),
       fontFamily: v('--font-family-base'),
       fontFamilyCode: v('--font-family-mono'),
 

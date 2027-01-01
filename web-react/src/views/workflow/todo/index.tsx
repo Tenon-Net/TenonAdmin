@@ -135,7 +135,7 @@ export default function WfTodoPage() {
       toolbar={
         mobileHostEnabled ? (
           <Space size={8}>
-            <span style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>
+            <span style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)' }}>
               {t('workflow.todo.mobileApproval')}
             </span>
             <Switch

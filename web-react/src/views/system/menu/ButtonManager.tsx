@@ -330,7 +330,7 @@ export function ButtonManager({ menu, tree, routes, appPrefix, onClose, onChange
                 {filteredBatchRows.map((r) => (
                   <div key={r.code} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <Checkbox checked={r.checked} onChange={(e) => patchRow(r.code, { checked: e.target.checked })} />
-                    <span style={{ width: 210, color: 'var(--color-text-secondary, #888)', fontSize: 12 }}>{r.method} {r.path}</span>
+                    <span style={{ width: 210, color: 'var(--color-text-secondary, #888)', fontSize: 'var(--font-size-xs)' }}>{r.method} {r.path}</span>
                     <Input value={r.title} onChange={(e) => patchRow(r.code, { title: e.target.value })} size="small" disabled={!r.checked} style={{ width: 160 }} />
                   </div>
                 ))}

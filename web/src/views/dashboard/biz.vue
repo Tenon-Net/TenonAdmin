@@ -153,6 +153,6 @@ const fmtTime = (s?: string | null) => (s ?? '').replace('T', ' ').slice(0, 16)
 .notice-time {
   flex-shrink: 0;
   color: var(--color-text-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
 }
 </style>

@@ -29,11 +29,12 @@ export default function App() {
   const dark = useAppStore(isDark)
   const accent = useAppStore((s) => s.accent)
   const density = useAppStore((s) => s.density)
+  const fontSize = useAppStore((s) => s.fontSize)
   const locale = useAppStore((s) => s.locale)
   const motionMode = useAppStore(effectiveMotionMode)
 
   useMotionRuntime()
-  const themeConfig = useAntdTheme({ dark, accent, density, motionMode })
+  const themeConfig = useAntdTheme({ dark, accent, density, fontSize, motionMode })
   // data-theme/data-density 由 useAntdTheme 打;灰阶单独一条(不进 antd 主题依赖)。见该 hook 注释。
   useDocumentGrayscale()
 

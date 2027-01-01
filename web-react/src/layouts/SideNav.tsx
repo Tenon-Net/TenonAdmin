@@ -43,7 +43,7 @@ export function SideNav({
           {/* 壳层品牌恒用内置矢量 logo(对齐 Vue SideNav);后台配的 site.logo 只用于登录页。 */}
           <TenonLogo size={28} />
           {!iconOnly ? (
-            <Typography.Text strong style={{ fontSize: 16, color: dark ? '#fff' : undefined, whiteSpace: 'nowrap' }}>
+            <Typography.Text strong style={{ fontSize: 'var(--font-size-md)', color: dark ? '#fff' : undefined }} ellipsis>
               {site.title}
             </Typography.Text>
           ) : null}

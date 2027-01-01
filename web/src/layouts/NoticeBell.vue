@@ -239,7 +239,7 @@ fetchUnread()
   font-weight: 600;
 }
 .item-snippet {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   line-height: 1.4;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -248,7 +248,7 @@ fetchUnread()
   overflow: hidden;
 }
 .item-time {
-  font-size: 11px;
+  font-size: calc(var(--font-size-xs) - 1px);
 }
 .notice-foot {
   display: flex;

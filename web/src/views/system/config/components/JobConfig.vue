@@ -54,7 +54,7 @@ async function save() {
       <n-form-item :label="t('config.job.logRetentionDays')">
         <div style="display: flex; align-items: center; gap: 10px">
           <n-input-number v-model:value="logRetentionDays" :min="0" style="width: 160px" />
-          <span style="font-size: 12px; color: var(--color-text-tertiary)">{{ t('config.job.logRetentionDaysHint') }}</span>
+          <span style="font-size: var(--font-size-xs); color: var(--color-text-tertiary)">{{ t('config.job.logRetentionDaysHint') }}</span>
         </div>
       </n-form-item>
       <n-form-item :label="t('config.job.alertEmails')">

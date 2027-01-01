@@ -448,7 +448,7 @@ export default function WfDesignerPage() {
                   }}
                 >
                   <Tag color="processing">v{ver.version}</Tag>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  <Typography.Text type="secondary" style={{ fontSize: 'var(--font-size-xs)' }}>
                     {t('workflow.designer.publishedAt')}：{formatDateTime(ver.publishTime)}
                   </Typography.Text>
                 </div>

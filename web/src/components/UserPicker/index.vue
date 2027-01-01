@@ -214,7 +214,7 @@ defineExpose({ open })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   font-weight: 600;
   padding: 0 0 8px;
   border-bottom: 1px solid var(--n-border-color, #e0e0e6);
@@ -250,10 +250,10 @@ defineExpose({ open })
   align-items: center;
   justify-content: space-between;
   padding: 4px 0;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   border-bottom: 1px solid var(--n-border-color, #e0e0e6);
 }
 .selected-item:last-child { border-bottom: none; }
 .selected-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.selected-account { color: var(--n-text-color-disabled, #999); font-size: 12px; margin-left: 2px; }
+.selected-account { color: var(--n-text-color-disabled, #999); font-size: var(--font-size-xs); margin-left: 2px; }
 </style>

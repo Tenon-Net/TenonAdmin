@@ -193,7 +193,7 @@ async function save() {
 
 <style scoped>
 .link-hint {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary, #999);
   line-height: 1.5;
 }

@@ -269,7 +269,7 @@ export function RolePermissionMatrix({ onDirtyChange }: RolePermissionMatrixProp
         />
         <Space size={6} className={visibleRoles.length < 2 ? 'role-matrix-diff-disabled' : undefined}>
           <Switch size="small" checked={onlyDiff} disabled={visibleRoles.length < 2} onChange={setOnlyDiff} />
-          <span style={{ fontSize: 13 }}>{t('role.matrixOnlyDiff')}</span>
+          <span style={{ fontSize: 'var(--font-size-sm)' }}>{t('role.matrixOnlyDiff')}</span>
         </Space>
         <Button size="small" type="text" disabled={allExpandableKeys.size === 0} onClick={toggleExpandAll}>
           {allCollapsed ? t('role.matrixExpandAll') : t('role.matrixCollapseAll')}

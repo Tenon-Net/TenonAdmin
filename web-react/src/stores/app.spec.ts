@@ -40,6 +40,7 @@ describe('resetSettings', () => {
     s.setThemeScheme('dark')
     s.setAccent('#123456')
     s.setDensity('compact')
+    s.setFontSize(18)
     s.setLayoutMode('horizontal')
     s.setSetting('motionMode', 'off')
 
@@ -49,6 +50,7 @@ describe('resetSettings', () => {
     expect(after.themeScheme).toBe('auto')
     expect(after.accent).toBe(ACCENTS[0])
     expect(after.density).toBe('comfortable')
+    expect(after.fontSize).toBe(14)
     expect(after.layoutMode).toBe('vertical')
     expect(after.motionMode).toBe('standard')
     expect(after.locale).toBe('en-US') // 未被重置
@@ -101,6 +103,19 @@ describe('persist merge 迁移', () => {
     await useAppStore.persist.rehydrate()
     expect(useAppStore.getState().locale).toBe('zh-CN')
   })
+
+  it('保存并恢复自定义字号，非法缓存回落默认字号', async () => {
+    useAppStore.getState().setFontSize(17)
+    const saved = localStorage.getItem('app')!
+    useAppStore.getState().resetSettings()
+    localStorage.setItem('app', saved)
+    await useAppStore.persist.rehydrate()
+    expect(useAppStore.getState().fontSize).toBe(17)
+
+    localStorage.setItem('app', JSON.stringify({ state: { fontSize: '20' }, version: 0 }))
+    await useAppStore.persist.rehydrate()
+    expect(useAppStore.getState().fontSize).toBe(14)
+  })
 })
 
 // Vue 侧没有对应用例。`systemDark` 落盘不会有任何即时症状:只有"用户改了系统主题 + 下次打开"
@@ -124,7 +139,7 @@ describe('持久化白名单', () => {
     useAppStore.getState().setAccent('#123456')
     const saved = JSON.parse(localStorage.getItem('app')!).state
     expect(Object.keys(saved).sort()).toEqual([
-      'accent', 'collapsed', 'density', 'fixedHeader', 'formStyle', 'grayscale', 'layoutMode',
+      'accent', 'collapsed', 'density', 'fixedHeader', 'fontSize', 'formStyle', 'grayscale', 'layoutMode',
       'locale', 'motionMode', 'pageTransition', 'showBreadcrumb', 'showTabs', 'themeScheme', 'watermark', 'watermarkText',
     ])
 

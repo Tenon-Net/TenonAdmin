@@ -218,7 +218,7 @@ const columns: DataTableColumns<ModuleRow> = [
   color: var(--color-text-primary);
 }
 .hint {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-secondary, #999);
 }
 </style>

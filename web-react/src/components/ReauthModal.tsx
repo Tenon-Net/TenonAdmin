@@ -79,7 +79,7 @@ export function ReauthModal() {
       onCancel={() => { if (!submitting) finish(false) }}
       destroyOnHidden
     >
-      <p style={{ margin: '0 0 12px', color: 'var(--color-text-tertiary)', fontSize: 13 }}>
+      <p style={{ margin: '0 0 12px', color: 'var(--color-text-tertiary)', fontSize: 'var(--font-size-sm)' }}>
         {t('reauth.hint')}
       </p>
       <Space orientation="vertical" style={{ width: '100%' }} size="middle">

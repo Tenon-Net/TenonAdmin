@@ -235,7 +235,7 @@ function switchMode() {
 }
 .mfa-manual-hint {
   margin: -8px 0 12px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary, #9ca3af);
   line-height: 1.5;
 }

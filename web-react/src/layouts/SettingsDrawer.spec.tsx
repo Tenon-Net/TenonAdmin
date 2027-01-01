@@ -52,6 +52,20 @@ describe('SettingsDrawer', () => {
     expect(useAppStore.getState().motionMode).toBe('light')
   })
 
+  it('字号快捷档位、加减按钮与键盘滑块修改同一偏好', () => {
+    mount()
+    const slider = screen.getByRole('slider', { name: '字号' })
+    fireEvent.click(screen.getByRole('button', { name: '大号' }))
+    expect(slider.getAttribute('aria-valuenow')).toBe('16')
+    fireEvent.click(screen.getByRole('button', { name: '增大字号' }))
+    expect(useAppStore.getState().fontSize).toBe(17)
+    fireEvent.keyDown(slider, { key: 'End', keyCode: 35 })
+    expect(useAppStore.getState().fontSize).toBe(20)
+    expect((screen.getByRole('button', { name: '增大字号' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '减小字号' }))
+    expect(slider.getAttribute('aria-valuetext')).toBe('19 px')
+  })
+
   it('只在浏览器覆盖所选档位时显示提示，解除系统偏好后恢复所选模式', () => {
     mount()
     const hint = /浏览器报告减少动态效果偏好/

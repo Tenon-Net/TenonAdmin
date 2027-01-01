@@ -279,14 +279,14 @@ defineExpose({ collectChecked })
 .grant-grid {
   border: 1px solid var(--n-border-color, #e0e0e6);
   border-radius: 4px;
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   overflow: hidden;
 }
 .grant-header {
   display: flex;
   background: var(--n-th-color, #fafafc);
   font-weight: 600;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   border-bottom: 1px solid var(--n-border-color, #e0e0e6);
 }
 .grant-header > div {

@@ -446,7 +446,7 @@ export function ImportWizard({
           <div style={{ marginBottom: 12, color: 'var(--color-text-tertiary)' }}>
             <AppIcon icon="ph:file-xls" size={40} />
           </div>
-          <Typography.Text style={{ fontSize: 16 }}>{t('import.dropHint')}</Typography.Text>
+          <Typography.Text style={{ fontSize: 'var(--font-size-md)' }}>{t('import.dropHint')}</Typography.Text>
           <br />
           <Typography.Text type="secondary">{t('import.dropSub')}</Typography.Text>
         </Upload.Dragger>
@@ -466,13 +466,13 @@ export function ImportWizard({
         <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
           {t('import.mappingHint')}
         </Typography.Text>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontWeight: 600, fontSize: 13, marginBottom: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontWeight: 600, fontSize: 'var(--font-size-sm)', marginBottom: 8 }}>
           <span>{t('import.fileHeader')}</span>
           <span>{t('import.targetColumn')}</span>
         </div>
         {headers.map((hdr, idx) => (
           <div key={`${idx}-${hdr}`} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'center', marginBottom: 8 }}>
-            <span title={hdr} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 13 }}>
+            <span title={hdr} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 'var(--font-size-sm)' }}>
               {hdr}
             </span>
             <Select

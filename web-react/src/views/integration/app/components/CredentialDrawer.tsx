@@ -209,7 +209,7 @@ export const CredentialDrawer = forwardRef<CredentialDrawerHandle, { meta?: Inte
   const columns: TableColumnsType<OpenAppCredential> = [
     {
       title: t('integration.credential.keyId'), dataIndex: 'keyId',
-      render: (_, r) => <code style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 13 }}>{`tna_${r.keyId}.****`}</code>,
+      render: (_, r) => <code style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 'var(--font-size-sm)' }}>{`tna_${r.keyId}.****`}</code>,
     },
     { title: t('integration.credential.name'), dataIndex: 'name', ellipsis: true, render: (_, r) => r.name || '—' },
     {

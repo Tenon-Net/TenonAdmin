@@ -3,6 +3,7 @@ import { darkTheme, type GlobalTheme, type GlobalThemeOverrides } from 'naive-ui
 import { useAppStore } from '@/stores/app'
 import { buildThemeOverrides } from '@/theme/naive-theme'
 import { derivePrimary } from '@/theme/mix'
+import { DEFAULT_FONT_SIZE } from '@/theme/typography'
 
 /**
  * 主题落地:随 app.isDark / app.accent / app.density / app.grayscale 变化,
@@ -32,13 +33,15 @@ export function useTheme() {
     el.setAttribute('data-density', app.density)
     el.setAttribute('data-motion', app.effectiveMotionMode)
     el.toggleAttribute('data-gray', app.grayscale) // 灰阶滤镜(styles/index.css)
+    if (app.fontSize === DEFAULT_FONT_SIZE) el.style.removeProperty('--font-size-base')
+    else el.style.setProperty('--font-size-base', `${app.fontSize}px`)
     applyPrimaryVars()
     naiveTheme.value = app.isDark ? darkTheme : null
-    overrides.value = buildThemeOverrides({ dark: app.isDark, accent: app.accent })
+    overrides.value = buildThemeOverrides({ dark: app.isDark, accent: app.accent, fontSize: app.fontSize })
   }
 
   watch(
-    [() => app.isDark, () => app.accent, () => app.density, () => app.grayscale, () => app.effectiveMotionMode],
+    [() => app.isDark, () => app.accent, () => app.density, () => app.grayscale, () => app.effectiveMotionMode, () => app.fontSize],
     apply,
     { immediate: true },
   )

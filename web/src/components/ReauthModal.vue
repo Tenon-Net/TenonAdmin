@@ -122,7 +122,7 @@ onUnmounted(() => {
 .reauth-hint {
   margin: 0 0 12px;
   color: var(--n-text-color-3);
-  font-size: 13px;
+  font-size: var(--font-size-sm);
   line-height: 1.5;
 }
 </style>

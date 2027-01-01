@@ -103,7 +103,7 @@ function clearLogs() {
   white-space: pre-wrap;
   word-break: break-all;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   line-height: 1.5;
   color: var(--color-danger);
 }

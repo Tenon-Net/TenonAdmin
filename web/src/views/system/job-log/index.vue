@@ -335,7 +335,7 @@ async function doClear() {
   gap: 10px;
 }
 .clear-hint {
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
 .attempts-title {
@@ -349,7 +349,7 @@ async function doClear() {
   white-space: pre-wrap;
   word-break: break-all;
   font-family: var(--font-family-mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   line-height: 1.5;
 }
 .log-error {
